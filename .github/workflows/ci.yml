@@ -1,0 +1,47 @@
+# Linux CI on every push and pull request to main: format, lint and the test suite, with default features (the public
+# build). No secrets, no keys, no network beyond the package downloads of the build and of the Python test env.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      SCRIPTVOX_FFMPEG: /usr/bin/ffmpeg
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust 1.99.1, FFmpeg, uv
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt,clippy
+          rustup default 1.99.1
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          # Captions and cards need FFmpeg's `ass` filter (libass).
+          ffmpeg -hide_banner -filters | awk '{print $2}' | grep -qx ass
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Format and lint
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests
+        run: |
+          mkdir -p target/test-config target/test-data
+          SCRIPTVOX_CONFIG="$PWD/target/test-config" SCRIPTVOX_DATA="$PWD/target/test-data" cargo test --locked -q
+          uv run --quiet --frozen --project python pytest -q python/tests
+          python3 services/gen/test_engines.py
