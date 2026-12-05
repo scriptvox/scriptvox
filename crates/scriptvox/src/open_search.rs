@@ -17,7 +17,14 @@ fn test_base() -> Option<String> {
     std::env::var("SCRIPTVOX_OPENVERSE_BASE").ok().filter(|b| {
         b.strip_prefix("http://127.0.0.1")
             .is_some_and(|r| r.is_empty() || r.starts_with([':', '/']))
+            // `host:port@other` would name another host.
+            && !b.contains('@')
     })
+}
+
+/// A URL on the loopback test server: the one address that `agent_public` lets through for this module.
+pub(crate) fn test_url(url: &str) -> bool {
+    test_base().is_some_and(|b| url.starts_with(&format!("{}/", b.trim_end_matches('/'))))
 }
 
 fn base() -> String {
@@ -34,10 +41,9 @@ fn result_of(r: &Value, kind: &str) -> Option<Value> {
         format!("{licence} {version}").trim().to_string()
     };
     let terms = file_terms(&named)?;
-    let url = r["url"].as_str().filter(|u| {
-        u.starts_with("https://")
-            || test_base().is_some_and(|b| u.starts_with(&format!("{}/", b.trim_end_matches('/'))))
-    })?;
+    let url = r["url"]
+        .as_str()
+        .filter(|u| u.starts_with("https://") || test_url(u))?;
     Some(json!({
         "id": r["id"], "kind": kind, "title": r["title"], "url": url, "page": r["foreign_landing_url"],
         "credit": r["creator"].as_str().unwrap_or("an unnamed author"), "licence": named,
@@ -133,7 +139,8 @@ fn find(query: &str, kind: &str, limit: u32) -> Result<Vec<Value>, (String, Stri
 /// `download` waits up to a minute per fault, which is right for a stock clip that must arrive.
 fn fetch_once(url: &str, dest: &Path) -> Result<(), String> {
     use std::io::Read;
-    let mut r = agent_ca(30, None)?
+    // The URL is a search result's text: every connection, each redirect too, goes only to a public address.
+    let mut r = crate::http_rows::agent_public(30, None)?
         .get(url)
         .header("User-Agent", crate::http_rows::USER_AGENT)
         .call()
@@ -353,5 +360,52 @@ mod tests {
     fn the_file_type_comes_from_the_url() {
         assert_eq!(ext_of("https://a/b/c.PNG?x=1", "image"), "png");
         assert_eq!(ext_of("https://a/b/c", "sound"), "mp3");
+    }
+
+    /// A result URL is search text: a host that resolves to this machine gets no request, the address that is checked
+    /// being the one used (each redirect is resolved the same way).
+    #[test]
+    fn a_result_on_a_private_address_is_not_fetched() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let url = format!("http://localhost:{}/a.jpg", l.local_addr().unwrap().port());
+        let d = tempfile::tempdir().unwrap();
+        let dest = d.path().join("a.jpg");
+        let e = fetch_once(&url, &dest).unwrap_err();
+        assert!(e.contains("private address"), "{e}");
+        assert!(l.accept().is_err(), "the host got no connection");
+        assert!(!dest.exists());
+    }
+
+    /// The same for each redirect: the test server stands for a public file host that sends the request on to a
+    /// machine of this network, and that machine gets no connection.
+    #[test]
+    fn a_redirect_to_a_private_address_is_not_followed() {
+        let inner = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        inner.set_nonblocking(true).unwrap();
+        let to = format!(
+            "http://localhost:{}/x.jpg",
+            inner.local_addr().unwrap().port()
+        );
+        let first = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", first.local_addr().unwrap());
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for mut s in first.incoming().flatten() {
+                let _ = s.read(&mut [0u8; 2048]);
+                let a = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                let _ = s.write_all(a.as_bytes());
+            }
+        });
+        // ponytail: a process-wide variable; only this test sets it, and its port is not one another test names.
+        std::env::set_var("SCRIPTVOX_OPENVERSE_BASE", &base);
+        let d = tempfile::tempdir().unwrap();
+        let dest = d.path().join("a.jpg");
+        let e = fetch_once(&format!("{base}/a.jpg"), &dest);
+        std::env::remove_var("SCRIPTVOX_OPENVERSE_BASE");
+        let e = e.unwrap_err();
+        assert!(e.contains("private address"), "{e}");
+        assert!(inner.accept().is_err(), "the second host got no connection");
+        assert!(!dest.exists());
     }
 }

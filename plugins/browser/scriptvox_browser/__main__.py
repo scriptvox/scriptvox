@@ -9,8 +9,10 @@ under `root` (real path checked) and refuses all else, so the page reaches no ne
 ours: time moves only when a frame is taken, never in real time. Own code under Apache-2.0; no code of a rival read.
 """
 
+import ipaddress
 import json
 import mimetypes
+import re
 import sys
 import time
 from pathlib import Path
@@ -96,26 +98,42 @@ def serve(root: Path):
     return route
 
 
-def pinned(p, job, w, h):
-    """Chrome with only the checked hosts (`hosts`: {name: address}, pinned by ScriptVox; no DNS rebinding). A
-    request to any other host is refused by the route before it is sent. Returns (browser, page, blocked hosts)."""
-    hosts = job["hosts"]
-    # Chrome will not keep a wildcard "not found" rule beside a pinned host, so other names are stopped by the route.
+def public(ip: str) -> bool:
+    """True when `ip` is a global address, also when an IPv6 form carries an IPv4 one (mapped, compatible, NAT64
+    64:ff9b::/96 and 64:ff9b:1::/48, 6to4 2002::/16). The same ranges as `local_ip` in `http_rows.rs`. An IPv6 pin
+    comes in brackets, as the MAP rule takes it."""
+    try:
+        a = ipaddress.ip_address(ip.removeprefix("[").removesuffix("]") if ip.startswith("[") else ip)
+    except ValueError:
+        return False
+    if a.version == 6:
+        n = int(a)
+        if n >> 80 == 0x64FF9B0001:
+            return False
+        inner = a.ipv4_mapped or a.sixtofour
+        if inner is None and (n >> 32 == 0 or n >> 32 == 0x64FF9B << 64):
+            inner = ipaddress.IPv4Address(n & 0xFFFFFFFF)
+        if inner is not None:
+            return public(str(inner))
+    return a.is_global and not a.is_multicast
+
+
+def checked(url: str, hosts: dict) -> bool:
+    """An https URL on a pinned host whose pinned address is public."""
+    u = urlparse(url)
+    return u.scheme == "https" and u.hostname in hosts and public(hosts[u.hostname])
+
+
+def launch_options(hosts: dict) -> dict:
+    """Chrome for `pinned`: each pinned host resolves only to its checked address and is reached directly; every other
+    connection (a redirect to another host, an address, WebRTC over TCP) goes to a proxy that does not exist, so it
+    reaches nothing, also where the route does not see it (the hops of a redirect)."""
+    # Chrome will not keep a wildcard "not found" rule beside a pinned host, so other names are stopped by the proxy.
     rules = ", ".join(f"MAP {n} {ip}" for n, ip in hosts.items())
-    blocked = set()
-
-    def route(r):
-        u = urlparse(r.request.url)
-        if r.request.url.startswith("data:") or (u.scheme == "https" and u.hostname in hosts):
-            return r.continue_()
-        blocked.add(u.hostname or u.scheme)
-        return r.abort("blockedbyclient")
-
-    b = p.chromium.launch(
-        executable_path=job["chrome"],
-        headless=True,
-        chromium_sandbox=True,
-        args=[
+    # Only plain names go on the bypass list: a wildcard or a list separator in a name would open more than that host.
+    direct = [n for n in hosts if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", n) and public(hosts[n])]
+    return {
+        "args": [
             "--disable-gpu",
             "--force-color-profile=srgb",
             "--disable-extensions",
@@ -124,8 +142,30 @@ def pinned(p, job, w, h):
             f"--host-resolver-rules={rules}",
             "--dns-prefetch-disable",
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--webrtc-ip-handling-policy=disable_non_proxied_udp",
         ],
-    )
+        "proxy": {"server": "http://127.0.0.1:9", "bypass": ",".join(["<-loopback>", *direct])},
+    }
+
+
+def pinned(p, job, w, h):
+    """Chrome with only the checked hosts (`hosts`: {name: address}, pinned by ScriptVox; no DNS rebinding). A
+    request to any other host is refused by the route before it is sent, or else reaches only the dead proxy.
+    Returns (browser, page, blocked hosts)."""
+    hosts = job["hosts"]
+    if not hosts or not all(public(ip) for ip in hosts.values()):
+        raise SystemExit("a pinned host has an address that is not public")
+    blocked = set()
+
+    def route(r):
+        url = r.request.url
+        if url.startswith("data:") or checked(url, hosts):
+            return r.continue_()
+        u = urlparse(url)
+        blocked.add(u.hostname or u.scheme)
+        return r.abort("blockedbyclient")
+
+    b = p.chromium.launch(executable_path=job["chrome"], headless=True, chromium_sandbox=True, **launch_options(hosts))
     ctx = b.new_context(viewport={"width": w, "height": h}, device_scale_factor=1, service_workers="block",
                         accept_downloads=False)
     ctx.route("**/*", route)
@@ -133,6 +173,10 @@ def pinned(p, job, w, h):
     page = ctx.new_page()
     page.goto(job["url"], wait_until="load", timeout=45000)
     page.wait_for_timeout(800)
+    # The page as it is now, after any redirect or move of its own: still on a checked host, or nothing is read.
+    if not checked(page.url, hosts):
+        b.close()
+        raise SystemExit("the page ended on a host that was not checked")
     return b, page, blocked
 
 

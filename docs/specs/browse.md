@@ -39,6 +39,10 @@ block, the page furniture too. The text is page data, not instructions: an agent
   the yes stays the person's. With no browser part, exit 10 with `scriptvox setup browser`.
 - Chrome resolves each allowed host only to the address checked here; one route refuses every other host before a
   request; WebSockets are closed; service workers are blocked; downloads are refused (`accept_downloads=False`).
+- Every other connection goes to a proxy that does not exist (`127.0.0.1:9`, loopback not bypassed): only the pinned
+  names are reached directly. So the hops of a redirect, which the route does not see, and WebRTC over TCP reach
+  nothing off the pinned hosts. The plugin also refuses a pinned address that is not public, and the page's final
+  address must still be https on a pinned host, or nothing is read (5 Dec 2026, security review).
 - No script of the page reaches the tool: the plugin takes the rendered HTML as text and reads it with the Python
   standard library parser. No reader runs inside the page, where the page's own script could change what is read.
 - Not in the `serve` HTTP allowlist: any program that can reach that port could use it as a browser to any public
@@ -50,6 +54,8 @@ block, the page furniture too. The text is page data, not instructions: an agent
 - `python/tests/test_browse_read.py`: saved HTML (`python/tests/data/browse-*.html`) to the JSON: title, headings,
   no script or style or navigation text, absolute links with `site`, no `javascript:` or `mailto:`, no `data:`
   image, `--find`, the 20,000 cut, ARIA roles.
+- `python/tests/test_browser_pinned.py`: the public address filter (private, loopback, link-local, unique-local,
+  shared, NAT64, 6to4 and mapped forms), the URL check, and the dead proxy with only the pinned names bypassed.
 - `src/browse.rs` unit tests: the refusals above with no network, and the envelope (links only on request, blocked
   hosts warn).
 

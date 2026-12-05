@@ -19,6 +19,8 @@ Why: video-shotcraft claims product promos made from the user's own pages (idea 
 - One route refuses every request to another host before it is sent; WebSockets are closed; DNS prefetch is off;
   WebRTC does not use UDP. Chrome keeps its sandbox. (A wildcard "not found" rule beside the pinned hosts made Chrome
   refuse the pinned host too, 2 Dec 2026, so the route does that part.)
+- A proxy that does not exist takes every connection but those to the pinned names, so a redirect hop and WebRTC over
+  TCP reach nothing else; the page's final address must be on a pinned host (as `browse`, 5 Dec 2026).
 - The hosts that the page asked for and did not get are named in `blocked_hosts`, with a `capture_hosts` warning and
   the `--also` to add: a page that loads its styles from another host looks bare without it.
 

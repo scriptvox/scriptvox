@@ -354,7 +354,9 @@ impl ureq::unversioned::resolver::Resolver for PublicResolver {
             .resolve(uri, config, timeout)?;
         // A loopback test server named by its exact base in a test variable.
         let text = uri.to_string();
-        let test = crate::fetch::under_test_base(&text) || crate::research::test_url(&text);
+        let test = crate::fetch::under_test_base(&text)
+            || crate::research::test_url(&text)
+            || crate::open_search::test_url(&text);
         if !test && config.proxy().is_none() && addrs.iter().any(|a| local_ip(a.ip())) {
             return Err(ureq::Error::Io(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,

@@ -38,6 +38,8 @@ enum Mode {
     CancelAsked,
     /// The submit answer names a cancel URL off the queue host.
     CancelElsewhere,
+    /// The clip URL answers with a redirect to another address that serves the clip.
+    Moved,
 }
 
 struct Fake {
@@ -238,6 +240,10 @@ fn fake() -> Fake {
                 (200, "application/json", br#"{"text":"hello there","words":[{"text":"hello","type":"word","start":0.0,"end":0.4}]}"#.to_vec())
             } else if line.contains("/media/still.png") {
                 (200, "image/png", pic.lock().unwrap().clone())
+            } else if line.contains("/media/clip.mp4") && mode == Mode::Moved {
+                (302, "text/plain", Vec::new())
+            } else if line.contains("/media/moved.mp4") {
+                (200, "video/mp4", cl.lock().unwrap().clone())
             } else if line.contains("/media/clip.mp4") && mode == Mode::NoClip {
                 (500, "text/plain", b"no clip yet".to_vec())
             } else if line.contains("/media/clip.mp4") {
@@ -245,8 +251,13 @@ fn fake() -> Fake {
             } else {
                 (404, "text/plain", b"no".to_vec())
             };
+            let moved = if code == 302 {
+                format!("Location: http://localhost:{port}/media/moved.mp4\r\n")
+            } else {
+                String::new()
+            };
             let mut w = stream;
-            let _ = write!(w, "HTTP/1.1 {code} X\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", out.len());
+            let _ = write!(w, "HTTP/1.1 {code} X\r\nContent-Type: {ctype}\r\n{moved}Content-Length: {}\r\nConnection: close\r\n\r\n", out.len());
             let _ = w.write_all(&out);
         }
     });
@@ -1370,6 +1381,18 @@ fn a_url_off_the_queue_host_gets_no_key() {
             .contains("off the queue host"),
         "{v}"
     );
+    assert_eq!(e.submits(), 1, "{v}");
+}
+
+/// The result URL was checked against the row's hosts, so its download follows no redirect to an address nobody
+/// checked: a 3xx answer is a retryable error, and the job is not bought again.
+#[test]
+fn a_result_download_follows_no_redirect() {
+    let e = env();
+    e.set(Mode::Moved);
+    let (code, v) = e.approved(&[]);
+    assert_eq!(code, 5, "{v}");
+    assert!(v["error"]["message"].to_string().contains("302"), "{v}");
     assert_eq!(e.submits(), 1, "{v}");
 }
 

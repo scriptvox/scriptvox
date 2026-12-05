@@ -1017,13 +1017,17 @@ pub fn run_priced(
             "Add the provider's real download host to the row's `hosts` only after checking it.",
         ));
     }
-    crate::http_rows::download(&url, dir, &f.video, g.ca.as_deref()).map_err(|e| {
-        err(
-            Exit::ProviderRetryable,
-            e,
-            "Run the same command again: the download resumes.",
-        )
-    })?;
+    // No redirect is followed, as for a connected row's result (`fetch_result`): the URL above was checked, a
+    // redirect's target would not be.
+    crate::http_rows::download_no_redirect(&url, dir, &f.video, g.ca.as_deref(), false).map_err(
+        |e| {
+            err(
+                Exit::ProviderRetryable,
+                e,
+                "Run the same command again: the download resumes.",
+            )
+        },
+    )?;
     // The file is from a service: only plain media stays, before FFmpeg or ffprobe is given it (`media-inputs.md`).
     // A speech to text row answers with a transcript, not media: ScriptVox reads it itself as JSON and FFmpeg never
     // sees it, so the check is that it is a JSON object.
