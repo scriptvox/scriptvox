@@ -1,0 +1,10 @@
+[project]
+name = "scriptvox-depth"
+version = "0.1.0"
+description = "ScriptVox opt-in depth maps and depth layers (Depth Anything V2 Small on the CPU), in a separate plugin process."
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = ["onnxruntime==1.32.0", "opencv-python-headless==4.14.0.94", "numpy==2.5.5"]
+
+[tool.uv]
+package = false

@@ -13,7 +13,7 @@ RUN pip install --no-cache-dir diffusers==0.42.1 transformers==5.22.1 accelerate
  && python -c "import timm, kornia; from diffusers import Flux2KleinPipeline, WanImageToVideoPipeline, WanPipeline; print('imports ok')" \
  && cd /opt/seedvr2 && python inference_cli.py --help > /dev/null && python -c 'import src.models.video_vae_v3.modules.attn_video_vae, src.models.dit_3b.nadit' && echo seedvr2 cli ok \
  && cd /opt/rife && python -c 'from train_log.IFNet_HDv3 import IFNet; IFNet(); print("rife ok")'
-COPY server.py engines_video.py /app/
+COPY server.py engines_video.py acestep_run.py /app/
 ENV PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1 DIFFUSERS_NO_TELEMETRY=1 ENGINES=video PYTHONPATH=/app
 EXPOSE 8080
 CMD ["python", "/app/server.py"]

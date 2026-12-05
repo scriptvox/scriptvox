@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "ScriptVox Python worker (RVX-RPC)"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["edge-tts==7.3.1"]
+dependencies = ["edge-tts==7.3.1", "pyarud==1.0.0"]
 
 [dependency-groups]
 dev = ["pytest>=8"]

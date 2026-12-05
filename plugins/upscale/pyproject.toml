@@ -1,0 +1,20 @@
+[project]
+name = "scriptvox-upscale"
+version = "0.1.0"
+description = "ScriptVox opt-in picture upscale (Real-ESRGAN x4plus on the CPU), in a separate plugin process."
+requires-python = ">=3.12"
+license = "Apache-2.0"
+# The weights are BSD-3-Clause (Xintao Wang, Real-ESRGAN); the network code here is our own.
+dependencies = ["torch==2.9.1", "numpy==2.5.5"]
+
+[tool.uv]
+package = false
+
+# CPU wheels only: the default Linux torch pulls about 3 GB of CUDA libraries.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

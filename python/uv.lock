@@ -583,6 +583,15 @@ wheels = [
 ]
 
 [[package]]
+name = "pyarud"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/47/cd/7d6d5b13e3b154791990c8e26c31d64dd98d097135fb2e2e82ea8895540a/pyarud-1.0.0.tar.gz", hash = "sha256:0a12c8f81003fb0b43e59803886a9d5d5c7b95b006005220836a5602958038c2", size = 116700, upload-time = "2026-08-17T19:14:02.693Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4a/e0/45eeba532c960defcbc3ea027562b797a122fa3acd1ed14803754d546ebc/pyarud-1.0.0-py3-none-any.whl", hash = "sha256:03d5fb11850065fe5a5eb4b5b6fe6a63102975f902b7c9273f606151591e832e", size = 52316, upload-time = "2026-08-17T19:14:01.372Z" },
+]
+
+[[package]]
 name = "pygments"
 version = "2.21.0"
 source = { registry = "https://pypi.org/simple" }
@@ -613,6 +622,7 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "edge-tts" },
+    { name = "pyarud" },
 ]
 
 [package.dev-dependencies]
@@ -621,7 +631,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "edge-tts", specifier = "==7.3.1" }]
+requires-dist = [
+    { name = "edge-tts", specifier = "==7.3.1" },
+    { name = "pyarud", specifier = "==1.0.0" },
+]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8" }]

@@ -1,8 +1,10 @@
 """scriptvox-gen: a small job queue for open video models on one GPU.
 
 It answers the same submit, status and result calls as the fal queue, so `scriptvox generate` and generated scenes in a
-brief run it like any hosted row. One worker thread runs one job at a time on the GPU. The models come from engine
-modules named in ENGINES (engines_video.py, engines_audio.py, ...), so each image carries only its own libraries.
+brief run it like any hosted row. One worker thread runs one job at a time on the GPU. WORKERS=N (opt in, default 1)
+starts N worker threads on the same queue; each keeps its own copy of the model, so it needs N times the card memory
+of one job (WORKER_GB, checked at start). The models come from engine modules named in ENGINES (engines_video.py,
+engines_audio.py, ...), so each image carries only its own libraries.
 
   POST {prefix}/<model>/<mode>      body: {prompt, duration, aspect_ratio, ...}  -> {request_id, status_url, ...}
   GET  {prefix}/requests/<id>/status                                            -> {status, error?}
@@ -24,6 +26,7 @@ import threading
 import time
 import traceback
 import uuid
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -33,6 +36,10 @@ KEY = Path(os.environ.get("KEY_FILE", "/key/value")).read_text().strip()
 OUT = Path(os.environ.get("OUT_DIR", "/out"))
 MODELS = Path(os.environ.get("MODELS_DIR", "/models"))
 MAX_BODY = int(os.environ.get("MAX_BODY", str(40_000_000)))
+WORKERS = int(os.environ.get("WORKERS") or "1")
+# Engine modules whose loaded models are kept per worker thread (read for WORKERS above 1). The others share one
+# model between threads and stay at 1 worker.
+PER_WORKER = {"video"}
 # Result field and content type per output extension.
 FIELD = {"mp4": "video", "png": "image", "wav": "audio", "json": "transcript"}
 CTYPE = {"mp4": "video/mp4", "png": "image/png", "wav": "audio/wav", "json": "application/json"}
@@ -84,19 +91,62 @@ def run(job: dict) -> None:
     job["metrics"] = {"seconds_gpu": round(time.time() - t0, 1), **metrics}
 
 
+def workers_refusal(n: int, modules: list[str], need_gb: float | None, free_gb: float | None) -> str | None:
+    """Why the server cannot run n workers, or None. free_gb is the free memory of the card at start (None: no CUDA
+    card seen, as in the tests). need_gb is WORKER_GB: the peak card memory of one job, as the operator measured it
+    (the server loads models lazily, so it cannot measure it itself)."""
+    if n < 1:
+        return f"WORKERS={n}: must be 1 or more"
+    if n == 1:
+        return None
+    other = sorted(set(modules) - PER_WORKER)
+    if other:
+        return (f"WORKERS={n}: engines {other} share one model between threads; "
+                f"only {sorted(PER_WORKER)} can run more than 1")
+    if free_gb is None:
+        return None
+    if not need_gb or need_gb <= 0:
+        return f"WORKERS={n}: set WORKER_GB to the peak card memory of one job (each worker loads its own model copy)"
+    if n * need_gb > free_gb:
+        return f"WORKERS={n}: {n} x WORKER_GB {need_gb:g} GB = {n * need_gb:g} GB, the card has {free_gb:.1f} GB free"
+    return None
+
+
+def card_free_gb() -> float | None:
+    try:
+        import torch
+    except ImportError:
+        return None
+    if not torch.cuda.is_available():
+        return None
+    return torch.cuda.mem_get_info()[0] / 1e9
+
+
 def worker() -> None:
+    if os.environ.get("PRELOAD"):
+        # Warm one engine at start (for example PRELOAD=wan22-ti2v-5b/t2v), so the first job skips the load. Inside
+        # the worker, because each worker keeps its own copy.
+        try:
+            ENGINES[os.environ["PRELOAD"]].warm()
+        except Exception:  # noqa: BLE001 - a failed warm must not stop the worker; the first job loads again
+            traceback.print_exc()
     while True:
         jid = work.get()
+        if jid is None:  # stop (tests)
+            return
         with lock:
             job = jobs[jid]
             job["status"] = "IN_PROGRESS"
             save(job)
+        who = threading.current_thread().name
+        print(f"{stamp()} job {jid} {job['model']}/{job['mode']} started on {who}", flush=True)
         try:
             run(job)
             job["status"] = "COMPLETED"
         except Exception as e:  # noqa: BLE001 - any model failure becomes the job error the client reads
             traceback.print_exc()
             job.update(status="COMPLETED", error=f"{type(e).__name__}: {e}"[:500])
+        print(f"{stamp()} job {jid} {'failed' if job.get('error') else 'done'}", flush=True)
         with lock:
             save(job)
 
@@ -108,14 +158,37 @@ def validate(model: str, mode: str, inp: dict) -> str | None:
     return eng.validate(inp)
 
 
+def submit(model: str, mode: str, inp: dict) -> str:
+    jid = uuid.uuid4().hex
+    job = {"id": jid, "model": model, "mode": mode, "input": inp, "status": "IN_QUEUE",
+           "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    with lock:
+        jobs[jid] = job
+        save(job)
+    work.put(jid)
+    return jid
+
+
+def start_workers(n: int) -> list[threading.Thread]:
+    threads = [threading.Thread(target=worker, daemon=True, name=f"worker-{i}") for i in range(n)]
+    for t in threads:
+        t.start()
+    return threads
+
+
 ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+def stamp() -> str:
+    """UTC now with milliseconds, as scriptvox writes it (2026-12-04T10:00:00.123Z): the log shows when jobs ran."""
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "scriptvox-gen"
 
     def log_message(self, fmt, *args):  # one line per request, no headers (the key is a header)
-        print(f"{self.command} {self.path.split('?')[0]} -> {fmt % args}", flush=True)
+        print(f"{stamp()} {self.command} {self.path.split('?')[0]} -> {fmt % args}", flush=True)
 
     def reply(self, code: int, body: dict) -> None:
         data = json.dumps(body).encode()
@@ -136,7 +209,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         r = self.rest()
         if r == "/healthz":
-            return self.reply(200, {"ok": True, "queued": work.qsize(), "models": sorted(ENGINES)})
+            return self.reply(200, {"ok": True, "queued": work.qsize(), "workers": WORKERS,
+                                    "models": sorted(ENGINES)})
         fm = re.match(r"^/files/([0-9a-f]{32})\.(mp4|png|wav|json)$", r or "")
         if fm:
             f = OUT / f"{fm.group(1)}.{fm.group(2)}"
@@ -194,22 +268,20 @@ class Handler(BaseHTTPRequestHandler):
         bad = validate(parts[0], parts[1], inp) if isinstance(inp, dict) else "body must be an object"
         if bad:
             return self.reply(422, {"detail": bad})
-        jid = uuid.uuid4().hex
-        job = {"id": jid, "model": parts[0], "mode": parts[1], "input": inp, "status": "IN_QUEUE",
-               "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        with lock:
-            jobs[jid] = job
-            save(job)
-        work.put(jid)
+        jid = submit(parts[0], parts[1], inp)
         base = f"{PUBLIC}/requests/{jid}"
         self.reply(200, {"request_id": jid, "status_url": f"{base}/status", "response_url": base,
                          "cancel_url": f"{base}/cancel"})
 
 
 if __name__ == "__main__":
+    mods = [m.strip() for m in os.environ.get("ENGINES", "video").split(",")]
+    need = float(os.environ["WORKER_GB"]) if os.environ.get("WORKER_GB") else None
+    bad = workers_refusal(WORKERS, mods, need, card_free_gb() if WORKERS > 1 else None)
+    if bad:
+        print(f"{stamp()} refused: {bad}", flush=True)
+        raise SystemExit(2)
     load()
-    threading.Thread(target=worker, daemon=True).start()
-    if os.environ.get("PRELOAD"):
-        # Warm one engine at start (for example PRELOAD=wan22-ti2v-5b/t2v), so the first job skips the load.
-        threading.Thread(target=ENGINES[os.environ["PRELOAD"]].warm, daemon=True).start()
+    start_workers(WORKERS)
+    print(f"{stamp()} {WORKERS} worker(s), engines {mods}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "8080"))), Handler).serve_forever()

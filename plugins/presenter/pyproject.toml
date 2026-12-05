@@ -1,0 +1,27 @@
+[project]
+name = "scriptvox-presenter"
+version = "0.1.0"
+description = "ScriptVox opt-in presenter: a talking head from one picture and a voice (SadTalker on the CPU), in a separate plugin process."
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+  "torch==2.9.1", "torchvision==0.24.1", "numpy==1.26.4", "scipy==1.14.1",
+  "opencv-python-headless==4.10.0.84", "librosa==0.10.2.post1", "numba==0.60.0",
+  "kornia==0.7.3", "scikit-image==0.24.0", "facexlib==0.3.0", "imageio==2.36.1",
+  "imageio-ffmpeg==0.5.1", "pydub==0.25.1", "yacs==0.1.8", "pyyaml==6.0.2",
+  "safetensors==0.4.5", "tqdm==4.67.1", "setuptools==75.8.0",
+]
+
+[tool.uv]
+package = false
+required-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+# CPU wheels only: the default Linux torch pulls about 3 GB of CUDA libraries.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

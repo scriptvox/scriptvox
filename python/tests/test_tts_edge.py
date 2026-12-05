@@ -143,3 +143,10 @@ def test_chunks_keep_numbers_and_domains_whole():
     joined = " ".join(chunks)
     assert "3.5 million" in joined and "example.com" in joined and "enough?!" in joined
     assert all(c.strip(".!? ") for c in chunks)
+
+
+def test_chunks_split_at_the_danda_and_the_ethiopic_full_stop():
+    for mark in ("।", "።"):
+        sentence = " ".join(["শব্দ"] * 10) + mark + " "
+        chunks = tts_edge._chunks((sentence * 14).strip())
+        assert len(chunks) == 3 and all(c.endswith(mark) for c in chunks)

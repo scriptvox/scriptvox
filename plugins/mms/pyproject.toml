@@ -1,0 +1,21 @@
+[project]
+name = "scriptvox-mms"
+version = "0.1.0"
+description = "ScriptVox opt-in local voices of many languages (Meta MMS-TTS, VITS on the CPU), in a separate plugin process."
+requires-python = ">=3.12"
+license = "Apache-2.0"
+# The weights are CC BY-NC 4.0 (data on the voice rows); this code and these packages are not.
+# uroman (MIT style, acknowledgement asked) writes the scripts that a model reads in Latin letters.
+dependencies = ["transformers==4.57.3", "torch==2.9.1", "uroman==1.3.1.1"]
+
+[tool.uv]
+package = false
+
+# CPU wheels only: the default Linux torch pulls about 3 GB of CUDA libraries.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

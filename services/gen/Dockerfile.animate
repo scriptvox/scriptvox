@@ -1,0 +1,40 @@
+# DRAFT, not built. scriptvox-gen animate: Wan2.2-Animate-14B replace mode (engines_animate.py) behind the same queue.
+# Built by kaniko on a lab server like Dockerfile.video; weights are not in the image (init step pulls them with oras).
+# Code: Wan-Video/Wan2.2 (Apache-2.0) at commit 1ea34ff (21 Sep 2026) and facebookresearch/sam2 (Apache-2.0) at
+# 0e78a11, the commit requirements_animate.txt pins; both downloaded unchanged, sha256 checked (hashes read 4 Dec 2026).
+# Package set = requirements.txt plus requirements_animate.txt of that commit (transformers <= 4.51.3 there).
+# UNVERIFIED: every line below; the base tag's Python version (the flash-attn wheel is picked by it, 3.11 or 3.12);
+# that torch 2.8 of this base uses the cxx11 ABI the wheel names; that diffusers 0.35.1 has FluxKontextPipeline with
+# transformers 4.51.3 (process_pipepline.py imports it even in replace mode); the version pins (dashscope, imported by
+# generate.py and never called here, is not pinned).
+# devel base: SAM2 at 0e78a11 always builds its CUDA extension, and the replace preprocess calls it (fill_hole_area=8
+# in sam_utils.py, sam2/utils/misc.py imports sam2._C with no fallback at that commit).
+FROM pytorch/pytorch:2.8.0-cuda12.8-cudnn9-devel
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/* \
+ && pip install --no-cache-dir diffusers==0.35.1 "transformers==4.51.3" tokenizers==0.21.1 accelerate==1.10.1 \
+        peft==0.17.1 opencv-python-headless==4.11.0.86 imageio==2.37.0 imageio-ffmpeg==0.6.0 easydict==1.13 ftfy==6.3.1 \
+        dashscope decord==0.6.0 onnxruntime-gpu==1.22.0 pandas==2.3.2 matplotlib==3.10.6 loguru==0.7.3 \
+        sentencepiece==0.2.1 hydra-core==1.3.2 iopath==0.1.10 moviepy==2.2.1 einops==0.8.1 av==16.1.0 "numpy<2" Pillow \
+ # flash-attn: model_animate.py calls flash_attention, which asserts and has no fallback. Prebuilt wheel, no long compile.
+ && python -c "import sys,urllib.request,hashlib; t=f'cp{sys.version_info.major}{sys.version_info.minor}'; s={'cp311':'3d41b2fc55753faa7f45d6568ea73a96b96afb48b82994ab9b49bcbcb6c87588','cp312':'f25da18657a87fc83dc1bfb8b7751b82246e9db355510226b674fd437c34b5fb'}[t]; n=f'flash_attn-2.8.3+cu12torch2.8cxx11abiTRUE-{t}-{t}-linux_x86_64.whl'; d=urllib.request.urlopen('https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/'+n.replace('+','%2B')).read(); assert hashlib.sha256(d).hexdigest()==s, 'flash-attn wheel sha256'; open('/tmp/'+n,'wb').write(d)" \
+ && pip install --no-cache-dir --no-deps /tmp/flash_attn-*.whl && rm /tmp/flash_attn-*.whl \
+ && python -c "import urllib.request,tarfile,io,hashlib; d=urllib.request.urlopen('https://github.com/oras-project/oras/releases/download/v1.2.3/oras_1.2.3_linux_amd64.tar.gz').read(); assert hashlib.sha256(d).hexdigest()=='b4efc97a91f471f323f193ea4b4d63d8ff443ca3aab514151a30751330852827', 'oras tarball sha256'; tarfile.open(fileobj=io.BytesIO(d)).extract('oras','/usr/local/bin')" \
+ && python -c "import urllib.request,tarfile,io,hashlib,os; d=urllib.request.urlopen('https://github.com/Wan-Video/Wan2.2/archive/1ea34ff48f87168174e12956e200b1d908b1c5ff.tar.gz').read(); assert hashlib.sha256(d).hexdigest()=='53f34e7c29303b978470a2e022cbb621cfa5e020412688d4beb5f731d39b4513', 'wan2.2 sha256'; tarfile.open(fileobj=io.BytesIO(d)).extractall('/opt'); os.rename('/opt/Wan2.2-1ea34ff48f87168174e12956e200b1d908b1c5ff','/opt/wan22')" \
+ && python -c "import urllib.request,tarfile,io,hashlib; d=urllib.request.urlopen('https://github.com/facebookresearch/sam2/archive/0e78a118995e66bb27d78518c4bd9a3e95b4e266.tar.gz').read(); assert hashlib.sha256(d).hexdigest()=='e41f9507eff77cd1a23a1a6c1ac3f490bf8758a264761b26701a3f04110767e9', 'sam2 sha256'; tarfile.open(fileobj=io.BytesIO(d)).extractall('/opt')" \
+ # Built in place for the H100 (sm_90) and put on PYTHONPATH, not pip installed: a plain install may leave out the
+ # yaml files of sam2_configs, which hydra reads.
+ && mv /opt/sam2-0e78a118995e66bb27d78518c4bd9a3e95b4e266 /opt/sam2 && cd /opt/sam2 \
+ && TORCH_CUDA_ARCH_LIST=9.0 python setup.py build_ext --inplace && cd / \
+ && ln -s "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" /usr/local/bin/ffmpeg \
+ && python -c "import torch; assert torch.__version__.startswith('2.8.0'), torch.__version__" \
+ && cd /opt/wan22 && PYTHONPATH=/opt/sam2 python -c "import flash_attn, sam2, sam2._C, onnxruntime as o; print('imports ok', o.get_available_providers())"
+# ponytail: `import wan` asks for a CUDA device at import (wan/modules/t5.py, a default argument), and the build has no
+# GPU, so the wan and preprocess imports are checked at the first job on the card, not here.
+COPY server.py engines_h3.py engines_animate.py /app/
+# onnxruntime-gpu finds the CUDA and cuDNN libraries of the conda env (as in Dockerfile.lipsync); without them it
+# falls back to the CPU and pose takes minutes. UNVERIFIED for this base.
+ENV PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1 DIFFUSERS_NO_TELEMETRY=1 ENGINES=animate PYTHONPATH=/app:/opt/wan22:/opt/sam2 \
+    WAN22_CODE=/opt/wan22 PYTORCH_ALLOC_CONF=expandable_segments:True \
+    LD_LIBRARY_PATH=/opt/conda/lib
+EXPOSE 8080
+CMD ["python", "/app/server.py"]

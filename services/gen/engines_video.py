@@ -1,10 +1,14 @@
-"""Video and image engines for scriptvox-gen (diffusers). One model stays on the GPU; asking for another frees it."""
+"""Video and image engines for scriptvox-gen (diffusers). Each worker thread keeps one model on the GPU; asking for
+another frees it. A diffusers pipeline keeps the state of a run (scheduler timesteps, step index) on itself, so two
+threads must never share one: with WORKERS=2 each worker loads its own copy."""
 
 import os
 import re
+import threading
 from pathlib import Path
 
 MODELS = Path(os.environ.get("MODELS_DIR", "/models"))
+AUDIO_URI = re.compile(r"^data:audio/[a-z0-9.+-]+;base64,(.+)$", re.DOTALL)
 STEPS = int(os.environ.get("STEPS", "40"))
 FPS = 24
 # (width, height) per aspect; Wan 2.2 TI2V 5B is trained at 1280x704 (both sides divisible by 32).
@@ -15,18 +19,30 @@ NEGATIVE = (
     "flicker, jitter, static frame, overexposed"
 )
 
-_loaded: dict[str, object] = {}
+_local = threading.local()
+# One load at a time: loaders may patch process-wide state while they run, and two loads at once double the host
+# memory peak. Runs stay parallel.
+_load_lock = threading.Lock()
+
+
+def _loaded() -> dict:
+    """The pipelines of the calling worker thread."""
+    if not hasattr(_local, "d"):
+        _local.d = {}
+    return _local.d
 
 
 def resident(name: str, load):
-    """Keeps one pipeline on the GPU."""
-    if name not in _loaded:
+    """Keeps one pipeline on the GPU per worker thread."""
+    held = _loaded()
+    if name not in held:
         import torch
 
-        _loaded.clear()
+        held.clear()
         torch.cuda.empty_cache()
-        _loaded[name] = load()
-    return _loaded[name]
+        with _load_lock:
+            held[name] = load()
+    return held[name]
 
 
 def check_prompt(inp: dict, sizes: dict) -> str | None:
@@ -322,11 +338,193 @@ class AceStepMusic:
         return out, {"sample_rate": pipe.sample_rate, "seconds": round(pcm.shape[1] / pipe.sample_rate, 2)}
 
 
+def guide_format(data: bytes) -> str | None:
+    """The FFmpeg demuxer of a guide tune from its first bytes: wav, mp3 or flac. None for anything else."""
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return "wav"
+    if data[:4] == b"fLaC":
+        return "flac"
+    if data[:3] == b"ID3" or (len(data) > 1 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0):
+        return "mp3"
+    return None
+
+
+class AceStepSftCover:
+    """ACE-Step v1.5 XL SFT (MIT, diffusers copy `acestep-v15-xl-sft-diffusers`), melody first: the model sings the
+    lyrics on a guide tune (`src_audio`, `task_type="cover"`). Measured 21 Nov 2026 through the original ACE-Step 1.5
+    code, not yet through this diffusers port: SFT follows the guide's phrasing (notes per sung vowel 2.45 to 2.76,
+    real Emirati 2.6); the turbo model ignores the guide. 40 steps, guidance 5.
+    With no guide it is plain text to music on SFT."""
+
+    folder = "acestep-xl-sft"
+
+    def pipe(self):
+        def load():
+            import torch
+            from diffusers import AceStepPipeline
+
+            return AceStepPipeline.from_pretrained(MODELS / self.folder, torch_dtype=torch.bfloat16).to("cuda")
+
+        return resident(self.folder, load)
+
+    def warm(self):
+        self.pipe()
+
+    def validate(self, inp: dict) -> str | None:
+        err = AceStepMusic.validate(self, inp)
+        if err:
+            return err
+        if inp.get("guide_url") is not None and not AUDIO_URI.match(str(inp["guide_url"])):
+            return "guide_url must be a data:audio/...;base64 URI (wav, mp3 or flac)"
+        try:
+            if not 0.1 <= float(inp.get("strength", 0.5)) <= 1.0:
+                return "strength must be 0.1 to 1.0 (0.4 to 0.6 kept the guide's tune best)"
+            if inp.get("bpm") is not None and not 40 <= int(inp["bpm"]) <= 220:
+                return "bpm must be 40 to 220"
+        except (TypeError, ValueError):
+            return "strength and bpm must be numbers"
+        return None
+
+    def run(self, inp: dict, out_base: Path):
+        import base64
+        import subprocess
+        import tempfile
+        import wave
+
+        import numpy as np
+        import torch
+
+        pipe = self.pipe()
+        args = {
+            "prompt": inp["prompt"],
+            "lyrics": inp.get("lyrics", ""),
+            "audio_duration": float(inp.get("duration", 30)),
+            "vocal_language": inp.get("lang", "ar"),
+            "num_inference_steps": 40,
+            "guidance_scale": 5.0,
+        }
+        if inp.get("bpm") is not None:
+            args["bpm"] = int(inp["bpm"])
+        if inp.get("seed") is not None:
+            args["generator"] = torch.Generator("cuda").manual_seed(int(inp["seed"]))
+        if inp.get("guide_url"):
+            # FFmpeg decodes the guide to stereo at the model's rate (no torchaudio in this image). The demuxer comes
+            # from the first bytes, never from FFmpeg's guess, and only local files are read: a playlist or a concat
+            # list in the upload cannot make FFmpeg open another file or an address.
+            data = base64.b64decode(AUDIO_URI.match(inp["guide_url"]).group(1))
+            fmt = guide_format(data)
+            if fmt is None:
+                raise ValueError("guide_url must be WAV, MP3 or FLAC")
+            with tempfile.TemporaryDirectory() as tmp:
+                g = Path(tmp) / f"guide.{fmt}"
+                g.write_bytes(data)
+                raw = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-f", fmt,
+                                      "-i", str(g), "-t", "240", "-f", "f32le", "-ac", "2", "-ar",
+                                      str(pipe.sample_rate), "-"], capture_output=True, check=True, timeout=120).stdout
+            wav = torch.from_numpy(np.frombuffer(raw, dtype="<f4").reshape(-1, 2).T.copy())
+            args.update(task_type="cover", src_audio=wav,  # [channels, samples]; the pipeline moves it to the VAE
+                        audio_cover_strength=float(inp.get("strength", 0.5)))
+        audio = pipe(**args).audios[0]
+        pcm = (np.clip(audio.float().cpu().numpy(), -1.0, 1.0) * 32767).astype("<i2")
+        out = out_base.with_suffix(".wav")
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(pcm.shape[0])
+            w.setsampwidth(2)
+            w.setframerate(pipe.sample_rate)
+            w.writeframes(pcm.T.tobytes())
+        return out, {"sample_rate": pipe.sample_rate, "seconds": round(pcm.shape[1] / pipe.sample_rate, 2),
+                     "task": args.get("task_type", "text2music"), "strength": args.get("audio_cover_strength")}
+
+
+# An adapter is a folder under ACESTEP_ADAPTERS, named by its relative path (for example `v4/out/final`).
+ADAPTER_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}(/[a-z0-9][a-z0-9_-]{0,31}){0,4}$")
+_adapter_ok: set[tuple[str, str]] = set()
+
+
+def adapter_dir(root: Path, name: str, sha256: str | None) -> Path:
+    """The adapter folder for `name`, inside `root` only, and its weights checked against `sha256` (once a process)."""
+    import hashlib
+
+    if not (isinstance(name, str) and ADAPTER_NAME.match(name)):
+        raise ValueError("adapter must be a relative folder name of lower-case letters, digits, - and _")
+    d = (root / name).resolve()
+    if not d.is_relative_to(root.resolve()) or not (d / "adapter_config.json").is_file():
+        raise ValueError(f"adapter {name} is not a PEFT folder under the adapters folder")
+    if sha256 and (name, sha256) not in _adapter_ok:
+        h = hashlib.sha256()
+        with open(d / "adapter_model.safetensors", "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 22), b""):
+                h.update(chunk)
+        if h.hexdigest() != sha256:
+            raise ValueError(f"adapter {name} does not match its sha256")
+        _adapter_ok.add((name, sha256))
+    return d
+
+
+class AceStepHandlerSong:
+    """ACE-Step v1.5 XL SFT through the original ACE-Step 1.5 handler (MIT), the code path the guide measurements and
+    the adapters were made on. Each take runs `acestep_run.py` in its own process with the handler's Python, so one
+    adapter per process and the card is free after it. Input: prompt (the caption), lyrics, duration, guide_url,
+    strength, bpm, seed, lang, adapter (a name under ACESTEP_ADAPTERS, set by the row)."""
+
+    python = os.environ.get("ACESTEP_PYTHON", "/data/acestep-train/venv/bin/python")
+    adapters = Path(os.environ.get("ACESTEP_ADAPTERS", "/data/emirati-train"))
+    runner = Path(__file__).with_name("acestep_run.py")
+
+    def warm(self):
+        pass
+
+    def validate(self, inp: dict) -> str | None:
+        err = AceStepSftCover.validate(self, inp)
+        if err:
+            return err
+        if inp.get("adapter") is not None:
+            try:
+                adapter_dir(self.adapters, inp["adapter"], inp.get("adapter_sha256"))
+            except (ValueError, OSError) as e:
+                return str(e)
+        return None
+
+    def run(self, inp: dict, out_base: Path):
+        import base64
+        import json
+        import subprocess
+        import tempfile
+
+        out = out_base.with_suffix(".wav")
+        with tempfile.TemporaryDirectory() as tmp:
+            job = {"caption": inp["prompt"], "lyrics": inp.get("lyrics", ""), "duration": float(inp.get("duration", 30)),
+                   "out": str(out), "tmp": tmp, "lang": inp.get("lang", "ar")}
+            for k in ("strength", "bpm", "seed"):
+                if inp.get(k) is not None:
+                    job[k] = inp[k]
+            if inp.get("adapter"):
+                job["adapter"] = str(adapter_dir(self.adapters, inp["adapter"], inp.get("adapter_sha256")))
+            if inp.get("guide_url"):
+                data = base64.b64decode(AUDIO_URI.match(inp["guide_url"]).group(1))
+                fmt = guide_format(data)
+                if fmt is None:
+                    raise ValueError("guide_url must be WAV, MP3 or FLAC")
+                raw = Path(tmp) / f"upload.{fmt}"
+                raw.write_bytes(data)
+                # The handler reads only a plain WAV made here: fixed demuxer, local files only, at most 240 s.
+                job["guide"] = str(Path(tmp) / "guide.wav")
+                subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file", "-f", fmt,
+                                "-i", str(raw), "-t", "240", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le",
+                                job["guide"]], capture_output=True, check=True, timeout=120)
+            (Path(tmp) / "job.json").write_text(json.dumps(job))
+            r = subprocess.run([self.python, str(self.runner), str(Path(tmp) / "job.json")],
+                               capture_output=True, text=True, timeout=1800, check=False)
+            if r.returncode != 0 or not out.is_file():
+                raise RuntimeError(f"acestep exit {r.returncode}: {(r.stderr or r.stdout)[-400:]}")
+        return out, {"task": "cover" if inp.get("guide_url") else "text2music", "adapter": inp.get("adapter")}
+
 def free_gpu():
-    """Frees the resident pipeline, for an engine that runs in its own process."""
+    """Frees the resident pipeline of this worker, for an engine that runs in its own process. Other workers keep
+    theirs, so with WORKERS above 1 WORKER_GB must cover that process too."""
     import torch
 
-    _loaded.clear()
+    _loaded().clear()
     torch.cuda.empty_cache()
 
 
@@ -544,6 +742,8 @@ ENGINES = {
     "fastwan22-ti2v-5b/i2v": FastWanI2V(),
     "flux2-klein-4b/t2i": FluxKlein(),
     "acestep-xl-turbo/music": AceStepMusic(),
+    "acestep-xl-sft/music": AceStepSftCover(),
+    "acestep-sft/music": AceStepHandlerSong(),
     "seedvr2-3b/upscale": SeedVR2Upscale(),
     "birefnet/matte": BiRefNetMatte(),
     "rife426/interpolate": RifeInterpolate(),

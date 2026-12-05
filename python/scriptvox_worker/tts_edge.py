@@ -33,9 +33,9 @@ def _chunks(text: str) -> list[str]:
     """Sentences grouped up to about CHUNK_WORDS words; a text under 80 words stays whole."""
     if len(text.split()) < 80:
         return [text]
-    # A sentence ends at . ! ? (or the Arabic marks) followed by a space or the end, so "3.5", "e.g." inside a word
+    # A sentence ends at . ! ? (or the Arabic, Devanagari and Ethiopic marks) followed by a space or the end, so "3.5", "e.g." inside a word
     # and "example.com" stay whole, and "?!" stays with its sentence.
-    sentences = [p.strip() for p in re.split(r"(?<=[.!?\u061f\u06d4])\s+", text) if p.strip()]
+    sentences = [p.strip() for p in re.split(r"(?<=[.!?\u061f\u06d4\u0964\u1362])\s+", text) if p.strip()]
     out: list[str] = []
     for s in sentences:
         if out and len(out[-1].split()) + len(s.split()) <= CHUNK_WORDS:

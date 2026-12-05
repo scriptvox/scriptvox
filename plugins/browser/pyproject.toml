@@ -1,0 +1,10 @@
+[project]
+name = "scriptvox-browser"
+version = "0.1.0"
+description = "ScriptVox opt-in browser part: an HTML scene to frames with alpha in a pinned headless Chrome, in a separate plugin process."
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = ["playwright==1.65.2"]
+
+[tool.uv]
+package = false

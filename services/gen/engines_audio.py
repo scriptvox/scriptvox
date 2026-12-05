@@ -9,6 +9,7 @@ import base64
 import json
 import os
 import re
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -27,7 +28,16 @@ def decode_audio(uri: str, folder: str) -> str:
         raise ValueError("audio must be a data:audio/...;base64 URI")
     p = Path(folder) / "in.audio"
     p.write_bytes(base64.b64decode(m.group(1)))
-    return str(p)
+    # libsndfile (soundfile, torchaudio's fallback) cannot open an m4a or aac, which `generate --audio` accepts: FFmpeg
+    # makes one plain WAV for every engine. Local file only; the input was checked as audio by the client.
+    out = Path(folder) / "in.wav"
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file", "-i", str(p), "-vn", "-c:a", "pcm_s16le", str(out)],
+        capture_output=True,
+    )
+    if r.returncode != 0 or not out.is_file():
+        raise ValueError("audio could not be decoded: " + r.stderr.decode(errors="replace").strip()[-200:])
+    return str(out)
 
 
 class ChatterboxTTS:
@@ -292,8 +302,69 @@ class DemucsStems:
                      "rest_db": level(rest)}
 
 
+
+def master_chain(vocal_db: float, other_db: float) -> str:
+    """The FFmpeg graph of the song master. Inputs 0 to 3: vocals, drums, bass, other (Demucs order of the files).
+    The oud sits in `other`. Set on listening clips, 21 Nov 2026: vocal +3 dB with a 90 Hz high pass and a
+    light echo, other +1.5 dB, then one bus: 3.2 kHz +1.5 dB presence, 2:1 compressor, limiter, -14 LUFS."""
+    return (
+        f"[0:a]highpass=f=90,volume={vocal_db}dB,aecho=0.8:0.45:35|58|83:0.22|0.16|0.11[v];[3:a]volume={other_db}dB[o];"
+        "[v][1:a][2:a][o]amix=inputs=4:normalize=0,"
+        "highpass=f=30,equalizer=f=3200:t=q:w=1.0:g=1.5,"
+        "acompressor=threshold=-18dB:ratio=2:attack=20:release=250:makeup=1.5,"
+        "alimiter=limit=0.89:level=false,loudnorm=I=-14:TP=-1:LRA=11"
+    )
+
+
+class DemucsMaster(DemucsStems):
+    """A song master with a gain per stem: Demucs v4 splits vocals, drums, bass and other, each gets its gain, and
+    one bus chain makes a -14 LUFS master. Same weights as `demucs-htdemucs/stems`."""
+
+    def validate(self, inp: dict) -> str | None:
+        err = super().validate(inp)
+        if err:
+            return err
+        try:
+            for k in ("vocal_db", "other_db"):
+                if not -12 <= float(inp.get(k, 0)) <= 12:
+                    return f"{k} must be -12 to 12"
+        except (TypeError, ValueError):
+            return "vocal_db and other_db must be numbers"
+        return None
+
+    def run(self, inp: dict, out_base: Path):
+        import subprocess
+
+        import torch
+        import torchaudio
+        from demucs.apply import apply_model
+
+        m = self.model()
+        with tempfile.TemporaryDirectory() as tmp:
+            wav, sr = torchaudio.load(decode_audio(inp["audio_url"], tmp))
+            if sr != m.samplerate:
+                wav = torchaudio.functional.resample(wav, sr, m.samplerate)
+            wav = wav[:2] if wav.shape[0] >= 2 else wav.repeat(2, 1)
+            ref = wav.mean(0)
+            mean, std = ref.mean(), ref.std() + 1e-8
+            with torch.inference_mode():
+                src = apply_model(m, ((wav - mean) / std)[None].cuda(), split=True, overlap=0.25)[0]
+            src = src.cpu() * std + mean
+            files = []
+            for name in ("vocals", "drums", "bass", "other"):
+                f = Path(tmp) / f"{name}.wav"
+                torchaudio.save(str(f), src[m.sources.index(name)], m.samplerate)
+                files += ["-i", str(f)]
+            vocal_db, other_db = float(inp.get("vocal_db", 3.0)), float(inp.get("other_db", 1.5))
+            out = out_base.with_suffix(".wav")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", *files, "-filter_complex", master_chain(vocal_db, other_db),
+                            "-ar", "44100", "-c:a", "pcm_s16le", str(out)], check=True)
+        return out, {"vocal_db": vocal_db, "other_db": other_db, "lufs": -14}
+
+
 ENGINES = {
     "demucs-htdemucs/stems": DemucsStems(),
+    "demucs-htdemucs/master": DemucsMaster(),
     "chatterbox-mtl/tts": ChatterboxTTS(),
     "whisper-large-v3/stt": WhisperSTT(),
     "mmaudio-large-44k/v2a": MMAudioFoley(video=True),
