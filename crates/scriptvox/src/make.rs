@@ -6292,7 +6292,11 @@ fn fetch_stock(
                 None => {
                     let dest = stock_dir.join(&name);
                     let _ = std::fs::create_dir_all(&stock_dir);
-                    if let Err(e) = http_rows::download(&pick.url, &dl, &dest, None) {
+                    let local = rows
+                        .iter()
+                        .find(|r| r.name == pick.provider)
+                        .is_some_and(|r| http_rows::row_names_local(&pick.url, &r.hosts));
+                    if let Err(e) = http_rows::download_public(&pick.url, &dl, &dest, None, local) {
                         // A host that refuses (a rate limit on this address, measured on Commons) refuses the next
                         // clip too, so the next row answers. A broken transfer stays: a rerun resumes it.
                         if recorded_pick.is_none() && e.starts_with("download answered HTTP") {

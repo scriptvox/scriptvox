@@ -138,8 +138,10 @@ pub fn get(t: &Track, dir: &Path, cache_only: bool) -> Result<PathBuf, String> {
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let dest = dir.join(&name);
-    let url = test_url(t).unwrap_or_else(|| t.url.clone());
-    crate::http_rows::download(&url, &dir.join(".part"), &dest, None)
+    let test = test_url(t);
+    let local = test.is_some(); // only the loopback test base that `test_url` checks
+    let url = test.unwrap_or_else(|| t.url.clone());
+    crate::http_rows::download_public(&url, &dir.join(".part"), &dest, None, local)
         .map_err(|e| format!("the library track {} did not download: {e}", t.name))?;
     let got = sha256(&dest).map_err(|e| e.to_string())?;
     if got != t.sha256 {

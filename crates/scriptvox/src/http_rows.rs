@@ -650,6 +650,36 @@ pub fn download(url: &str, dir: &Path, dest: &Path, ca: Option<&str>) -> Result<
     download_try(url, dir, dest, ca, 0, true, false)
 }
 
+/// `download` for a file URL that came from a search or a list (stock clips, library tracks): redirects are followed,
+/// and every connection, each redirect hop too, goes only to a public address. `allow_local` comes from trusted
+/// configuration, never from the URL: a provider row that names this local address itself, or a test server.
+pub fn download_public(
+    url: &str,
+    dir: &Path,
+    dest: &Path,
+    ca: Option<&str>,
+    allow_local: bool,
+) -> Result<PathBuf, String> {
+    download_try(url, dir, dest, ca, 0, true, !allow_local)
+}
+
+/// True when the row's own hosts name the host of `url` and that host is a local address (a provider on the user's
+/// network, a test server): the one case `download_public` may connect to it.
+pub fn row_names_local(url: &str, hosts: &[String]) -> bool {
+    url.parse::<ureq::http::Uri>()
+        .ok()
+        .and_then(|u| {
+            u.host()
+                .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
+        })
+        .is_some_and(|h| {
+            h.parse::<std::net::IpAddr>().is_ok_and(local_ip)
+                && hosts
+                    .iter()
+                    .any(|x| x.trim_matches(['[', ']']).eq_ignore_ascii_case(&h))
+        })
+}
+
 /// `download` that follows no redirect: a 3xx answer is an error. For a URL that was checked before the call (a
 /// result URL of a connected service): a redirect would send the request to a host that nothing checked.
 /// `public`: the connection goes only to a public address (`agent_public`), for a URL that is not the service's own host.
@@ -693,6 +723,10 @@ fn download_try(
     // DNS and connect faults came and went here within a minute: wait, as for a rate limit.
     let mut resp = match req.call() {
         Ok(r) => r,
+        // A refused private address is an answer, not a fault: no retry.
+        Err(ureq::Error::Io(e)) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(format!("download failed: {e}"));
+        }
         Err(_) if busy < 6 => {
             // A connect fault may be a missing IPv6 route: the next try goes over IPv4.
             IPV4_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -930,6 +964,40 @@ mod tests {
         let dest = d.path().join("f");
         download(&url, d.path(), &dest, None).unwrap();
         assert_eq!(std::fs::read(dest).unwrap(), b"ok");
+    }
+
+    /// A list or search URL with a host name reaches only public addresses: `localhost` stands for a name that
+    /// resolves inside the network. The same server by its literal address (a row that names it) still answers.
+    #[test]
+    fn a_public_download_reaches_no_local_address_by_name() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut b = [0u8; 2048];
+                let _ = s.read(&mut b);
+                let _ = s.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+            }
+        });
+        let d = tempfile::tempdir().unwrap();
+        let by_name = download_public(
+            &format!("http://localhost:{port}/f"),
+            d.path(),
+            &d.path().join("a"),
+            None,
+            false,
+        );
+        assert!(by_name.is_err(), "{by_name:?}");
+        // A local address only when trusted configuration (a row that names it) allows it, never by the URL alone.
+        let url = format!("http://127.0.0.1:{port}/f");
+        assert!(!row_names_local(&url, &["example.com".into()]));
+        assert!(download_public(&url, d.path(), &d.path().join("b"), None, false).is_err());
+        assert!(row_names_local(&url, &["127.0.0.1".into()]));
+        let by_ip = download_public(&url, d.path(), &d.path().join("b"), None, true);
+        assert_eq!(std::fs::read(by_ip.unwrap()).unwrap(), b"ok");
     }
 
     /// A checked URL must not be sent on to another host: the second server stands for a machine nobody checked.

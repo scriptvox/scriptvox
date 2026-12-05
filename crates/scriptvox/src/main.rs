@@ -1964,6 +1964,11 @@ fn resolve_video(target: &str) -> Option<std::path::PathBuf> {
         r["artifacts"]["video"]
             .as_str()
             .map(std::path::PathBuf::from)
+    })
+    // The run folder can come from another person: the video it names counts only inside the project, links followed.
+    .filter(|v| {
+        let root = std::fs::canonicalize(".");
+        std::fs::canonicalize(v).is_ok_and(|c| root.is_ok_and(|r| c.starts_with(r)))
     });
     // A run of `generate` has no result.json: its clip is `scriptvox-out/<run id>-<row>.mp4`.
     made.or_else(|| {

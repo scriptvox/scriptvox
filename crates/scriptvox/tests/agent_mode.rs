@@ -392,3 +392,33 @@ fn a_clip_with_no_key_names_the_free_local_still() {
     );
     assert_eq!(v["next"][0], "scriptvox setup image-local --dry-run", "{v}");
 }
+
+/// A run folder can come from another person: a video its result.json names outside the project is not read.
+#[test]
+fn snapshot_reads_no_result_video_outside_the_project() {
+    let outside = tempfile::tempdir().unwrap();
+    let pic = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/media/01-testcard.mp4");
+    let far = outside.path().join("far.mp4");
+    std::fs::copy(pic, &far).unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let run = d.path().join(".scriptvox/runs/r_abc123");
+    std::fs::create_dir_all(&run).unwrap();
+    let result = serde_json::json!({"ok": true, "artifacts": {"video": far.display().to_string()}});
+    std::fs::write(run.join("result.json"), result.to_string()).unwrap();
+    let o = rvx()
+        .current_dir(d.path())
+        .env("SCRIPTVOX_DATA", d.path().join("data"))
+        .args(["snapshot", "r_abc123", "--json"])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["error"]["code"], "SVX_USAGE", "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not a video file"),
+        "{v}"
+    );
+}
