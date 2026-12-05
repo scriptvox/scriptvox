@@ -26,6 +26,7 @@ def test_an_m4a_input_becomes_a_wav(tmp_path, monkeypatch):
     bindir.mkdir()
     (bindir / "ffmpeg").symlink_to(ffmpeg())
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.syspath_prepend(str(Path(ENGINES).parent))  # the engine imports media_in from its own folder
     spec = importlib.util.spec_from_file_location("engines_audio", ENGINES)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

@@ -11,3 +11,12 @@ scriptvox-out/
 /.env
 site/media/
 .playwright-mcp/
+
+# Security review output (/threat-model, /vuln-scan, /triage, /patch): local only, never committed or published.
+/THREAT_MODEL.md
+/VULN-FINDINGS.*
+/TRIAGE.json
+/TRIAGE.security.md
+/PATCHES/
+/PATCHES.*
+/.threat-model-state/

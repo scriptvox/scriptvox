@@ -13,27 +13,31 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from media_in import URI, check_uri, save_uri, sniff
+
 MODELS = Path(os.environ.get("MODELS_DIR", "/models"))
 _loaded: dict[str, object] = {}
 PROMPTS = {
     "en": "Hello, and welcome. Today, we look at the city.",
     "ar": "مرحباً بكم. اليوم، نلقي نظرة على المدينة.",
 }
-DATA_URI = re.compile(r"^data:audio/[a-z0-9.+-]+;base64,(.+)$", re.DOTALL)
 
 
 def decode_audio(uri: str, folder: str) -> str:
-    m = DATA_URI.match(uri or "")
-    if not m:
-        raise ValueError("audio must be a data:audio/...;base64 URI")
+    bad = check_uri(uri, "audio")
+    if bad:
+        raise ValueError(f"audio: {bad}")
+    data = base64.b64decode(URI["audio"].match(uri).group(2))
     p = Path(folder) / "in.audio"
-    p.write_bytes(base64.b64decode(m.group(1)))
+    p.write_bytes(data)
     # libsndfile (soundfile, torchaudio's fallback) cannot open an m4a or aac, which `generate --audio` accepts: FFmpeg
-    # makes one plain WAV for every engine. Local file only; the input was checked as audio by the client.
+    # makes one plain WAV for every engine, at the source's own rate (Demucs works on music). The input gate of
+    # media_in: the demuxer comes from the first bytes, never from FFmpeg's guess, and only local files are read.
     out = Path(folder) / "in.wav"
     r = subprocess.run(
-        ["ffmpeg", "-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file", "-i", str(p), "-vn", "-c:a", "pcm_s16le", str(out)],
-        capture_output=True,
+        ["ffmpeg", "-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file", "-f", sniff("audio", data[:16]),
+         "-i", str(p), "-vn", "-c:a", "pcm_s16le", str(out)],
+        capture_output=True, timeout=600,
     )
     if r.returncode != 0 or not out.is_file():
         raise ValueError("audio could not be decoded: " + r.stderr.decode(errors="replace").strip()[-200:])
@@ -67,8 +71,8 @@ class ChatterboxTTS:
             return "text must be 1 to 2000 characters (split long scripts by sentence)"
         if inp.get("language", "ar") not in self.langs:
             return f"language must be one of {sorted(self.langs)}"
-        if inp.get("reference_audio_url") and not DATA_URI.match(inp["reference_audio_url"]):
-            return "reference_audio_url must be a data:audio URI"
+        if inp.get("reference_audio_url") and (bad := check_uri(inp["reference_audio_url"], "audio")):
+            return f"reference_audio_url: {bad}"
         return None
 
     def run(self, inp: dict, out_base: Path):
@@ -123,8 +127,9 @@ class WhisperSTT:
         self.model()
 
     def validate(self, inp: dict) -> str | None:
-        if not DATA_URI.match(inp.get("audio_url") or ""):
-            return "audio_url must be a data:audio URI"
+        bad = check_uri(inp.get("audio_url"), "audio")
+        if bad:
+            return f"audio_url: {bad}"
         return None
 
     def run(self, inp: dict, out_base: Path):
@@ -202,8 +207,8 @@ class MMAudioFoley:
         self.model()
 
     def validate(self, inp: dict) -> str | None:
-        if self.video and not re.match(r"^data:video/mp4;base64,", str(inp.get("video_url", ""))):
-            return "video_url must be a data:video/mp4;base64 URI"
+        if self.video and (bad := check_uri(inp.get("video_url"), "video")):
+            return f"video_url: {bad}"
         if not self.video and not str(inp.get("prompt", "")).strip():
             return "prompt is required for text to audio"
         if len(str(inp.get("prompt", ""))) > 500:
@@ -223,8 +228,7 @@ class MMAudioFoley:
         clip = sync = None
         with tempfile.TemporaryDirectory() as tmp:
             if self.video:
-                src = Path(tmp) / "in.mp4"
-                src.write_bytes(base64.b64decode(inp["video_url"].split(",", 1)[1]))
+                src = save_uri(inp["video_url"], "video", Path(tmp) / "in")
                 info = load_video(src, secs, load_all_frames=False)
                 clip, sync = info.clip_frames.unsqueeze(0), info.sync_frames.unsqueeze(0)
                 secs = info.duration_sec
@@ -273,8 +277,9 @@ class DemucsStems:
         self.model()
 
     def validate(self, inp: dict) -> str | None:
-        if not DATA_URI.match(inp.get("audio_url") or ""):
-            return "audio_url must be a data:audio URI"
+        bad = check_uri(inp.get("audio_url"), "audio")
+        if bad:
+            return f"audio_url: {bad}"
         return None
 
     def run(self, inp: dict, out_base: Path):

@@ -7,6 +7,8 @@ import re
 import threading
 from pathlib import Path
 
+from media_in import MAX_LONG_CLIP_PIXELS, URI, check_clip, check_uri, save_uri
+
 MODELS = Path(os.environ.get("MODELS_DIR", "/models"))
 AUDIO_URI = re.compile(r"^data:audio/[a-z0-9.+-]+;base64,(.+)$", re.DOTALL)
 STEPS = int(os.environ.get("STEPS", "40"))
@@ -105,16 +107,17 @@ class WanT2V:
 
 
 def decode_image(uri: str):
+    """A client picture, read only as PNG, JPEG or WebP after its first bytes say it is one."""
     import base64
     import io
-    import re
 
+    bad = check_uri(uri, "image")
+    if bad:
+        raise ValueError(f"image_url: {bad}")
     from PIL import Image
 
-    m = re.match(r"^data:image/[a-z0-9.+-]+;base64,(.+)$", uri or "", re.DOTALL)
-    if not m:
-        raise ValueError("image_url must be a data:image/...;base64 URI")
-    return Image.open(io.BytesIO(base64.b64decode(m.group(1)))).convert("RGB")
+    raw = base64.b64decode(URI["image"].match(uri).group(2))
+    return Image.open(io.BytesIO(raw), formats=("PNG", "JPEG", "WEBP")).convert("RGB")
 
 
 def cover(img, w: int, h: int):
@@ -141,8 +144,9 @@ class WanI2V(WanT2V):
         return resident(self.folder + "-i2v", load)
 
     def validate(self, inp: dict) -> str | None:
-        if not str(inp.get("image_url", "")).startswith("data:image/"):
-            return "image_url must be a data:image URI (the first frame)"
+        bad = check_uri(inp.get("image_url"), "image")
+        if bad:
+            return f"image_url (the first frame): {bad}"
         return super().validate(inp)
 
     def run(self, inp: dict, out_base: Path):
@@ -243,8 +247,9 @@ class FastWanI2V(FastWanT2V):
     pipeline = "WanImageToVideoPipeline"
 
     def validate(self, inp: dict) -> str | None:
-        if not str(inp.get("image_url", "")).startswith("data:image/"):
-            return "image_url must be a data:image URI (the first frame)"
+        bad = check_uri(inp.get("image_url"), "image")
+        if bad:
+            return f"image_url (the first frame): {bad}"
         return super().validate(inp)
 
 
@@ -267,8 +272,8 @@ class FluxKlein:
 
     def validate(self, inp: dict) -> str | None:
         refs = inp.get("image_urls", [])
-        if not isinstance(refs, list) or len(refs) > 4 or not all(str(u).startswith("data:image/") for u in refs):
-            return "image_urls must be at most 4 data:image URIs (reference pictures)"
+        if not isinstance(refs, list) or len(refs) > 4 or any(check_uri(u, "image") for u in refs):
+            return "image_urls must be at most 4 data:image/png, jpeg or webp URIs (reference pictures)"
         return check_prompt(inp, IMAGE_SIZES)
 
     def run(self, inp: dict, out_base: Path):
@@ -541,8 +546,9 @@ class SeedVR2Upscale:
         pass
 
     def validate(self, inp: dict) -> str | None:
-        if not re.match(r"^data:video/mp4;base64,", str(inp.get("video_url", ""))):
-            return "video_url must be a data:video/mp4;base64 URI"
+        bad = check_uri(inp.get("video_url"), "video")
+        if bad:
+            return f"video_url: {bad}"
         if int(inp.get("resolution", 1080)) not in (720, 1080, 1440, 2160):
             return "resolution (the short side) must be 720, 1080, 1440 or 2160"
         if (int(inp.get("batch_size", 41)) - 1) % 4:
@@ -550,14 +556,13 @@ class SeedVR2Upscale:
         return None
 
     def run(self, inp: dict, out_base: Path):
-        import base64
         import subprocess
         import tempfile
 
         free_gpu()
         with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "in.mp4"
-            src.write_bytes(base64.b64decode(inp["video_url"].split(",", 1)[1]))
+            src = save_uri(inp["video_url"], "video", Path(tmp) / "in")
+            check_clip(src, MAX_LONG_CLIP_PIXELS)
             part = out_base.with_suffix(".part.mp4")
             cmd = [
                 "python", str(self.cli), str(src), "--output", str(part), "--video_backend", "ffmpeg",
@@ -601,12 +606,12 @@ class BiRefNetMatte:
         self.model()
 
     def validate(self, inp: dict) -> str | None:
-        if not re.match(r"^data:video/mp4;base64,", str(inp.get("video_url", ""))):
-            return "video_url must be a data:video/mp4;base64 URI"
+        bad = check_uri(inp.get("video_url"), "video")
+        if bad:
+            return f"video_url: {bad}"
         return None
 
     def run(self, inp: dict, out_base: Path):
-        import base64
         import tempfile
 
         import imageio.v2 as iio
@@ -618,8 +623,9 @@ class BiRefNetMatte:
         mean = torch.tensor([0.485, 0.456, 0.406], device="cuda").view(1, 3, 1, 1)
         std = torch.tensor([0.229, 0.224, 0.225], device="cuda").view(1, 3, 1, 1)
         with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "in.mp4"
-            src.write_bytes(base64.b64decode(inp["video_url"].split(",", 1)[1]))
+            # A clean copy, and its size checked before every frame is read into memory.
+            src = save_uri(inp["video_url"], "video", Path(tmp) / "in")
+            check_clip(src)
             reader = iio.get_reader(str(src))
             fps = reader.get_meta_data().get("fps", FPS)
             frames = [f for f in reader]
@@ -674,14 +680,14 @@ class RifeInterpolate:
         self.model()
 
     def validate(self, inp: dict) -> str | None:
-        if not re.match(r"^data:video/mp4;base64,", str(inp.get("video_url", ""))):
-            return "video_url must be a data:video/mp4;base64 URI"
+        bad = check_uri(inp.get("video_url"), "video")
+        if bad:
+            return f"video_url: {bad}"
         if int(inp.get("multi", 2)) not in (2, 4):
             return "multi must be 2 or 4 (frames out per frame in)"
         return None
 
     def run(self, inp: dict, out_base: Path):
-        import base64
         import tempfile
 
         import imageio.v2 as iio
@@ -692,8 +698,9 @@ class RifeInterpolate:
         net = self.model()
         multi = int(inp.get("multi", 2))
         with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "in.mp4"
-            src.write_bytes(base64.b64decode(inp["video_url"].split(",", 1)[1]))
+            # A clean copy, and its size checked before every frame is read into memory.
+            src = save_uri(inp["video_url"], "video", Path(tmp) / "in")
+            check_clip(src)
             reader = iio.get_reader(str(src))
             fps = float(reader.get_meta_data().get("fps", FPS))
             frames = [f for f in reader]

@@ -20,7 +20,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import engines_animate as eanim
 import engines_audio as ea
+import engines_lipsync as el
 import engines_video as ev
+import media_in
 
 
 def guide():
@@ -53,7 +55,7 @@ def adapters():
 
 
 def master():
-    m, uri = ea.DemucsMaster(), "data:audio/wav;base64,UklGRg=="
+    m, uri = ea.DemucsMaster(), "data:audio/wav;base64,UklGRgAAAABXQVZFZm10IA=="  # a WAV head
     assert m.validate({"audio_url": uri}) is None
     assert m.validate({"audio_url": uri, "vocal_db": 12, "other_db": -12}) is None
     for bad in [{"vocal_db": 13}, {"other_db": "x"}, {"vocal_db": float("nan")}, {"other_db": None}]:
@@ -177,6 +179,99 @@ def resident_per_worker():
             sys.modules["torch"] = real
 
 
+def input_gate():
+    """A playlist or a concat list sent as video or sound is refused by validate, and by save_uri and the audio
+    decoder before FFmpeg runs; a real head passes. The frame cap refuses a long clip before it is decoded."""
+    import base64
+
+    lists = [b"#EXTM3U\n#EXT-X-TARGETDURATION:1\nseg.ts\n", b"ffconcat version 1.0\nfile seg.mp4\n"]
+    vid = "data:video/mp4;base64," + base64.b64encode(b"\0\0\0\x18ftypisom" + bytes(8)).decode()
+    wav = "data:audio/wav;base64," + base64.b64encode(b"RIFF\0\0\0\0WAVEfmt " + bytes(4)).decode()
+    png = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + bytes(8)).decode()
+    video = [(el.ENGINES["latentsync-16/lipsync"], {"audio_url": wav}), (ev.ENGINES["seedvr2-3b/upscale"], {}),
+             (ev.ENGINES["birefnet/matte"], {}), (ev.ENGINES["rife426/interpolate"], {}),
+             (ea.ENGINES["mmaudio-large-44k/v2a"], {})]
+    audio = [(el.ENGINES["latentsync-16/lipsync"], "audio_url", {"video_url": vid}),
+             (ea.ENGINES["whisper-large-v3/stt"], "audio_url", {}), (ea.ENGINES["demucs-htdemucs/stems"], "audio_url", {}),
+             (ea.ENGINES["chatterbox-mtl/tts"], "reference_audio_url", {"text": "hi"})]
+    for e, rest in video:
+        assert e.validate({"video_url": vid, **rest}) is None, e
+    for e, key, rest in audio:
+        assert e.validate({key: wav, **rest}) is None, e
+    assert ev.ENGINES["wan22-ti2v-5b/i2v"].validate({"prompt": "p", "image_url": png}) is None
+    real = media_in.subprocess.run, ea.subprocess.run
+
+    def no_ffmpeg(*a, **k):
+        raise AssertionError("FFmpeg ran on a refused input")
+
+    media_in.subprocess.run = ea.subprocess.run = no_ffmpeg
+    try:
+        for text in lists:
+            b64 = base64.b64encode(text).decode()
+            for e, rest in video:
+                assert e.validate({"video_url": "data:video/mp4;base64," + b64, **rest}), e
+            for e, key, rest in audio:
+                assert e.validate({key: "data:audio/wav;base64," + b64, **rest}), e
+            assert ev.ENGINES["wan22-ti2v-5b/i2v"].validate({"prompt": "p", "image_url": "data:image/png;base64," + b64})
+            with tempfile.TemporaryDirectory() as t:
+                for kind in ("video", "audio"):
+                    uri = f"data:{'video/mp4' if kind == 'video' else 'audio/wav'};base64,{b64}"
+                    try:
+                        media_in.save_uri(uri, kind, Path(t) / "in")
+                    except ValueError:
+                        pass
+                    else:
+                        raise AssertionError(f"save_uri took a list as {kind}")
+                try:
+                    ea.decode_audio("data:audio/wav;base64," + b64, t)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("decode_audio took a list")
+                try:
+                    ev.decode_image("data:image/png;base64," + b64)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("decode_image took a list")
+    finally:
+        media_in.subprocess.run, ea.subprocess.run = real
+
+    assert media_in.clip_refusal(241, 1280, 704) is None and media_in.clip_refusal(600, 1920, 1080) is None
+    assert media_in.clip_refusal(601, 1920, 1080) and media_in.clip_refusal(100_000, 64, 64) is None
+    assert media_in.clip_refusal(1_000_000, 640, 360)
+    real_size = media_in.clip_size
+    media_in.clip_size = lambda p: (36_000, 1920, 1080)  # 10 min of 1080p at 60 fps from a few MB
+    try:
+        media_in.check_clip(Path("x.mp4"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("the frame cap took an oversize clip")
+    finally:
+        media_in.clip_size = real_size
+    if not shutil.which("ffmpeg"):
+        print("input_gate: clean copy skipped, no ffmpeg")
+        return
+    with tempfile.TemporaryDirectory() as t:
+        # A clip whose tags claim another size: the clean copy carries no client tags, and the probe reads the stream.
+        c, fake = Path(t) / "c.mp4", "Video: h264, 16x16, frame= 1"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=24:duration=1",
+                        "-metadata", f"title={fake}", "-metadata:s:v:0", f"comment={fake}", "-c:v", "libx264",
+                        "-pix_fmt", "yuv420p", str(c)], check=True, timeout=60)
+        clean = media_in.save_uri("data:video/mp4;base64," + base64.b64encode(c.read_bytes()).decode(), "video",
+                                  Path(t) / "in")
+        log = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(clean)], capture_output=True, text=True).stderr
+        assert "16x16" not in log and "320x240" in log, log
+        try:
+            import av  # noqa: F401
+        except ImportError:
+            print("input_gate: clip_size skipped, no PyAV")
+            return
+        assert media_in.clip_size(clean) == (24, 320, 240), media_in.clip_size(clean)
+        assert media_in.check_clip(clean) == 24
+
+
 def animate_replace():
     """Wan2.2-Animate replace (stub, no run): the body the `swap` row sends is valid, bad bodies are refused, and the
     two command lines keep the README flags for replacement."""
@@ -214,7 +309,7 @@ def animate_motion():
 
 
 if __name__ == "__main__":
-    for f in (guide, adapters, master, master_graph, workers, resident_per_worker, animate_replace,
+    for f in (guide, adapters, master, master_graph, workers, resident_per_worker, input_gate, animate_replace,
               animate_motion):
         f()
     print("services/gen engines: ok")

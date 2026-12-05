@@ -6,17 +6,15 @@ face models non-commercial research only. ScriptVox runs them as a separate part
 Weights: MODELS_DIR/latentsync-16 (relayed, no internet), seen by the code as /opt/latentsync/checkpoints.
 """
 
-import base64
 import os
-import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
+from media_in import MAX_LONG_CLIP_PIXELS, check_clip, check_uri, save_uri
+
 CODE = "/opt/latentsync"
-VIDEO = re.compile(r"^data:video/mp4;base64,(.+)$", re.DOTALL)
-AUDIO = re.compile(r"^data:audio/[a-z0-9.+-]+;base64,(.+)$", re.DOTALL)
 _loaded: dict[str, object] = {}
 
 
@@ -57,23 +55,25 @@ class LatentSync:
         self.model()
 
     def validate(self, inp: dict) -> str | None:
-        if not VIDEO.match(inp.get("video_url") or ""):
-            return "video_url must be a data:video/mp4 URI"
-        if not AUDIO.match(inp.get("audio_url") or ""):
-            return "audio_url must be a data:audio URI"
+        for key, kind in (("video_url", "video"), ("audio_url", "audio")):
+            bad = check_uri(inp.get(key), kind)
+            if bad:
+                return f"{key}: {bad}"
         return None
 
     def run(self, inp: dict, out_base: Path):
         import torch
 
-        pipe, config = self.model()
         out = out_base.with_suffix(".mp4")
         with tempfile.TemporaryDirectory() as tmp:
-            video, audio = Path(tmp) / "in.mp4", Path(tmp) / "in.audio"
-            video.write_bytes(base64.b64decode(VIDEO.match(inp["video_url"]).group(1)))
-            audio.write_bytes(base64.b64decode(AUDIO.match(inp["audio_url"]).group(1)))
+            # Clean copies through the input gate of media_in.
+            video = save_uri(inp["video_url"], "video", Path(tmp) / "src")
+            check_clip(video, MAX_LONG_CLIP_PIXELS)
+            voice = save_uri(inp["audio_url"], "audio", Path(tmp) / "voice")
             wav = Path(tmp) / "in.wav"
-            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(audio), "-ac", "1", "-ar", "16000", str(wav)], check=True)
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file", "-f", "wav",
+                            "-i", str(voice), "-ac", "1", "-ar", "16000", str(wav)], check=True, timeout=600)
+            pipe, config = self.model()
             work = Path(tmp) / "work"
             pipe(
                 video_path=str(video),

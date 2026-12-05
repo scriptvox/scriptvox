@@ -10,7 +10,7 @@ RUN pip install --no-cache-dir chatterbox-tts==0.1.7 faster-whisper==1.2.1 \
     demucs==4.0.1 \
  && pip install --no-cache-dir --no-deps https://github.com/hkchengrex/MMAudio/archive/974010a026c731054592d8f777218bd9d85a6c24.tar.gz \
  && python -c "import chatterbox.mtl_tts, faster_whisper, mmaudio.eval_utils, mmaudio.model.networks, demucs.apply; print('imports ok')"
-COPY server.py engines_audio.py /app/
+COPY server.py media_in.py engines_audio.py /app/
 ENV PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1 ENGINES=audio PYTHONPATH=/app
 EXPOSE 8080
 CMD ["python", "/app/server.py"]
