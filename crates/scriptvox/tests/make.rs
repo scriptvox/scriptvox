@@ -818,6 +818,60 @@ fn export_bundle_is_one_folder_and_a_zip() {
     assert_eq!(o.status.code(), Some(2));
 }
 
+/// A shared project can hold links: export refuses a link in its folder, in the run folder, and as a bundle part,
+/// and the file outside stays as it was.
+#[cfg(unix)]
+#[test]
+fn export_and_bundle_refuse_links_in_the_project() {
+    use std::os::unix::fs::symlink;
+    let Some(ff) = ready() else { return };
+    let e = Env::new(&ff);
+    let (code, v) = e.make("A short line for the link check, with captions.", "ok", &[]);
+    assert_eq!(code, 0, "{v}");
+    let run = v["run_id"].as_str().unwrap();
+    let p = e.dir.path();
+    let outside = e.dir.path().join("outside.txt");
+    std::fs::write(&outside, "keep").unwrap();
+    let export = |args: &[&str]| {
+        let o = common::bin()
+            .current_dir(p)
+            .env("SCRIPTVOX_DATA", p.join("data"))
+            .args([&["export", run], args, &["--json"]].concat())
+            .output()
+            .unwrap();
+        let x: Value = serde_json::from_slice(&o.stdout).unwrap();
+        (o.status.code(), x)
+    };
+    let refused = |(code, x): (Option<i32>, Value), name: &str| {
+        assert_eq!(code, Some(2), "{x}");
+        assert!(
+            x["error"]["message"].as_str().unwrap().contains(name),
+            "{x}"
+        );
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
+    };
+    // A link in the export folder is not written through.
+    let out = p.join(format!("scriptvox-out/{run}-export"));
+    std::fs::create_dir_all(&out).unwrap();
+    symlink(&outside, out.join("credits.txt")).unwrap();
+    refused(export(&[]), "credits.txt");
+    std::fs::remove_file(out.join("credits.txt")).unwrap();
+    // A run file that is a link is not copied out as a plain file.
+    let srt = p.join(format!(".scriptvox/runs/{run}/captions.srt"));
+    std::fs::rename(&srt, p.join("srt.bak")).unwrap();
+    symlink(&outside, &srt).unwrap();
+    refused(export(&["--dir", "d"]), "captions.srt");
+    assert!(!p.join("d/captions.srt").exists());
+    std::fs::remove_file(&srt).unwrap();
+    std::fs::rename(p.join("srt.bak"), &srt).unwrap();
+    // A bundle part that is a link is not put in the bundle.
+    let story = p.join(format!("scriptvox-out/{run}-storyboard"));
+    std::fs::create_dir_all(&story).unwrap();
+    symlink(&outside, story.join("storyboard.png")).unwrap();
+    refused(export(&["--bundle", "b.zip"]), "storyboard.png");
+    assert!(!p.join("b/storyboard.png").exists() && !p.join("b.zip").exists());
+}
+
 #[test]
 fn export_writes_more_formats_and_a_transparent_overlay() {
     let Some(ff) = ready() else { return };

@@ -45,6 +45,10 @@ pub fn finish(mut env: Envelope, run: &str, folder: &Path, zip: Option<&Path>) -
         (dir.join("takes.png"), "takes.png"),
         (story, "storyboard.png"),
     ] {
+        // A copy follows a link: the bundle takes plain files only.
+        if let Err(e) = crate::fs_safe::plain_file(&from) {
+            return Envelope::fail("export", Exit::Usage, e.to_string(), None);
+        }
         if from.is_file() {
             let _ = std::fs::copy(&from, folder.join(name));
         }

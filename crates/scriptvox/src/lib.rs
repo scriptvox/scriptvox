@@ -58,6 +58,7 @@ pub mod fetch_youtube;
 pub mod filterpath;
 pub mod fit;
 pub mod formula;
+pub mod fs_safe;
 pub mod gates;
 pub mod generate;
 pub mod generators;

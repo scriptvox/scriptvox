@@ -683,6 +683,42 @@ fn folder(a: Args) -> Envelope {
         .dir
         .clone()
         .unwrap_or_else(|| PathBuf::from("scriptvox-out").join(format!("{stem}-export")));
+    // No link in the folder written to, in the run folder read from, or as a file of the run copied out.
+    let (base, rel) = match &a.dir {
+        Some(d) => (d.as_path(), Path::new("")),
+        None => (Path::new("."), out.as_path()),
+    };
+    let from_run = [video.clone(), video.with_extension("credits.txt")];
+    // A video that result.json names (not one the user typed) must stay in the project once every link is followed.
+    let inside = |f: &Path| -> std::io::Result<()> {
+        let root = std::fs::canonicalize(".")?;
+        match std::fs::canonicalize(f) {
+            Ok(c) if !c.starts_with(&root) => Err(std::io::Error::other(format!(
+                "{} is outside the project; result.json may name only a file in it",
+                f.display()
+            ))),
+            _ => Ok(()),
+        }
+    };
+    if let Err(e) = (if file.is_none() {
+        inside(&video)
+    } else {
+        Ok(())
+    })
+    .and_then(|_| crate::fs_safe::no_links(base, rel, true))
+    .and_then(|_| crate::fs_safe::no_links(Path::new("."), &dir, false))
+    .and_then(|_| {
+        from_run
+            .iter()
+            .skip(usize::from(file.is_some()))
+            .try_for_each(|f| crate::fs_safe::plain_file(f))
+    }) {
+        return fail(
+            Exit::Usage,
+            e.to_string(),
+            "Put a copy of the file in place of the link, or give another folder with --dir.",
+        );
+    }
     let ff = match Ffmpeg::locate(a.use_system, true) {
         Ok(f) => f,
         Err(e) => return crate::engine_ffmpeg::locate_failure("export", e),

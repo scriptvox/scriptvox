@@ -363,11 +363,19 @@ fn write_page(out: Option<PathBuf>, limit: usize, edit: bool, live: bool) -> Env
         .unwrap_or_default();
     let out = out.unwrap_or_else(|| PathBuf::from("scriptvox-out/review.html"));
     if let Some(d) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
-        if let Err(e) = std::fs::create_dir_all(d) {
+        // A relative page path (the default one too) sits in the project: no folder on the way may be a link.
+        let chain = if d.is_relative() {
+            crate::fs_safe::no_links(Path::new("."), d, false)
+        } else {
+            Ok(())
+        };
+        if let Err(e) = chain.and_then(|_| std::fs::create_dir_all(d)) {
             return Envelope::fail("review", Exit::Error, format!("{}: {e}", d.display()), None);
         }
     }
-    if let Err(e) = std::fs::write(&out, page_live(&name, &runs, edit, live)) {
+    if let Err(e) = crate::fs_safe::plain_file(&out)
+        .and_then(|_| std::fs::write(&out, page_live(&name, &runs, edit, live)))
+    {
         return Envelope::fail(
             "review",
             Exit::Error,
@@ -387,6 +395,8 @@ pub fn waveform(project: &Path, dir: &Path, id: &str) -> Option<PathBuf> {
         .iter()
         .map(|n| dir.join(n))
         .find(|p| p.is_file())?;
+    // FFmpeg opens the picture's path itself: no link may be on the way to it.
+    crate::fs_safe::no_links(project, Path::new("scriptvox-out/review"), true).ok()?;
     let ff = crate::engine_ffmpeg::Ffmpeg::locate(false, false).ok()?;
     let out = std::path::absolute(
         project
@@ -493,6 +503,22 @@ table{{border-collapse:collapse;width:100%}}td,th{{padding:6px 8px;border-top:1p
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_waveform_is_not_written_through_a_link() {
+        let d = tempfile::tempdir().unwrap();
+        let (project, run) = (d.path().join("p"), d.path().join("run"));
+        std::fs::create_dir_all(project.join("scriptvox-out/review")).unwrap();
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("voice.wav"), "x").unwrap();
+        let target = d.path().join("outside.txt");
+        std::fs::write(&target, "keep").unwrap();
+        std::os::unix::fs::symlink(&target, project.join("scriptvox-out/review/r_1-wave.png"))
+            .unwrap();
+        assert_eq!(waveform(&project, &run, "r_1"), None);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+    }
 
     #[test]
     fn every_value_is_escaped_and_the_page_runs_no_script() {
