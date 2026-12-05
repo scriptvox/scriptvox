@@ -515,30 +515,21 @@ impl Ffmpeg {
     pub fn shown_size(&self, file: &Path) -> Option<(u32, u32)> {
         // Checked by its first bytes, then opened as that format from the file protocol only.
         let gate = crate::media_gate::input(file).ok()?;
-        // FFprobe 6 (Ubuntu 24.04) has no `stream_side_data` section and refuses the whole query, so a second query
-        // asks for the size only (no turn read).
-        let v = [
-            "stream=width,height:stream_side_data=rotation",
-            "stream=width,height",
-        ]
-        .into_iter()
-        .find_map(|entries| {
-            let out = Command::new(&self.ffprobe)
-                .args([
-                    "-v",
-                    "error",
-                    "-select_streams",
-                    "v:0",
-                    "-show_entries",
-                    entries,
-                ])
-                .args(["-of", "json"])
-                .args(&gate)
-                .output()
-                .ok()?;
-            let v: Value = serde_json::from_slice(&out.stdout).ok()?;
-            v["streams"][0]["width"].is_u64().then_some(v)
-        })?;
+        let out = Command::new(&self.ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height:stream_side_data=rotation",
+                "-of",
+                "json",
+            ])
+            .args(gate)
+            .output()
+            .ok()?;
+        let v: Value = serde_json::from_slice(&out.stdout).ok()?;
         let s = &v["streams"][0];
         let (w, h) = (s["width"].as_u64()? as u32, s["height"].as_u64()? as u32);
         let turned = s["side_data_list"]

@@ -19,20 +19,24 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    env:
-      SCRIPTVOX_FFMPEG: /usr/bin/ffmpeg
     steps:
       - uses: actions/checkout@v4
 
-      - name: Rust 1.99.1, FFmpeg, uv
+      - name: Rust 1.99.1, uv
         run: |
           rustup toolchain install 1.99.1 --profile minimal --component rustfmt,clippy
           rustup default 1.99.1
-          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
-          # Captions and cards need FFmpeg's `ass` filter (libass).
-          ffmpeg -hide_banner -filters | awk '{print $2}' | grep -qx ass
           curl -LsSf https://astral.sh/uv/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # The pinned FFmpeg of toolchain.lock (sha256 checked), as users get it. Ubuntu's FFmpeg 6 is too old: its ffprobe
+      # cannot force a decoder (`-c:v`), which the media gate gives for every picture.
+      - name: Pinned FFmpeg
+        run: |
+          SCRIPTVOX_DATA="$PWD/target/ci-data" cargo run --locked -q -- setup --json > /dev/null
+          F=$(ls -d "$PWD"/target/ci-data/tools/ffmpeg/*/bin/ffmpeg | tail -1)
+          "$F" -hide_banner -filters | awk '{print $2}' | grep -qx ass
+          echo "SCRIPTVOX_FFMPEG=$F" >> "$GITHUB_ENV"
 
       # No `cargo fmt` here: it reads every `mod` line, also those behind a feature that this tree does not have, and
       # stops on the missing files. The format is checked before each commit where the code is written.
