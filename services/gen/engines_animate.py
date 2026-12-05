@@ -101,9 +101,16 @@ class WanAnimate:
                 src = cut
             work, silent = tmp / "process_results", tmp / "silent.mp4"
             pre, gen = argv(src, ref, work, silent, short_edge, seed, self.replace)
-            # UNVERIFIED: the file names it writes (src_pose, src_face .mp4 and src_ref.png; src_bg and src_mask .mp4
-            # in replace mode only), read from process_pipepline.py at the pinned commit.
             run_child(pre, work / ("src_mask.mp4" if self.replace else "src_pose.mp4"), 1800)
+            # generate.py reads work/src_ref.png with cv2.imread, and in that process OpenCV's libpng fails ("libpng
+            # error: bad parameters to zlib", 5 Dec run on the card: another library loads a different zlib first).
+            # cv2.imread picks the decoder from the bytes, not the name, so the picture goes there as a JPEG (q 97).
+            from PIL import Image
+
+            Image.open(ref).convert("RGB").save(work / "src_ref.png", format="JPEG", quality=97)
+            need = ["src_pose.mp4", "src_face.mp4"] + (["src_bg.mp4", "src_mask.mp4"] if self.replace else [])
+            if missing := [n for n in need if not (work / n).is_file()]:
+                raise RuntimeError(f"preprocess wrote no {missing}; it wrote {sorted(p.name for p in work.iterdir())}")
             run_child(gen, silent, 3600)
             part = out_base.with_suffix(".part.mp4")
             # The model writes no sound: the source's soundtrack goes back on, cut to the shorter of the two.
