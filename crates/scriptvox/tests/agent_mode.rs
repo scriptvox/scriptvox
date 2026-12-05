@@ -342,14 +342,17 @@ fn a_part_not_set_up_names_its_dry_run_in_next() {
 #[test]
 fn the_plan_of_a_depth_turn_names_both_parts() {
     let d = tempfile::tempdir().unwrap();
-    std::fs::write(d.path().join("in.png"), PNG).unwrap();
+    // A real picture: the plan reads its size with FFprobe, and some FFprobe builds refuse the 1x1 PNG of `PNG`.
+    let pic = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/media/02-fractal.jpg");
+    std::fs::copy(pic, d.path().join("in.jpg")).unwrap();
     let o = rvx()
         .current_dir(d.path())
         .env("SCRIPTVOX_DATA", d.path().join("data"))
         .args([
             "--plan",
             "edit-image",
-            "in.png",
+            "in.jpg",
             "--angle",
             "from_left",
             "--json",
