@@ -1,5 +1,24 @@
 # Launch assets
 
+Lead line for every launch text: "An AI agent makes and edits the whole video; you only say what you need."
+
+Lines for launch texts, one short line each (all agent tools, CLI and MCP, JSON in and out):
+
+- Persona: save one person once, use them by name in any video (`persona add`).
+- Rank: two voices read one line, you pick, and the order is from your own picks (`rank duel`).
+- Upscale: a picture 4x larger on the CPU (`upscale`).
+- Edit image: change a picture by prompt, or only the masked part (`edit-image --mask`).
+- Presenter: a talking head from one picture and a voice, on the CPU (`presenter`, scene `presenter`).
+- Face restore: soft faces made sharp (`face restore`).
+- Style copy: a starter brief in the look and captions of a video you like (`analyze --like --style`).
+- Depth: a photo becomes a slow 3D push or parallax shot (`depth`, camera `parallax`, `dolly_zoom`).
+- Motion recipes: every camera move, transition and look, with the brief field that takes it (`recipes --motion`).
+- CapCut: a made video as a CapCut draft, to finish by hand if you want (`export --timeline capcut`).
+- About 60 more languages with a free local voice (`setup voice-mms --lang <code>`).
+- Browse: a public page as JSON for the agent's research (`browse`).
+- Plugins: other people's steps and gates as separate programs (`plugin`, `check --plugin`).
+- Chat: the local page has a chat panel that uses only the agent's own tools (`serve`).
+
 Every asset is made with ScriptVox and has a row in `PROVENANCE.tsv`. No asset uses the Edge voice (its terms are personal or non-commercial). `just release-check` fails while one is missing.
 
 | Asset | Status | Blocked on |

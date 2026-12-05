@@ -56,3 +56,5 @@ Tests failed first ("unexpected argument '--enhance'", 3 of 3), then passed. `te
 Real run on the owner's GPU service, FFmpeg held to 8 GB: a 3 s cut of a 1080p clip of a person at a desk, scaled down to 640x360 first (72 frames, with a tone as sound). `--plan`: $0, 640x360 to about 1920x1080. The run: 1920x1080 out, 72 frames, 3.00 s before and after, the sound stream the same 131 packets, `av_drift` pass, $0, 134 s for the row's call (2 min 14 s for the whole command). By eye on a crop of the face beside the plain bicubic scaling of the same frame: hair strands, skin lines, the ear and the glasses frame are sharp where the scaled one is soft; no new artefact seen in the 4 frames of a sheet. Peak FFmpeg memory under 150 MB (two stream copies and the gate).
 
 Not done, not run: a clip over 3 s through this command; a real paid upscale row; a vertical clip; a variable-rate clip (the frame count check would stop a result that does not fit); a choice of the size (the row's `resolution` is fixed); `--enhance` with another option in one call.
+
+A single picture (not a clip) goes through `scriptvox upscale` on the CPU: `upscale-image.md`.

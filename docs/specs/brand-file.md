@@ -4,11 +4,12 @@ Gap: MoneyPrinterTurbo 16, Manim 21, OpenMontage 21 (saved style or playbook). B
 accent, logo, look, voice and outro.
 
 - Brief field `brand`: a JSON file, path relative to the brief. It may hold only the look and sound of a series:
-  `lang`, `tts`, `voice`, `aspect`, `fps`, `captions`, `transition`, `look`, `sfx`, `music`, `music_prompt`, `logo`,
-  `accent`, `outro` (`brief::BRAND_KEYS`). Any other field is refused with the list, so a brand never carries one
+  the 25 fields of `brief::BRAND_KEYS` (voice, frame, captions and their style, font, card style, background, look,
+  sound, logo, accent, outro, `say`). Any other field is refused with the list, so a brand never carries one
   video's script or scenes.
 - A field the brief sets wins; the brand fills only what the brief leaves out (or sets to null).
-- A logo path in the brand file is relative to the brand file, so one `kit/` folder serves every brief.
+- A logo, font, `.cube` look or music file in the brand file is relative to the brand file, so one `kit/` folder
+  serves every brief. The kit itself must be inside the project (2 Dec, `brand-kit.md`).
 - The merge happens when the brief loads, so the run's request (and `resume`, `replay`) hold the full values.
 
 Measured 4 Nov 2026: run r_5ed689, a brief with only `brand` and one scene: the video took 4:5, the logo in the left

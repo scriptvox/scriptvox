@@ -27,6 +27,6 @@ watermark. ScriptVox had none, and every self-hosted video needs the entity's ma
 - Measured 3 Nov: two faults seen by eye and fixed: the big logo was missing (a single PNG frame faded in after its
   only frame stays transparent; now looped) and the corner logo was blurred into the card (now the card is drawn
   first and the corner logo ends at its start). Final render: 13.6 s, all gates pass (`night-output/logo/`).
-- The text holds to the end of the card (`cards::until` lifts the 2.5 s title limit for the end card only).
+- The text holds to the end of the card (`cards::until` moves the end of its events to the end of the card).
   Measured 3 Nov: a 5 s card, text from 11.4 to 16.1 s, seen at 12, 14.5 and 15.9 s (`night-output/logo/outro-hold.png`).
 - Tests: the graph for both corners and the clamps (unit); the brief checks (unit); a real render checked by eye.

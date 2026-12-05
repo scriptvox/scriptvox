@@ -15,5 +15,5 @@ eye in real runs (4 Nov 2026: Latin letters inside Arabic text drawn at a third 
 
 Found on the first bless (4 Nov 2026): the Arabic plot panel ran off the right edge at 540 px (the y label margin
 grows with the Arabic font size, the plot kept 64 percent of the width). The plot now keeps its panel inside 4 to
-96 percent of the width. The title golden first showed nothing (a title leaves at 2.5 s), so titles are taken at
+96 percent of the width. The title golden first showed nothing (a title left at 2.5 s then; it stays to its end since 2 Dec 2026), so titles are taken at
 1.5 s. All ten PNGs checked by eye.

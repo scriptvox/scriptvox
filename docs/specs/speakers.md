@@ -1,5 +1,7 @@
 # Speakers: `analyze --transcript --speakers`, `dub --voices` (G020, 8 Nov 2026)
 
+Since 2 Dec: `edit --layout` lights the panel of who talks, and `edit --captions-file` colours S2's words (`edit-layout.md`).
+
 A talk with two people needs two voices in its dub. Studied by behaviour and public docs: pyVideoTrans, ElevenLabs, WhisperX. No code read.
 
 - `analyze <video> --transcript --speakers` and `dub <video> --plan --speakers`: each word and sentence (each sheet line) gets `speaker`, `S1`, `S2`, in the order they first speak. A new speaker starts a new sentence.
@@ -20,4 +22,4 @@ A talk with two people needs two voices in its dub. Studied by behaviour and pub
 
 ## Not done
 
-No real speaker ids from a row: the only row is paid, and a paid call needs the owner's approval. The speaker marks of the real run were written by hand. A free local route (WhisperX) is not built. A second speaker's words are not in a second caption colour, as scene voices are. No person listened.
+No real speaker ids from a row: the only row is paid, and a paid call needs the owner's approval. The speaker marks of the real run were written by hand. A free local route (WhisperX) is not built. No person listened.

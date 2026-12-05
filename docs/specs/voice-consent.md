@@ -6,7 +6,7 @@
 - `scriptvox voices add --sample f --consent proof [--name x]` stores `id`, `sample_hash`, `proof_hash`, `name` and `added_unix` in `consent.json` in the config folder. Hashes only: no voice and no form is copied.
 - `generate --audio` on a `tts` row with a sample that has no record stops at exit 10, `needs_input` with kind `consent`, before anything is sent.
 - The tool does not judge the proof. It makes the step explicit, and records that the user took it. The record is by content, so a changed sample needs a new record.
-- `make` has no brief field for a sample, so `generate` is the only path. There are no presenter rows yet. A lip sync row moves a mouth to a voice: it is not covered here.
+- `make` takes a sample in brief `voice_sample` since 2 Dec 2026 (`voice-clone.md`); before, `generate` was the only path. There are no presenter rows yet. A lip sync row moves a mouth to a voice: it is not covered here.
 
 ## Measured, 7 Nov 2026, real commands on `chatterbox-mtl-self`
 

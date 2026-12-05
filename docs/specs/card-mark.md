@@ -10,7 +10,7 @@ Before: only a formula card could light a piece on a spoken word (`formula-mark.
   - `underline`: a line under the words. It grows in 0.25 s from the reading side: from the left in English, from the right in Arabic.
   - `highlight`: a band behind the words, drawn under the card's own dark box, so the letters stay white on a dim accent band. It grows the same way.
   - `ring`: an oval line around the words. It fades in in 0.15 s.
-- **Time.** The mark starts at the word, but not before the text has come in (0.3 s after that text's own start) and it goes with the text. If the word is said less than 0.5 s before that text goes (a title goes after 2.5 s), `make` stops and gives the word's time and the text's times. No silent fallback.
+- **Time.** The mark starts at the word, but not before the text has come in (0.3 s after that text's own start) and it goes with the text. If the word is said less than 0.5 s before that text goes (a title stays to its end; a lower third goes after 4 s), `make` stops and gives the word's time and the text's times. No silent fallback.
 - **Where.** The place is measured, not guessed: `card_mark::events` reads the card's own text event (`\an`, `\pos`, `\fs`, the wrapped lines) and measures the words before the part and the part itself with `captions::Measurer`, the shaper that wrapped the text. An Arabic line is measured from its right edge.
 - **A part over two lines.** When the frame wraps the part over a line break, `underline` and `highlight` draw one piece per line. A `ring` cannot: `make` stops and asks for fewer words or `underline`.
 - **Refusals** by `plan` and `make`, exit 2, each with the scene number:

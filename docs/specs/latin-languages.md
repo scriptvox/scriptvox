@@ -73,7 +73,7 @@ Other checks: `plan --local-only` on the French brief is `needs_input` with the 
 ## Not done
 
 - No local voice for these languages. No measure on `selfhost` (the rows `own-es` and so on in `voice-services.md` use the rate of the English open voice, 4.1 words a second, until a service is measured).
-- Italian: no row, the warning stays.
+- Italian: no row, the warning stays. (2 Dec 2026: Italian has its rows, `languages-cjk.md`.)
 - Nobody listened to the five videos: the proof is speech to text and the frames.
 - The scriptvox-arabic skill has no sister skill for these languages (word budget per length).
 

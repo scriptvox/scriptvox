@@ -23,3 +23,12 @@ Limits, also in `check`'s `not_checked` text: only black counts for the first fr
 Not done of G188: text contrast against the picture behind the text (captions sit on their own box, so the risk is in titles and hooks; a measure needs the picture under each text box), and a loop seam check. Not measured: recorded footage with real camera flashes.
 
 Test: `tests/gates.rs`, `a_black_first_frame_and_a_strobe_are_warnings`.
+
+## `blank_cut` (2 Dec 2026)
+
+HyperFrames added a lint for a blank stretch between two hard cuts (November 2026; idea only). `check` and every
+render now warn on a black stretch shorter than 0.5 s (the `black` gate counts from 0.5 s) that has a hard change of
+the picture (FFmpeg `scdet`) within 1.5 frames of its start and of its end, and is not at the first or last frame.
+A fade through black has no hard change, so it passes. Test `a_black_first_frame_and_a_strobe_are_warnings` in
+`tests/gates.rs`: 3 black frames cut in at 2.00 s warn; a 1 s fade out and in passes; a clean clip passes. Four real runs of 1 Dec and 2 Dec (fades, cuts, HTML scenes) pass.
+

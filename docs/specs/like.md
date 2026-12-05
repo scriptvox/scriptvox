@@ -14,3 +14,5 @@ Measured: 55 s video to 5 scenes in 9 s; `plan` passes. Real run r_4db84d: 2 sce
 Skipped: scene cards in the reference (a card kind from frames) and music style. Add when an eval asks for them. Steps for agents: `scriptvox-edit` section 4b.
 
 G156 (6 Nov 2026): a sentence goes to the shot that holds its middle, not its start. Speech can lead the picture, and each scene then got the words of the next. The prompt now says to describe only what the frame shows.
+
+2 Dec 2026: `--style` reads the captions, the cards and the roles too (`like-style.md`), and `--concepts N` writes N concept briefs from it (`like-concepts.md`).

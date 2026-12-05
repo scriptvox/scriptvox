@@ -6,7 +6,8 @@
 - The justfile runs plain `cargo`. On a shared machine set `SCRIPTVOX_CARGO` (for example `"light cargo"`) in your shell or in a local `.env`.
 - Every commit is signed off (DCO): `git commit -s`.
 - Owner rules (5 Nov 2026):
-  - **Models.** Any model at any licence, local or through an API. The licence stays on its row.
+  - **Agent first** (main rule, 2 Dec 2026). An AI agent makes and edits the whole video; the person only says what they need. Every capability is complete through the CLI and the MCP tools, with JSON in and out (results, exit codes, findings). A UI (`serve`, `review`) is only a view for a person to watch or approve. It never holds a capability that the CLI and MCP do not have. A rival feature counts as "have" only when an agent can use it through the CLI or MCP. Spec: `docs/specs/agent-first.md`.
+  - **Models.** Any model at any licence, local or through an API. The licence stays on its row, as data only: it is never a gate, a delay or a filter when weights are picked; size, fit and quality decide (owner, 5 Nov and 2 Dec 2026). Users are individuals. The code rule below is separate.
   - **Tools.** Any tool, AGPL or closed source: learn the ideas and build a better own version under Apache-2.0. AGPL and GPL code is never copied, translated or closely paraphrased, and runs only as a separate component. Closed source: public docs and product behaviour only, no decompiling and no leaked code. No names, logos or brands copied.
   - **Free image and video.** They come from open models that ScriptVox downloads and runs on the user's hardware, with setup at most a Hugging Face login.
   - **Commercial use.** All rows are allowed, the user decides, and the tool shows no note about it (owner, 13 Nov 2026: "I don't want any label in rendering like no commercial for end users"). No flag and no question. `metadata.json` keeps terms as data. The spend cap and paid approval do not change.

@@ -1,6 +1,6 @@
 # ScriptVox
 
-> ScriptVox is a command-line tool (one binary, Apache-2.0) that makes a narrated, captioned MP4 from a script. A coding agent writes the script and runs the commands. ScriptVox makes the voice, the captions and the video, and checks the result. A plan that costs money runs only after a person approves it.
+> An AI agent makes and edits the whole video; the person only says what they need. ScriptVox is a command-line tool and MCP server (one binary, Apache-2.0) that makes a narrated, captioned MP4 from a script. A coding agent writes the script and runs the commands. ScriptVox makes the voice, the captions and the video, and checks the result. A plan that costs money runs only after a person approves it.
 
 Every fact here is from the help of the binary (`scriptvox --help`, `scriptvox <command> --help`) and from its code. The binary is the source of truth: when this file and the help differ, the help is correct.
 
@@ -37,6 +37,8 @@ Give each command `--json`. Then stdout holds one JSON document, the envelope. W
 8. To change the video, edit `brief.json` and run `scriptvox resume <run_id> --brief brief.json --json`. It makes a child run `<run_id>.1` in the background from what is finished. Run `wait` on the child. The new video is next to the old one. Do not start a second `make` for the same video.
 
 If you are not sure about a run: `scriptvox status <run_id> --json` gives `alive` (true or false). When `alive` is false and there is no video, `scriptvox resume <run_id> --json` goes on from what is finished.
+
+Agent tools, each with `--json` and as an MCP tool: `timeline` and `captions` (edit a made video by number), `persona add` (one person in many videos), `rank duel` and `rank pick` (which voice is best), `upscale` (a picture 4x), `edit-image` (change a picture by prompt; `--mask` changes one part only), `face restore` (sharp faces), `presenter` (a talking head from one picture and a voice; scene `presenter`), `analyze --like --style` (a brief with a video's look and captions), `depth` (layers for a 3D `parallax` or `dolly_zoom` shot), `recipes --motion` (every camera move, transition and look), `export --timeline capcut` (a CapCut draft), `setup voice-mms --lang <code>` (a local voice in about 60 more languages), `browse` (a public page as JSON), `plugin` (a plugin the person installed).
 
 The default voice is free and needs the network. With no media, the video has a built-in moving background. `--media <folder>` uses the person's own clips and photos.
 

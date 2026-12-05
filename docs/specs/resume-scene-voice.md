@@ -13,7 +13,7 @@ Seen in agent trial T8: `resume <run> --patch` changed the words of scene 2 of 3
 2. **The tempo change is made on each part.** When the fit ends with a tempo change, each part gets the same `atempo` before the join (`synthesize`, argument `tempo`). The joined file is not changed after. So a part gives the same samples in every run that reads it at the same rate and tempo. This step reads from the cache only and can not buy a voice. A script of one part keeps the old path (`voice_fit.wav`).
 3. **A run writes down its pace.** After the fit, the run folder gets `pace.json`: the rate in percent, the exact tempo, and the `duration` it was fitted to. `metrics.voice_tempo` is rounded and is not used for this.
 4. **`resume` keeps that pace when a scene is kept.** If the parent has `pace.json`, at least one scene has the same words and voice as before, at least one has not, and the language, engine, voice, `voice_rate` and `duration` did not change, the child's request gets `pace` and no `duration`. `make` then reads every part at the parent's rate and tempo and does no fit. The scenes that did not change come from the cache. Only the other scenes are voiced.
-5. **The plan says it.** The `voice` stage of the child's plan reads, for example: `voiced again: scene 2; voice kept: scene 1, 3; the pace of the parent run is kept (rate +10 percent, tempo 1.048) ...`. The answer of `resume --plan` and of the run has `voiced_again` (a list of scene numbers). The list comes from the voice cache, so it is what the run will do.
+5. **The plan says it.** The `voice` stage of the child's plan reads, for example: `voiced again: scene 2; voice kept: scene 1, 3; the pace of the parent run is kept (rate +10 percent, tempo 1.048) ...`. The answer of `resume --plan` and of the run has `voiced_again` (a list of scene numbers). The list comes from the voice cache, so it is what the run will do. With a kept pace and a scene voiced again, the plan also has a `fit` warn finding (since 2 Dec 2026; before, only the stage text said it): the length may not be `duration`, and its fix, `scriptvox resume <run> --brief <file> --duration <seconds>` (or `--patch`), is also in `next`. `timeline --keep-pace --plan` gives the same, with `--brief scriptvox-edit.json`.
 
 ## The choice: later scenes shift, the total length is not kept
 
@@ -28,6 +28,8 @@ Two ways keep the samples of the unchanged scenes: (a) the changed scene gets it
 The cost of (a): the child is not `duration` long. The result has a `fit` warning with both lengths and the command for a new fit of all scenes: `scriptvox resume <child> --duration <seconds>`. `--duration` on `resume` always fits all scenes again (run on the child of the table below: 20.0 s again, see the end of the table).
 
 A child of a child keeps the pace too, also when only the look changes (a hook, the music).
+
+`timeline --text` is different (2 Dec 2026): when the edit changes the number of words, it passes the run's `duration`, so all scenes are fitted again. `timeline --keep-pace` keeps the pace as above. `resume --brief` and `--patch` keep the pace as above.
 
 ## Measured, 13 Nov 2026
 

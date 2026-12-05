@@ -1,6 +1,8 @@
 # ScriptVox
 
-ScriptVox is a command-line tool that makes a narrated and captioned MP4 from a script. You can use it directly, or a coding agent such as Claude Code can operate it for you.
+An AI agent makes and edits the whole video; you only say what you need.
+
+ScriptVox is a command-line tool and an MCP server that makes a narrated and captioned MP4. Every command takes `--json` and gives one JSON answer, so a coding agent such as Claude Code, Codex or Cursor does all the work: the script, the video, the edits and the export. A page (`serve`, `review`) is only a view to watch and approve; it has no capability that the CLI and MCP do not have. You can also run it yourself.
 
 | Item | Data |
 |---|---|
@@ -89,7 +91,7 @@ This table shows what operates with no additions, and what each addition needs.
 | With | You get |
 |---|---|
 | **No key and no service** | A narrated video from your script with an Edge voice, in English and Arabic. The picture is your own clips and photos, or a moving colour background. Also: fitted captions, cards, formulas, plots, 15 transitions, synthesized music beds, gates over each frame, and resume after a crash. The commands `edit` (cuts, speed, crop, logo), `join`, `export` and `analyze` are included. The Edge voice needs the network, because the script text goes to Microsoft's read-aloud service. Its terms are for personal use. `export` writes the terms of each part to `metadata.json`, and the decision is yours |
-| **A free download** | `scriptvox setup speech-local` (about 490 MB to download, about 880 MB on disk, MIT, runs on your CPU) gives captions from the speech of a video, `--cut-fillers`, `check --hear`, `analyze --transcript` and the listening gate. Arabic is weaker than English on this small model, so read the captions. `scriptvox setup speech-local --arabic` adds an Arabic model ([scriptvox/whisper-small-ar](https://huggingface.co/scriptvox/whisper-small-ar), about 485 MB, Apache-2.0, used only when the language is `ar`) that makes fewer word errors on Gulf and Emirati speech: in tests, 28 in 100 words wrong on Gulf speech in place of 41, and 21 in place of 27 on Emirati speech. `scriptvox setup voice-local` (about 180 MB with its packages, includes GPL-3.0 parts in a separate process) gives a local English voice. With it, `--local-only` makes a full video with no network. `scriptvox setup image-local` (about 5 GB, MIT and Apache-2.0, no token) makes pictures on your own machine. It operates on the CPU and is slow: 446 s at 512x512 on 2 cores. The Linux build needs glibc 2.38 (Ubuntu 24.04 or newer). Its speed on a graphics card is not measured, and NVIDIA on Linux has no CUDA pack at this time. There is no local clip model at this time |
+| **A free download** | `scriptvox setup speech-local` (about 490 MB to download, about 880 MB on disk, MIT, runs on your CPU) gives captions from the speech of a video, `--cut-fillers`, `check --hear`, `analyze --transcript` and the listening gate. Arabic is weaker than English on this small model, so read the captions. `scriptvox setup speech-local --arabic` adds an Arabic model ([scriptvox/whisper-small-ar](https://huggingface.co/scriptvox/whisper-small-ar), about 485 MB, Apache-2.0, used only when the language is `ar`) that makes fewer word errors on Gulf and Emirati speech: in tests, 28 in 100 words wrong on Gulf speech in place of 41, and 21 in place of 27 on Emirati speech. `scriptvox setup voice-local` (about 180 MB with its packages, includes GPL-3.0 parts in a separate process) gives a local English voice. With it, `--local-only` makes a full video with no network. `scriptvox setup image-local` (about 5 GB, MIT and Apache-2.0, no token) makes pictures on your own machine. It operates on the CPU and is slow: 446 s at 512x512 on 2 cores. The Linux build needs glibc 2.38 (Ubuntu 24.04 or newer). Its speed on a graphics card is not measured, and NVIDIA on Linux has no CUDA pack at this time. There is no local clip model at this time. `scriptvox setup faces` (about 730 MB) adds `scriptvox face swap`, on your CPU. Its models are for non-commercial use only, it asks whose face it is (`--generated`, `--own` or `--consent <file>`), and each result carries a "face changed" label |
 | **No key** | Stock clips from Wikimedia Commons and the Internet Archive. The credits give the terms of each file |
 | **A free key** | Pexels and Pixabay stock clips |
 | **A vision service that you run or rent** (any OpenAI-compatible URL, `SCRIPTVOX_VISION_URL`) | `judge`, `media_match`, `clips`, `edit --track`, and the look part of `analyze --like`. With no service set, nothing is sent and the step tells you. `plan` names the host before frames go |
@@ -259,6 +261,21 @@ Then ask your agent for a video. The skill writes a brief, makes a plan, makes t
 | `connect` / `models add` / `models scan` | Your own image service or ComfyUI graph as a row. A model from Hugging Face or from a file. Models that are on this machine |
 | `licenses [--full]` / `bench` | Each part and its licence. How fast this machine renders |
 | `demo` | The test with no key |
+| `timeline` / `captions` | Edit a made video by scene or cue number, JSON in and out; the run is made again |
+| `persona add` / `persona list` | One saved person (pictures, voice, look, words), used by name in any brief |
+| `rank` / `rank duel` / `rank pick` | Which row is best for you, from your own picks: two voices read one line, you pick |
+| `upscale` | A picture 4x or 2x larger: Real-ESRGAN on the CPU after `setup upscale-image`, else Lanczos |
+| `edit-image` | Change a picture as a prompt says, with the local image model; with `--mask` only the white part changes; with `--angle` the same scene from another camera |
+| `face restore` | Make soft faces in a picture or a clip sharp (GFPGAN, after `setup face-restore`) |
+| `presenter` | A talking head from one picture and a voice, on the CPU (after `setup presenter`); in a brief, scene `presenter` |
+| `analyze --like --style` | A starter brief in the look and caption style of a video you give |
+| `depth` | A depth map and depth layers of a picture; with `setup depth`, `parallax` and `dolly_zoom` become 3D moves |
+| `recipes` / `recipes --motion` | Starter briefs. Every camera move, transition, card and look, with its brief field |
+| `export --timeline capcut` | Also a CapCut draft folder (or `fcpxml`, `otio`, `edl`) |
+| `setup voice-mms --lang <code>` | A free local voice in one of about 60 more languages (Meta MMS-TTS, non-commercial weights) |
+| `browse` | A public page as JSON (title, text, links, images), for an agent that looks for facts or assets |
+| `plugins add` / `plugin` | A plugin by others, run as a separate process with JSON in and out; a gate plugin joins `check --plugin` |
+| `serve` | A local page to watch and approve, with a chat panel that uses only the tools an agent has; also an HTTP API under `/v1` |
 
 `scriptvox --help` gives the full list.
 

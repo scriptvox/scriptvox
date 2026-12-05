@@ -11,7 +11,7 @@ The design and the code are ScriptVox's own.
 - Timing: from the scene's first word to the next scene's first word (the last scene to the end), the same word
   index rule as scene cuts.
 - Look, in pixels of the frame (`PlayRes`), all in a `Card` style with a 40 percent black box:
-  - `title`: 1.5x caption size, centre at 42 percent height, pop-in, 2.5 s at most.
+  - `title`: 1.5x caption size, centre at 42 percent height, pop-in. It stays to the end of its window (the scene, or its `hold`), as `cards.json` says. Until 2 Dec 2026 it left after 2.5 s while `cards.json` said it stayed, so half a scene was empty (eval run); a render test now checks a frame near the end. Gate `card_shown` in `check <run>` warns when a card's drawn events (`captions.ass`, `behind.ass`) end more than 0.3 s before its `end` in `cards.json`. It reads the text layer, not pixels: the background moves, so a pixel test is unsure, and the picture draws these events.
   - `stat`: 2.6x caption size at 36 percent height. A number in the text counts up from 0 in 12 eased steps over
     0.8 s, with the same decimals and thousands commas, in the same digits (Western, or Arabic-Indic with ٬ and ٫;
     checked by eye: ٥٢, ٧٩, ٩٠٪); the label fades in under it.

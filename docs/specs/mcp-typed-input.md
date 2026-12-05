@@ -16,7 +16,7 @@ All tools shared `{"args": [string]}`. A client could not check a call, and an a
 | `tools/list` | 25 tools, 319 fields |
 | `scriptvox_edit {input, zoom: [...], out}` | ran, wrote the file |
 | `scriptvox_check {target}` and `{args: [...]}` | the same findings |
-| `scriptvox_edit {input, wrong: 1}` | `isError`, "edit has no field wrong" |
+| `scriptvox_edit {input, wrong: 1}` | `isError`, "edit has no field wrong; its fields: ..." (the tool's own list, 3 Dec) |
 | `scriptvox_setup {what}` | refused, needs a dry run or a yes |
 | `scriptvox_setup {what, dry_run: true}` | ran |
 

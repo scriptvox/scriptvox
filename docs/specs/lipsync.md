@@ -11,3 +11,4 @@ Measured 5 Nov 2026 on one H100 of the owner's service: TEDxGeneva clip (CC BY 3
 
 Fault on the way: the first deploy did not start, because the GPU nodes needed a toleration the manifest did not have. Added it.
 
+Run 4 Dec 2026 on one H100 of a GPU cluster (a Job, deleted after): `generate --model latentsync-16-self` on a 7 s, 512x512 still of a face the tool made (`fixtures/photos/made-face-clean.jpg`) with a Kokoro voice made on the workstation. Exit 0 in 125 s (64 s of inference, model load included), 512x512, 7.08 s. Frames at 2 per second, read by eye: the mouth opens and closes, the rest of the face stays as it was. A person has not yet listened and watched for the match.

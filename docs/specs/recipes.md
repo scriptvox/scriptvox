@@ -21,7 +21,7 @@ Not the same thing as "the recipe inside the MP4" (`explain`, `remake`, `--no-em
 
 The seven older files in `recipes/` at the top of the repo stay as they are. They are examples for the repo's own fixtures (some need the network or files of the repo) and are not listed by the command.
 
-## The twelve recipes
+## The thirteen recipes
 
 | Name | Kind | Length | Shape | Voice | Main cards |
 |---|---|---|---|---|---|
@@ -36,6 +36,7 @@ The seven older files in `recipes/` at the top of the repo stay as they are. The
 | `data-story` | data story | 40 s | 16:9 | local | bars, number line, table, `sources` and the Sources card |
 | `listicle` | top 5 | 30 s | 9:16 | local | a title per item, a list to close; `cut_on: beat` |
 | `quote-short` | quote or motivation | 10 s | 9:16 | none | quote with a mark; `captions: reveal` |
+| `podcast-clip` | podcast, audiogram | 30 s | 9:16 | local | none; `waveform`, captions at `middle` (added 1 Dec 2026, the podcast pipeline of OpenMontage, idea only; real run: 30.0 s, -14.3 LUFS, every gate pass but `words` not checked, `check --platform tiktok` gate `safe_area` pass) |
 | `micro-drama` | dialogue | 25 s | 9:16 | two local voices | title; scene `voice` |
 
 Arabic has no free local voice (`voice-local-first.md`), so the two Arabic recipes are `tts: none`. Their notes say how to give them the Edge voice when a network is allowed.

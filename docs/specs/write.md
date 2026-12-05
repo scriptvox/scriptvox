@@ -32,6 +32,7 @@ usd_per_1m_out = 0.0
 | `model` | The model id that the service asks for. |
 | `key` | `none`, or a key name. The value goes in only through `scriptvox keys set <name>`. |
 | `usd_per_1m_in`, `usd_per_1m_out` | The user's price for one million tokens in and out. More than 0: a paid row. Both 0: free on this machine, "price not known" on a network service (section 3). |
+| `think` | Default `true`. `false` (`connect --text --no-think`): each request asks the server to skip the model's thinking part (`chat_template_kwargs.enable_thinking`, as vLLM and SGLang take it). A thinking model can spend minutes and all its tokens before it answers (`like-concepts.md`). |
 
 `connect --text` writes the block. It uses the rules of `connect`: the address rule above, a key name that belongs to another service is refused, and a new key name is declared. It asks `GET <base>/v1/models` and refuses a model that the service does not list. `--dry-run` shows the block and writes nothing.
 
@@ -147,3 +148,69 @@ An error message holds the host of the row's base and the HTTP code. It never ho
 - No streaming, no tool calls, no vision input.
 - Which facts a scene uses is in the envelope, not in the brief: brief `sources` is one list for the video.
 - The quality of the script depends on the model. The code checks the form and the numbers, not the style.
+
+## Shots and cast: `write --shots` (2 Dec 2026, MILESTONE-RIVALS row 54)
+
+ViMax goes from an idea to a story, a cast, a storyboard and shots. Own design, ideas only.
+
+- `--shots` adds to the ask: each scene a `shot` (one sentence of its picture: who or what, the action, the camera,
+  the light; no words in the picture), and, when one person or animal is in two or more scenes, a top-level
+  `cast.look`, and then each scene's `cast_in` (true when the cast is in its picture).
+- The code makes each scene `generate: {"prompt": <shot>, "still": true}` and the cast the brief's `character`
+  (one reference picture; every still starts from it, `character.md`). A scene with no shot, or a shot or look over
+  400 characters, is not valid: asked one more time like any other miss.
+- Then `scriptvox make --brief <file>` makes the stills and the video. `--storyboard` is for clip scenes and refuses a
+  brief of stills only (stills are quick, so there is nothing to preview).
+
+Test: unit `shots_become_generated_stills_and_the_cast_a_character`.
+
+## One shot idea to 3 to 5 cuts: `write --cuts N` (2 Dec 2026, G210, MILESTONE-RIVALS row 79)
+
+OpenArt Smart Shot splits one prompt into a few cuts of one moment. Own design, ideas only.
+
+- `write --topic "<one shot idea>" --cuts N`, N from 3 to 5. Not with `--from`, `--shots` or `--sources-card`.
+- The model answers `look` (a few words of one look), `cuts` (each with `camera`, `shot` and `script`), and
+  `cast.look` when a person or animal is in the cuts, and then each cut's `cast_in` (true when the cast is in it).
+- A cut or scene with `cast_in: false` gets `generate.character: false`, so its still does not start from the cast's
+  reference picture. With a cast, a missing `cast_in` is not valid (asked again); with no cut of the cast, the brief
+  has no `character`. Found 2 Dec 2026: "a falconer's falcon lands on his glove" gave a cast of the falcon, every cut
+  started from the falcon's picture, and the medium cut of the man came out as a bird-man.
+- The cameras are wide, medium, close, detail and reverse. Each cut uses another one.
+- The code makes one scene per cut: `generate: {"prompt": "<camera> shot: <shot>", "still": true}`. The camera word
+  goes into the prompt, because brief `camera` is a move on the still and not a framing.
+- The look becomes the brief's `style`, so `make` adds it to every prompt. The cast becomes the brief's `character`:
+  one reference picture, and every still starts from it.
+- A cut with a line gets `script` (at most 120 characters). A cut with no line gets `seconds`: `--duration` divided
+  by N (default 3 s a cut). The brief has no `duration`, because each cut takes the time of its line or its seconds.
+- Not valid, and asked one more time with the fault: a wrong count, a camera twice or not in the list, an empty shot,
+  no look. There is no length rule and no `fit` finding: the lines are short.
+- The plan inputs hold `cuts`. Next: `scriptvox plan --brief <file>`, then `scriptvox make --brief <file>`.
+- Agent use: `scriptvox write --topic "a falcon lands on a glove" --cuts 4 --out cuts.json --json`, or the MCP tool
+  `scriptvox_write` with `{"topic": "a falcon lands on a glove", "cuts": 4, "out": "cuts.json"}`. The result
+  envelope gives `artifacts.brief` and `next`.
+
+Tests: unit `cuts_are_stills_of_one_moment_from_other_cameras_with_one_look`; integration
+`write_cuts_splits_one_shot_idea_into_three_cameras` (fake text row, a camera twice asked again).
+
+Open: a real run with a text row and an image row (a GPU Job).
+
+Real run, 2 Dec 2026 (k8s Job on a GPU cluster, one H100 through HAMi): Qwen3-4B-Instruct-2507 in a small local server and the
+FLUX.2 klein self row in the gen server, both inside the Job. `write --topic "a day in the life of an old pearl diver in
+Abu Dhabi" --duration 15 --shots`: 2 calls, 12 s, 4 scenes, each with a shot line, and a cast look (an old man with a
+faded red cap and a white shirt). `make` of that brief (`tts: none`): 44 s, 5 pictures (the reference and 4 stills),
+ok, no warning. The same man is in all 4 stills and each picture matches its caption (review folder item 32). Weak
+points: the 4B model's story is thin and 68 words for a 15 s target (finding `fit` says so); one still has a plain
+studio background.
+
+## A story to episodes
+
+`write --from-text <story.txt> --episodes N`: `write-episodes.md`.
+
+## A short drama to a recap
+
+`write --remix <video> [--lines <sheet or srt>]`: `write-remix.md`.
+
+Real run of `--cuts`, 2 Dec 2026 (the same Job, Qwen3-4B): `write --topic "a falconer's falcon lands on his glove at
+sunset" --cuts 4`: 1 call, 7 s, 4 cuts (wide, medium, close, detail) with one golden-hour look; `make` (FLUX): 33 s,
+ok. Defect: the model made the falcon the cast, so every cut started from the falcon's picture, and the medium cut of
+the falconer came out as a bird-man (review folder item 34). Fix: the model says per cut whether the cast is in it.

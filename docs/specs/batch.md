@@ -16,3 +16,13 @@ Source: HyperFrames cherry #23 (variables and batch renders, for personalised or
 
 Measured 3 Nov 2026: 2 rows (names and districts in the script and the hook), `--local-only`, 6 s, both hooks and
 captions filled correctly (checked on a frame). Test `batch::tests::placeholders_fill_escaped_and_missing_ones_are_named`.
+
+## Variants of one video (2 Dec 2026)
+
+MoneyPrinterTurbo makes N variants of one video; hypit makes many variants and builds only what changed (ideas only).
+`batch` does both: one brief with `{{keys}}` where the variants differ (look, music, background, voice, hook, any
+field) and one row per variant. Each part that did not change comes from the cache: the voice of the same words and
+voice is made once. Real run, 2 Dec 2026, local only: one 2-scene brief, 3 rows that change `look`, `music` and
+`background`; 47 s for the 3 videos on 2 cores; rows 2 and 3 report `voice_reused: true`, and the 3 voice files have
+one sha256.
+

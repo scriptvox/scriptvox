@@ -3,7 +3,7 @@
 Gap: ComfyUI ships grading blueprints (colour curves, film looks), Remotion and HyperFrames users grade with CSS
 filters. ScriptVox had none.
 
-- `look`: `natural` (default, no filter), `warm`, `cool`, `film`, `punchy`, `mono`. `media::look` gives the FFmpeg
+- `look`: `natural` (default, no filter), `warm`, `cool`, `film`, `punchy`, `mono`, `sketch`, `lineart` (`sketch-looks.md`). `media::look` gives the FFmpeg
   filter. It goes on the background track before behind titles, cards, the logo and captions, so text keeps its own
   colours (yellow karaoke stays yellow in `mono`).
 - No film grain: per-frame noise would hide a frozen picture from the slideshow gate.

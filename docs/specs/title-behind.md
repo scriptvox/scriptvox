@@ -39,3 +39,5 @@ ScriptVox had no cut-out. Now a title card can stand behind the subject, with a 
   percent of the height and the hidden share from 24 to 20 (the aim); "THE GULF" 21 to 18; "ABU DHABI" stays a warn
   at 59 (the towers fill its width). Checked by eye (`night-output/behind/width-city.png`).
 - Tests: the graph (unit), the style swap and the card check (unit); a real render checked by eye.
+- Since 2 Dec 2026 a title stays to the end of its window (it left after 2.5 s before), so the matte window is the
+  whole title window too. A behind title with no `hold` mattes its whole scene: more matte work than before.

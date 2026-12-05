@@ -9,7 +9,7 @@ Owner rules, 1 Nov and 5 Nov 2026. They replace the earlier "no reads" clean-roo
 3. We write our own design for our need, usually in Rust. We take the idea only when our version is better.
 4. The same rule applies to text: prompts, agent skills, tool descriptions and docs. Read theirs, learn what works, then write our own text that is better. Never copy their wording.
 5. All ScriptVox code and text is Apache-2.0. One licence, no exceptions from these repos.
-6. **Models.** Any model at any licence, local or through an API. The licence stays on its row.
+6. **Models.** Any model at any licence, local or through an API. The licence stays on its row, as data only: it is never a gate, a delay or a filter when weights are picked; size, fit and quality decide (owner, 5 Nov and 2 Dec 2026). The rule on AGPL and GPL code (ideas only) is separate.
 7. **Tools.** Any tool, AGPL or closed source: learn the ideas and build a better own version under Apache-2.0. AGPL and GPL code is never copied, translated or closely paraphrased, and runs only as a separate component. Closed source: public docs and product behaviour only, no decompiling and no leaked code. No names, logos or brands copied.
 8. **Free image and video.** They come from open models that ScriptVox downloads and runs on the user's hardware, with setup at most a Hugging Face login.
 9. **Commercial use.** All rows are allowed, the user decides, and the tool shows no note about it (owner, 13 Nov 2026: "I don't want any label in rendering like no commercial for end users"). No flag and no question. `metadata.json` keeps terms as data. The spend cap and paid approval do not change.
