@@ -33,7 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2
  && python -c "import importlib.util as u; m=[x for x in ('librosa','decord','safetensors','tqdm','diffusers','transformers','imageio','dashscope','packaging','torchvision','easydict','ftfy','einops','cv2','moviepy','hydra','loguru','peft') if u.find_spec(x) is None]; assert not m, m; print('wan modules ok')"
 # ponytail: `import wan` asks for a CUDA device at import (wan/modules/t5.py, a default argument), and the build has no
 # GPU, so the wan and preprocess imports are checked at the first job on the card, not here.
-COPY server.py engines_h3.py engines_animate.py /app/
+COPY server.py media_in.py engines_animate.py /app/
 # onnxruntime-gpu finds the CUDA and cuDNN libraries of the conda env (as in Dockerfile.lipsync); without them it
 # falls back to the CPU and pose takes minutes. UNVERIFIED for this base.
 ENV PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1 DIFFUSERS_NO_TELEMETRY=1 ENGINES=animate PYTHONPATH=/app:/opt/wan22:/opt/sam2 \

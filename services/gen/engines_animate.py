@@ -23,7 +23,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from engines_h3 import URI, probe, run_child, save_uri
+from media_in import URI, probe, run_child, save_uri
 
 MODELS = Path(os.environ.get("MODELS_DIR", "/models"))
 CKPT = MODELS / "wan22-animate-14b"              # the Wan-AI/Wan2.2-Animate-14B folder, process_checkpoint/ inside
