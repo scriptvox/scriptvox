@@ -870,6 +870,14 @@ fn export_and_bundle_refuse_links_in_the_project() {
     symlink(&outside, story.join("storyboard.png")).unwrap();
     refused(export(&["--bundle", "b.zip"]), "storyboard.png");
     assert!(!p.join("b/storyboard.png").exists() && !p.join("b.zip").exists());
+    // The same when the storyboard folder itself is a link to a folder outside.
+    std::fs::remove_dir_all(&story).unwrap();
+    let elsewhere = p.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("storyboard.png"), "keep").unwrap();
+    symlink(&elsewhere, &story).unwrap();
+    refused(export(&["--bundle", "b.zip"]), "storyboard");
+    assert!(!p.join("b/storyboard.png").exists() && !p.join("b.zip").exists());
 }
 
 #[test]

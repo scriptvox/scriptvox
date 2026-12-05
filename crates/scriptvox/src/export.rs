@@ -589,6 +589,13 @@ pub fn run(mut a: Args) -> Envelope {
             "Give a new folder for --bundle, or remove the old one.",
         );
     }
+    if let Err(e) = crate::bundle::check(&a.run) {
+        return fail(
+            Exit::Usage,
+            e.to_string(),
+            "Put a copy of the file in place of the link.",
+        );
+    }
     a.dir = Some(dir.clone());
     let run = a.run.clone();
     let env = folder(a);

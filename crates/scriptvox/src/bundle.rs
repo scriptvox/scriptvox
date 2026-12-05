@@ -7,6 +7,36 @@ use crate::exit::Exit;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
+/// The two picture parts a bundle copies from the project: the run's `takes.png` and its storyboard.
+fn parts(run: &str) -> [(PathBuf, &'static str); 2] {
+    // The run id names folders: only an id that `safe_id` accepts (no separator, no `..`).
+    let run = if crate::run::safe_id(run) { run } else { "-" };
+    [
+        (
+            Path::new(".scriptvox/runs").join(run).join("takes.png"),
+            "takes.png",
+        ),
+        (
+            Path::new("scriptvox-out")
+                .join(format!("{run}-storyboard"))
+                .join("storyboard.png"),
+            "storyboard.png",
+        ),
+    ]
+}
+
+/// Before anything is written: every part is a plain file, reached through folders that are not links. A copy
+/// follows a link, so the bundle takes nothing else.
+pub fn check(run: &str) -> std::io::Result<()> {
+    parts(run).iter().try_for_each(|(from, _)| {
+        from.parent()
+            .map_or(Ok(()), |d| {
+                crate::fs_safe::no_links(Path::new("."), d, false)
+            })
+            .and_then(|_| crate::fs_safe::plain_file(from))
+    })
+}
+
 /// Adds the run's parts and the page to `folder` (already an export folder), then zips it when `zip` is given.
 pub fn finish(mut env: Envelope, run: &str, folder: &Path, zip: Option<&Path>) -> Envelope {
     let dir = Path::new(".scriptvox/runs").join(if crate::run::safe_id(run) { run } else { "-" });
@@ -38,17 +68,11 @@ pub fn finish(mut env: Envelope, run: &str, folder: &Path, zip: Option<&Path>) -
             serde_json::to_string_pretty(&receipt).unwrap_or_default(),
         );
     }
-    let story = Path::new("scriptvox-out")
-        .join(format!("{run}-storyboard"))
-        .join("storyboard.png");
-    for (from, name) in [
-        (dir.join("takes.png"), "takes.png"),
-        (story, "storyboard.png"),
-    ] {
-        // A copy follows a link: the bundle takes plain files only.
-        if let Err(e) = crate::fs_safe::plain_file(&from) {
-            return Envelope::fail("export", Exit::Usage, e.to_string(), None);
-        }
+    // `check` ran before the export folder was written; checked again here, just before the copies.
+    if let Err(e) = check(run) {
+        return Envelope::fail("export", Exit::Usage, e.to_string(), None);
+    }
+    for (from, name) in parts(run) {
         if from.is_file() {
             let _ = std::fs::copy(&from, folder.join(name));
         }
