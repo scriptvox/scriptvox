@@ -83,6 +83,11 @@ fn gen_args(
         max_spend: None,
         plan_only: true,
         idempotency_key: None,
+        song: None,
+        generated: false,
+        own: false,
+        consent: None,
+        test_pattern: false,
         seed,
     }
 }
@@ -370,6 +375,10 @@ fn edit_args(a: &Args, broll: Vec<String>) -> crate::edit::Args {
         sfx_level: None,
         speed_ranges: None,
         small: Default::default(),
+        layout: None,
+        with: None,
+        speakers: None,
+        swap_speakers: false,
         // ponytail: a brief with `cutaways` does not carry the caption style fields yet; add them to `Args` here when asked.
         caption_style: Default::default(),
         music_cut: (None, None),

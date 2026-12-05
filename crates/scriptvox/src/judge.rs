@@ -43,6 +43,77 @@ pub fn need_vision() -> Result<String, (Exit, String)> {
     vision_url().ok_or_else(|| (Exit::NeedsInput, NO_VISION.to_string()))
 }
 
+/// The vision service for brief `judge_takes`. Under `--local-only` only a service on this machine (loopback) is used.
+pub fn takes_vision() -> Result<String, (Exit, String)> {
+    let url = vision_url().ok_or_else(|| (Exit::NeedsInput, NO_VISION.to_string()))?;
+    if crate::plan::local_only() && !crate::http_rows::local_host(&url) {
+        return Err((
+            Exit::NeedsInput,
+            format!("{}: the vision service is at {url}. Set SCRIPTVOX_VISION_URL to a service on this machine (http://127.0.0.1:<port>/v1), or run without --local-only", crate::plan::LOCAL_ONLY_STOP),
+        ));
+    }
+    Ok(url)
+}
+
+/// One take of a shot, scored by the vision service against the shot prompt and the scene words: (score 0 to 10, one
+/// reason). A reply that cannot be read is asked once more.
+pub fn score_take(
+    endpoint: &str,
+    jpg: &[u8],
+    prompt: &str,
+    words: &str,
+) -> Result<(u8, String), (Exit, String)> {
+    let text = format!(
+        "This picture is one take of one shot of a video. The shot should show: {prompt}. The words said over it: \
+         {words}. Score 0 to 10 how well the picture shows what the shot should show: the right subject first, then \
+         what it does and where, then a clean, finished picture. A wrong subject is 0 to 2. Reply with JSON: \
+         {{\"score\": 0 to 10, \"reason\": \"one short sentence\"}}."
+    );
+    let body = json!({
+        "model": vision_model(),
+        "temperature": 0,
+        "max_tokens": 160,
+        "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": format!(
+                "data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg))}},
+            {"type": "text", "text": text}]}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "take", "schema": {
+            "type": "object",
+            "properties": {"score": {"type": "integer", "minimum": 0, "maximum": 10}, "reason": {"type": "string"}},
+            "required": ["score", "reason"]
+        }}},
+        "chat_template_kwargs": {"enable_thinking": false}
+    });
+    let mut last = String::new();
+    for _ in 0..2 {
+        // `takes_vision` let only a service on this machine through under --local-only.
+        let reply = if crate::plan::local_only() && !crate::http_rows::local_host(endpoint) {
+            return Err((Exit::NeedsInput, crate::plan::LOCAL_ONLY_STOP.to_string()));
+        } else {
+            post(endpoint, &body)?
+        };
+        match parse_take(&reply) {
+            Ok(v) => return Ok(v),
+            Err(e) => last = e,
+        }
+    }
+    Err((Exit::Error, format!("vision reply for a take: {last}")))
+}
+
+/// `{"score": n, "reason": "..."}` from a reply, past any text before it. Score 0 to 10.
+pub fn parse_take(reply: &str) -> Result<(u8, String), String> {
+    let v = crate::text_rows::first_json(reply).ok_or("the reply holds no JSON object")?;
+    let score = v["score"]
+        .as_u64()
+        .filter(|s| *s <= 10)
+        .ok_or("score is not a whole number from 0 to 10")?;
+    let reason = v["reason"].as_str().unwrap_or("").trim().to_string();
+    if reason.is_empty() {
+        return Err("the reply gives no reason".into());
+    }
+    Ok((score as u8, reason))
+}
+
 pub const DEFAULT_MODEL: &str = "Qwen/Qwen3.8-27B";
 
 pub struct Args {
@@ -291,6 +362,11 @@ pub fn ask(endpoint: &str, body: &Value) -> Result<String, (Exit, String)> {
     if crate::plan::local_only() {
         return Err((Exit::NeedsInput, crate::plan::LOCAL_ONLY_STOP.to_string()));
     }
+    post(endpoint, body)
+}
+
+/// `ask` with no `--local-only` stop: the caller checked the endpoint (`takes_vision`).
+fn post(endpoint: &str, body: &Value) -> Result<String, (Exit, String)> {
     let url = format!("{}/chat/completions", endpoint.trim_end_matches('/'));
     let agent = crate::http_rows::agent_ca(240, None).map_err(|e| (Exit::Error, e))?;
     let mut req = agent.post(&url).header("Content-Type", "application/json");
@@ -535,6 +611,18 @@ pub fn run(a: Args) -> Envelope {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_take_score_is_read_past_a_thinking_part_and_checked() {
+        let p = super::parse_take;
+        assert_eq!(
+            p(r#"<think>{x}</think> {"score": 8, "reason": " a camel "}"#),
+            Ok((8, "a camel".into()))
+        );
+        assert!(p(r#"{"score": 11, "reason": "x"}"#).is_err());
+        assert!(p(r#"{"score": 5, "reason": ""}"#).is_err());
+        assert!(p("no json").is_err());
+    }
+
     #[test]
     fn a_frame_waits_until_a_card_has_landed() {
         let cards = [(10.6, 12.5), (20.0, 20.4)];

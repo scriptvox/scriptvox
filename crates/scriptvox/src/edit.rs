@@ -8,7 +8,6 @@ use crate::envelope::Envelope;
 use crate::exit::Exit;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub struct Args {
     pub input: PathBuf,
@@ -105,6 +104,14 @@ pub struct Args {
     pub max_spend: Option<f64>,
     pub out: Option<PathBuf>,
     pub use_system: bool,
+    /// `--layout stack|side`: two speakers in one frame (`edit_layout.rs`).
+    pub layout: Option<String>,
+    /// `--with`: the second speaker's own video, for `--layout`.
+    pub with: Option<PathBuf>,
+    /// `--speakers`: a transcript with speakers; the panel of who is silent is dimmed.
+    pub speakers: Option<PathBuf>,
+    /// `--swap-speakers`: S1 lights panel 2 and S2 panel 1.
+    pub swap_speakers: bool,
     /// `--remove-bars`, `--hold`, `--loop`, `--loop-to`, `--deinterlace`, `--tilt` (`edit_small.rs`, G133).
     pub small: crate::edit_small::Ops,
     /// `--caption-size`, `--caption-outline`, `--caption-box`: the style of the captions, as in a brief.
@@ -534,7 +541,8 @@ fn clean_filter(level: &str) -> Option<&'static str> {
 
 /// The noise floor of a file's sound in dB, from FFmpeg `astats`. None: no sound, or digital silence under the voice.
 pub fn noise_floor(ff: &Ffmpeg, input: &Path) -> Option<f64> {
-    let o = std::process::Command::new(&ff.ffmpeg)
+    let o = ff
+        .command()
         .args(["-hide_banner", "-nostats"])
         .args(crate::media_gate::input(input).ok()?)
         .args([
@@ -731,7 +739,7 @@ pub fn decode_srt(bytes: &[u8]) -> Result<String, String> {
 }
 
 /// `00:00:01,500` or `00:00:01.500` in seconds.
-fn srt_time(t: &str) -> Option<f64> {
+pub(crate) fn srt_time(t: &str) -> Option<f64> {
     let mut p = t.trim().split(':');
     let (h, m, s) = (p.next()?, p.next()?, p.next()?);
     let s: f64 = s.replace(',', ".").parse().ok()?;
@@ -781,6 +789,21 @@ pub fn parse_srt(text: &str) -> Vec<crate::captions::Word> {
 }
 
 /// The words of a `--keep-words` file: the transcript file, or its `words` list alone.
+/// For each word of a JSON transcript, in `read_words` order: true when a speaker other than S1 says it.
+fn word_speakers(file: &Path) -> Vec<bool> {
+    let Some(v) = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    else {
+        return vec![];
+    };
+    let doc = if v.is_array() { json!({"words": v}) } else { v };
+    crate::analyze::stt_words(&doc)
+        .iter()
+        .map(|w| w["speaker"].as_str().is_some_and(|s| s != "S1"))
+        .collect()
+}
+
 fn read_words(file: &Path) -> Result<Vec<crate::captions::Word>, String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let v: serde_json::Value =
@@ -1223,6 +1246,7 @@ pub fn run(mut a: Args) -> Envelope {
     // Each picture, clip and sound file is plain media by its first bytes (`media-inputs.md`), before FFmpeg, ffprobe
     // or a row is given one. `--background` has its own, narrower check in `edit_matte`.
     let media = std::iter::once(a.input.clone())
+        .chain(a.with.clone())
         .chain(a.lipsync.clone())
         .chain(a.logo.clone())
         .chain(music_file(&a.music))
@@ -1245,7 +1269,11 @@ pub fn run(mut a: Args) -> Envelope {
             )
         }
     };
-    // The small operations work alone (`edit_small.rs`): they answer here, or pass on when none is asked.
+    // The layout works alone (`edit_layout.rs`), as do the small operations (`edit_small.rs`).
+    if let crate::edit_matte::Step::Done(mut env) = crate::edit_layout::step(&a) {
+        env.findings.extend(hdr);
+        return *env;
+    }
     if let crate::edit_matte::Step::Done(mut env) = crate::edit_small::step(&a) {
         env.findings.extend(hdr);
         return *env;
@@ -1388,6 +1416,11 @@ fn run_sdr(mut a: Args) -> Envelope {
             max_spend: None,
             plan_only: false,
             idempotency_key: None,
+            song: None,
+            generated: false,
+            own: false,
+            consent: None,
+            test_pattern: false,
             seed: None,
         });
         if only_lipsync || !got.ok {
@@ -1787,7 +1820,7 @@ fn run_sdr(mut a: Args) -> Envelope {
     let mut kept = total;
     let mut cuts = 0;
     let silence_log = |min: f64| {
-        Command::new(&ff.ffmpeg)
+        ff.command()
             .args(["-hide_banner", "-nostdin"])
             .args(&seek)
             // The input was checked at the start of `edit`.
@@ -2153,7 +2186,7 @@ fn run_sdr(mut a: Args) -> Envelope {
         ]);
         // The input was checked at the start of `edit`; a refused file leaves FFmpeg with nothing to open.
         let args = crate::media_gate::guard(Path::new(""), &args).unwrap_or_default();
-        let freezes = match Command::new(&ff.ffmpeg).args(&args).output() {
+        let freezes = match ff.command().args(&args).output() {
             Ok(o) => parse_freezes(&String::from_utf8_lossy(&o.stderr), total),
             Err(e) => {
                 return fail(
@@ -2919,7 +2952,18 @@ fn add_music(
         )?;
         quiet
     };
-    let mix = crate::audio::master(ff, &abs(work), &voice, music, &[], &[], &[], secs, level)?;
+    let mix = crate::audio::master(
+        ff,
+        &abs(work),
+        &voice,
+        music,
+        &[],
+        &[],
+        &[],
+        secs,
+        level,
+        false,
+    )?;
     let tmp = abs(&out.with_extension("music.mp4"));
     let args: Vec<String> = [
         "-i",
@@ -2962,6 +3006,8 @@ fn write_captions(
     let (lang, accent) = (a.lang.as_deref(), a.accent.as_deref());
     // A hook alone needs no speech.
     let hint = a.terms.as_ref().map(|t| t.hint());
+    // Words of a second (or later) speaker in a transcript file with `speaker`: they light up in their own colour.
+    let mut second_speaker = Vec::new();
     let mut words = if let Some(file) = &a.captions_file {
         let words = read_caption_file(file).map_err(|e| {
             (
@@ -2970,12 +3016,22 @@ fn write_captions(
                 "Give an SRT file, or JSON with `words`: text, start and end.",
             )
         })?;
+        let later = word_speakers(file);
         // With --from/--to the file keeps the source's times: the words of that part, moved to start at 0.
         let (from, to) = (a.from.unwrap_or(0.0), a.to.unwrap_or(f64::MAX));
-        words
+        let kept: Vec<_> = words
             .into_iter()
-            .filter(|w| (w.start + w.end) / 2.0 >= from && (w.start + w.end) / 2.0 < to)
-            .map(|w| crate::captions::Word {
+            .enumerate()
+            .filter(|(_, w)| (w.start + w.end) / 2.0 >= from && (w.start + w.end) / 2.0 < to)
+            .collect();
+        second_speaker = kept
+            .iter()
+            .enumerate()
+            .filter(|(_, (i, _))| later.get(*i).copied().unwrap_or(false))
+            .map(|(j, _)| j)
+            .collect();
+        kept.into_iter()
+            .map(|(_, w)| crate::captions::Word {
                 start: (w.start - from).max(0.0),
                 end: (w.end.min(to) - from).max(0.0),
                 ..w
@@ -3037,6 +3093,16 @@ fn write_captions(
         .unwrap_or_else(|| crate::make::detect_lang(&all).to_string());
     // After the term fixes, the words gate and the alignment to --text, which all need the real words.
     let masked = bleep.map(|b| mask_words(&mut words, b));
+    // Chinese, Japanese, Korean or Hindi: their caption font, as `make` gets it (docs/specs/languages-cjk.md).
+    for p in crate::template::script_fonts_missing(&lang, &all) {
+        crate::provision::install(&p, &|m| eprintln!("scriptvox: {m}")).map_err(|e| {
+            (
+                Exit::ProviderRetryable,
+                format!("the caption font {} is not here and the download failed: {e}", p.name),
+                "Run `scriptvox setup fonts` when the network works, then run the same command again.",
+            )
+        })?;
+    }
     let (family, font, size, pages, mut st) =
         crate::make::caption_pages(&words, &lang, (w, h), style, a.caption_style.scale());
     let sentences = {
@@ -3073,6 +3139,7 @@ fn write_captions(
         .map(|&i| (words[i].start, words[i].end))
         .collect();
     st.emphasis = found;
+    st.second_speaker = second_speaker;
     let mut ass = crate::captions::to_ass(&pages, &words, &st);
     // The same order as `make`: the style line first, then the second line, the hook and the label.
     ass = a.caption_style.apply(&ass, w.min(h));

@@ -1,4 +1,4 @@
-//! The OpenAPI 3.1 document of the planned `scriptvox serve` (G166, `docs/plan/MILESTONE-API.md`). The paths are
+//! The OpenAPI 3.1 document of `scriptvox serve` (G166, `docs/plan/MILESTONE-API.md`). The paths are
 //! written here by hand; the bodies are the same schemars schemas as `scriptvox schema brief|result|event`, so the
 //! document cannot drift from the types. `scriptvox schema openapi` prints it, `just schemas` writes
 //! `schemas/openapi.json`, and a test checks that every `$ref` resolves.
@@ -25,15 +25,19 @@ const ROUTES: &[Route] = &[
     ("get", "/v1/licenses", Some("read"), "licenses", "Licences of scriptvox and its parts.", None),
     ("get", "/v1/doctor", Some("read"), "doctor", "What this install has and lacks.", None),
     ("post", "/v1/plans", Some("read"), "plan", "Plan a brief: stages, cost and plan_id. Nothing runs.", Some("Brief")),
-    ("post", "/v1/runs", Some("write"), "run", "Start a run from a brief (202 and run_id). Paid plans need an approve first. Send an Idempotency-Key header.", Some("Brief")),
-    ("get", "/v1/runs", Some("read"), "runs", "Runs of this server.", None),
+    ("post", "/v1/runs", Some("write"), "run", "Start a run from a brief, or `{\"plan_id\": ...}` of POST /v1/plans (202 and run_id). A paid plan is 402 until approved. An Idempotency-Key header gives the same run again.", Some("Brief")),
+    ("get", "/v1/runs", Some("read"), "runs", "Runs of the project.", None),
     ("get", "/v1/runs/{id}", Some("read"), "run_status", "One run: status, result when done.", None),
     ("get", "/v1/runs/{id}/events", Some("read"), "run_events", "The run's events after `after` (one JSON event per line).", None),
     ("post", "/v1/runs/{id}/cancel", Some("write"), "run_cancel", "Stop a run.", None),
-    ("get", "/v1/runs/{id}/files/{name}", Some("read"), "run_file", "Download a file the run made.", None),
-    ("post", "/v1/uploads", Some("write"), "upload", "Put a media file into the server project; returns a media:// id.", None),
-    ("post", "/v1/plans/{plan_id}/approve", Some("spend"), "approve", "Approve this exact plan with a max_spend. A token without the spend scope gets 403.", None),
-    ("post", "/v1/tools/{name}", Some("write"), "tool", "Any other tool (edit, join, export, generate and more), by its MCP arguments. Its scope follows the tool.", None),
+    ("get", "/v1/runs/{id}/files/{name}", Some("read"), "run_file", "Download a file the run made, or `video`.", None),
+    ("post", "/v1/runs/{id}/timeline", Some("write"), "run_timeline", "Edit the scenes and make again (`scriptvox timeline`). A paid change is 402 until approved.", None),
+    ("get", "/v1/runs/{id}/captions", Some("read"), "run_captions", "The run's cues (`scriptvox captions`).", None),
+    ("post", "/v1/runs/{id}/captions", Some("write"), "run_captions_edit", "Edit the cues and make again (`scriptvox captions`).", None),
+    ("get", "/v1/projects", Some("read"), "projects", "The project folders of this server: runs by state, the newest run. Other routes take `?project=<name>`.", None),
+    ("post", "/v1/plans/{plan_id}/approve", Some("spend"), "approve", "Approve this exact plan, held by this server; `max_spend` is optional. A token without the spend scope gets 403.", None),
+    ("post", "/v1/tools/{name}", Some("write"), "tool", "A tool that writes only inside the project (edit, join, export, generate and more), by its MCP arguments. A read-only tool needs read, the others write, and --approve or --max-spend also spend.", None),
+    ("post", "/v1/chat", Some("write"), "chat", "One chat message (scopes read and write): the user's text row answers with a reply or one tool call. A read-only tool runs as POST /v1/tools/{name} (the same allowlist, scopes and checks; never with spend); a tool that writes comes back as `proposed` with a confirm id and runs only when the page sends `{\"confirm\": id}`, once. Project text and tool results go to the model as untrusted data. The page sends the conversation each time; a paid text row is 402 until the message is sent again with `approve` (spend).", None),
     ("post", "/v1/tokens", Some("admin"), "token_add", "Make a token; it is shown once.", None),
     ("delete", "/v1/tokens/{id}", Some("admin"), "token_revoke", "Revoke a token.", None),
 ];
@@ -49,12 +53,12 @@ const STATUS: &[(&str, &str)] = &[
         "Approval needed (exit 4): `plan_id` and the cost are in the body.",
     ),
     ("403", "The token lacks the scope."),
+    ("404", "No such run, plan, tool or project."),
     ("409", "Cancelled (exit 8)."),
     (
         "422",
         "A gate failed (exit 3), or input is needed (exit 10, `needs_input`).",
     ),
-    ("429", "Too many runs at once; see Retry-After."),
     ("500", "Error (exit 1, 6 or 70)."),
     (
         "503",
@@ -85,11 +89,17 @@ fn components() -> Map<String, Value> {
 }
 
 fn op(&(_, path, scope, id, summary, body): &Route) -> Value {
-    let params: Vec<Value> = path
+    let mut params: Vec<Value> = path
         .split('/')
         .filter_map(|p| p.strip_prefix('{').and_then(|p| p.strip_suffix('}')))
         .map(|p| json!({"name": p, "in": "path", "required": true, "schema": {"type": "string"}}))
         .collect();
+    // `serve --projects`: a project by its folder name; with none, the first folder.
+    if scope.is_some() && !path.starts_with("/v1/tokens") && path != "/v1/projects" {
+        params.push(json!({"name": "project", "in": "query", "required": false,
+            "description": "A project folder of `serve --projects`, by name. Default: the first.",
+            "schema": {"type": "string"}}));
+    }
     let result = json!({"application/json": {"schema": {"$ref": "#/components/schemas/Result"}}});
     let responses: Map<String, Value> = STATUS
         .iter()
@@ -112,6 +122,12 @@ fn op(&(_, path, scope, id, summary, body): &Route) -> Value {
     if let Some(b) = body {
         o["requestBody"] = json!({"required": true,
             "content": {"application/json": {"schema": {"$ref": format!("#/components/schemas/{b}")}}}});
+    }
+    if id == "run" {
+        o["requestBody"]["content"]["application/json"]["schema"] = json!({"oneOf": [
+            {"$ref": "#/components/schemas/Brief"},
+            {"type": "object", "required": ["plan_id"], "additionalProperties": false,
+             "properties": {"plan_id": {"type": "string", "description": "A plan id of POST /v1/plans."}}}]});
     }
     if id == "run_events" {
         o["parameters"].as_array_mut().into_iter().for_each(|p| {
@@ -137,7 +153,7 @@ pub fn spec() -> Value {
         "info": {
             "title": "scriptvox serve",
             "version": "1",
-            "summary": "A plan and its approval before any paid call. Planned: `scriptvox serve` is not built yet.",
+            "summary": "The local HTTP API of `scriptvox serve`: the same envelopes as the CLI. A plan and its approval before any paid call.",
             "license": {"name": "Apache-2.0", "identifier": "Apache-2.0"}
         },
         "servers": [{"url": "http://127.0.0.1:7878"}],

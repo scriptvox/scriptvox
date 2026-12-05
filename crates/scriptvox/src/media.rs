@@ -311,15 +311,76 @@ pub fn overlay_graph(
 
 /// The colour look of the whole picture (brief `look`), as an FFmpeg filter on the background before captions and
 /// cards, so text keeps its own colours. `natural` (default) changes nothing. No grain: per-frame noise would hide
-/// a frozen picture from the slideshow gate.
+/// a frozen picture from the slideshow gate. [`LOOKS`] lists the names.
+///
+/// The named looks, with one line each (`natural`, which changes nothing, is not listed). Each is one linear chain.
+pub const LOOKS: &[(&str, &str)] = &[
+    ("warm", "warmer colour, a little more saturation"),
+    ("cool", "bluer colour"),
+    ("film", "softer colour, more contrast, a vignette"),
+    ("punchy", "more contrast and colour, a little sharper"),
+    ("mono", "black and white"),
+    ("sketch", "grey pencil strokes on light paper"),
+    ("lineart", "clean black lines on white"),
+    (
+        "teal_orange",
+        "teal shadows and orange highlights, the blockbuster grade",
+    ),
+    ("bleach", "bleach bypass: little colour, hard contrast"),
+    ("noir", "hard black and white with a dark vignette"),
+    ("sepia", "old brown photo tone"),
+    ("faded", "lifted blacks and soft colour, a faded print"),
+    ("neon", "strong magenta and cyan colour for night and tech"),
+    ("golden", "golden hour: warm, bright, rich"),
+    (
+        "day_for_night",
+        "a day shot made to look like night: dark and blue",
+    ),
+    ("muted", "little colour, calm"),
+    ("high_key", "bright, low contrast, airy"),
+    ("low_key", "dark, high contrast, a vignette"),
+    (
+        "duotone",
+        "two colours only: deep blue shadows to peach highlights",
+    ),
+];
+
+/// The FFmpeg filter of a name of [`LOOKS`], of `natural` (None) or of a `.cube` file.
 pub fn look(name: Option<&str>) -> Result<Option<String>, String> {
     let named = match name.unwrap_or("natural") {
         "natural" => None,
+        "teal_orange" => Some("colorbalance=rs=-0.1:bs=0.12:rh=0.12:bh=-0.1,eq=saturation=1.1:contrast=1.05"),
+        "bleach" => Some("eq=saturation=0.45:contrast=1.3:brightness=0.02"),
+        "noir" => Some("hue=s=0,eq=contrast=1.35:brightness=-0.03,vignette=angle=PI/4"),
+        "sepia" => Some("colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131"),
+        "faded" => Some("curves=all='0/0.12 1/0.92',eq=saturation=0.8"),
+        "neon" => Some("colorbalance=rs=0.15:bs=0.25:gs=-0.1:rh=0.15:bh=0.2:gm=-0.15,eq=saturation=1.6:contrast=1.15"),
+        "golden" => Some("colortemperature=temperature=3200:mix=0.8,colorbalance=rh=0.08:bh=-0.08,eq=saturation=1.2:brightness=0.04"),
+        "day_for_night" => Some("colorbalance=bs=0.3:bm=0.2:rs=-0.15:gm=-0.05,eq=brightness=-0.22:saturation=0.5:contrast=1.1"),
+        "muted" => Some("eq=saturation=0.6"),
+        "high_key" => Some("eq=brightness=0.1:contrast=0.85:saturation=0.9"),
+        "low_key" => Some("eq=brightness=-0.1:contrast=1.3,vignette=angle=PI/4"),
+        "duotone" => Some(
+            "hue=s=0,format=gbrp,lutrgb=r=20+val*0.92:g=24+val*0.65:b=80+val*0.16,scale=out_range=tv,format=yuv420p",
+        ),
         "warm" => Some("colortemperature=temperature=5000:mix=0.6,eq=saturation=1.08"),
         "cool" => Some("colortemperature=temperature=8500:mix=0.6"),
         "film" => Some("curves=preset=medium_contrast,eq=saturation=0.85,vignette=angle=PI/5"),
         "punchy" => Some("eq=contrast=1.08:saturation=1.25,unsharp=5:5:0.4"),
         "mono" => Some("hue=s=0,eq=contrast=1.1"),
+        // One linear chain (it is pasted between labels, so no split or blend): edges of the grey picture, inverted to
+        // dark strokes on light paper (`dilation` thickens them). `sketch`: softer pencil strokes on a cream tone;
+        // `lineart`: clean black on white (`colorlevels` sends every grey to black). Back to
+        // limited-range yuv420p at the end: the grey steps are full range, and the video came out yuvj420p. No paper grain.
+        "sketch" => Some(
+            "format=gray,gblur=sigma=1,edgedetect=mode=wires:low=0.02:high=0.06,dilation,negate,gblur=sigma=0.5,\
+             format=gbrp,colorlevels=rimin=0.3:gimin=0.3:bimin=0.3,lutrgb=r=40+val*0.84:g=38+val*0.83:b=32+val*0.8,\
+             scale=out_range=tv,format=yuv420p",
+        ),
+        "lineart" => Some(
+            "format=gray,gblur=sigma=1.2,edgedetect=mode=wires:low=0.04:high=0.12,dilation,negate,\
+             format=gbrp,colorlevels=rimin=0.85:gimin=0.85:bimin=0.85,scale=out_range=tv,format=yuv420p",
+        ),
         file if file.to_ascii_lowercase().ends_with(".cube") => {
             // Checked here: a bad LUT would stop FFmpeg only after the voice was made and paid for.
             let real = Path::new(file)
@@ -354,7 +415,8 @@ pub fn look(name: Option<&str>) -> Result<Option<String>, String> {
         }
         other => {
             return Err(format!(
-                "unknown look {other}: use natural, warm, cool, film, punchy, mono or a .cube file"
+                "unknown look {other}: use natural, {} or a .cube file",
+                LOOKS.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")
             ))
         }
     };
@@ -371,34 +433,335 @@ pub fn fit_blur(w: u32, h: u32, tag: usize) -> String {
     )
 }
 
-/// A camera move on a video shot (scene `camera`), as filters on the frame already cropped to `w`x`h`, over the
-/// shot's `d` seconds. Push and pull use `zoompan` on a 2x frame (half-pixel steps, as for stills); pans use a
-/// per-frame `crop` on a 12 percent larger frame (`exact`: 1 px steps, the default rounds to 2 px, a visible stutter on a slow pan).
-pub fn camera(name: &str, (w, h): (u32, u32), d: f64, fps: u32) -> Result<String, String> {
+/// The camera moves a scene may name, with one line each (`docs/specs/motion-recipes.md`). Every zoom move also takes
+/// a focus point, `name@x,y` with x and y as fractions of the frame (`ken_burns@0.7,0.3`).
+pub const CAMERAS: &[(&str, &str)] = &[
+    (
+        "push_in",
+        "a slow zoom in to the centre, 12 percent over the scene",
+    ),
+    ("pull_out", "a slow zoom out from 112 percent"),
+    (
+        "pan_left",
+        "the view slides to the left across a 12 percent larger frame",
+    ),
+    ("pan_right", "the view slides to the right"),
+    ("slow_push", "a very slow zoom in, 5 percent, for calm talk"),
+    (
+        "ken_burns",
+        "a push of 18 percent to a focus point: the upper third, or `ken_burns@x,y`",
+    ),
+    (
+        "crash_zoom",
+        "a fast zoom in of 40 percent in the first 0.3 s, then it holds",
+    ),
+    ("crash_out", "starts 40 percent in and snaps out in 0.3 s"),
+    (
+        "punch_in",
+        "a jump to 118 percent at the middle of the scene, a cut inside one shot",
+    ),
+    ("zoom_steps", "three jumps in: 100, 110, 120 percent"),
+    (
+        "pull_back_reveal",
+        "starts at 150 percent and pulls back to the whole frame, easing out",
+    ),
+    ("breathe", "zooms in 6 percent and back out over the scene"),
+    (
+        "bounce_in",
+        "zooms in 15 percent on a spring that goes past and settles",
+    ),
+    (
+        "tilt_up",
+        "the view moves up across a 12 percent taller frame",
+    ),
+    ("tilt_down", "the view moves down"),
+    ("drift", "a slow diagonal move, up and to the right"),
+    (
+        "whip_left",
+        "the shot comes in on a fast blurred whip to the left, then holds",
+    ),
+    ("whip_right", "a fast blurred whip to the right"),
+    ("whip_up", "a fast blurred whip upward"),
+    ("whip_down", "a fast blurred whip downward"),
+    (
+        "shake",
+        "a hard impact shake that dies out in about a second",
+    ),
+    ("handheld", "a soft, steady handheld sway"),
+    (
+        "rack_focus",
+        "starts out of focus and comes sharp in the first 1.2 s",
+    ),
+    ("rack_out", "goes out of focus in the last 1.2 s"),
+    (
+        "split_diopter",
+        "the left half sharp, the right half soft, a soft line between (no depth)",
+    ),
+    ("dutch_angle", "the frame held at a 4 degree tilt"),
+    ("roll_left", "the frame slowly rolls 3 degrees to the left"),
+    (
+        "roll_right",
+        "the frame slowly rolls 3 degrees to the right",
+    ),
+    (
+        "spin_settle",
+        "starts turned 9 degrees and settles level in 0.8 s",
+    ),
+    (
+        "orbit_left",
+        "a pan to the left with a small push and roll, as if the camera goes round",
+    ),
+    ("orbit_right", "the same to the right"),
+    (
+        "crane_up",
+        "the view rises from the bottom to the top of a zoomed frame",
+    ),
+    ("crane_down", "the view sinks from the top to the bottom"),
+    (
+        "parallax",
+        "on a photo with the depth part: 3 depth layers slide apart, near and far opposite ways; else the picture as a card over a blurred copy",
+    ),
+    (
+        "float",
+        "the picture as a card that floats up and down over a blurred copy",
+    ),
+    (
+        "dolly_zoom",
+        "the vertigo look: on a photo with the depth part, the far layers grow while the near one keeps its size; else the edges push in around the centre",
+    ),
+    (
+        "dolly_in",
+        "a 3D push in: on a photo with the depth part, the camera walks in and near layers grow more than far ones (20 and 5 percent); else a slow zoom in to the centre, 12 percent",
+    ),
+];
+
+/// A camera move on a shot (scene `camera`), as filters on the frame already cropped to `w`x`h`, over the shot's `d`
+/// seconds. `tag` keeps the labels of a move with two layers unique in the graph (the shot's number). Zooms use
+/// `zoompan` on a 2x frame (half-pixel steps, as for stills); pans use a per-frame `crop` on a larger frame (`exact`:
+/// 1 px steps, the default rounds to 2 px, a visible stutter on a slow pan).
+pub fn camera(
+    spec: &str,
+    (w, h): (u32, u32),
+    d: f64,
+    fps: u32,
+    tag: usize,
+) -> Result<String, String> {
+    let (name, focus) = match spec.split_once('@') {
+        Some((n, f)) => {
+            let xy: Vec<f64> = f.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+            match xy[..] {
+                [x, y] if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) => (n, Some((x, y))),
+                _ => {
+                    return Err(format!(
+                        "camera {spec}: the focus is `@x,y`, two fractions from 0 to 1, for example ken_burns@0.7,0.3"
+                    ))
+                }
+            }
+        }
+        None => (spec, None),
+    };
     let n = (d * f64::from(fps)).round().max(1.0);
-    let zoom = |z: &str| {
+    let f = f64::from(fps);
+    // The focus point, kept inside the picture at each zoom. The centre keeps the old expression.
+    let (zx, zy) = match focus.or((name == "ken_burns").then_some((0.5, 0.35))) {
+        Some((x, y)) => (
+            format!("max(0,min(iw-iw/zoom,{x}*iw-iw/zoom/2))"),
+            format!("max(0,min(ih-ih/zoom,{y}*ih-ih/zoom/2))"),
+        ),
+        None => (
+            "iw/2-(iw/zoom/2)".to_string(),
+            "ih/2-(ih/zoom/2)".to_string(),
+        ),
+    };
+    let zoom_xy = |z: &str, x: &str, y: &str| {
         format!(
-            "scale={}:{},zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={w}x{h}:fps={fps}",
+            "scale={}:{},zoompan=z='{z}':x='{x}':y='{y}':d=1:s={w}x{h}:fps={fps}",
             w * 2,
             h * 2
         )
     };
-    let pan = |x: &str| {
-        let big = |v: u32| (f64::from(v) * 1.12 / 2.0).round() as u32 * 2;
+    let zoom = |z: &str| zoom_xy(z, &zx, &zy);
+    let even = |v: f64| (v / 2.0).round() as u32 * 2;
+    // A per-frame crop of a frame `s` times larger.
+    let crop = |s: f64, x: &str, y: &str| {
         format!(
-            "scale={}:{},crop={w}:{h}:x='{x}':y='(ih-oh)/2':exact=1",
-            big(w),
-            big(h)
+            "scale={}:{},crop={w}:{h}:x='{x}':y='{y}':exact=1",
+            even(f64::from(w) * s),
+            even(f64::from(h) * s)
         )
     };
+    let pan = |x: &str| crop(1.12, x, "(ih-oh)/2");
+    let tilt = |y: &str| crop(1.12, "(iw-ow)/2", y);
+    let p = format!("min(t/{d:.3},1)");
+    // Turned by `a` radians (an expression of t, at most `max`): the frame is made large enough that no corner shows.
+    let long = f64::from(w.max(h)) / f64::from(w.min(h));
+    let rotate = |a: &str, max: f64| {
+        let s = max.cos() + long * max.sin() + 0.02;
+        format!(
+            "scale={}:{},rotate=a='{a}':ow=iw:oh=ih,crop={w}:{h}",
+            even(f64::from(w) * s),
+            even(f64::from(h) * s)
+        )
+    };
+    // A fast move across the frame and its mirror, with motion blur (5 frames averaged) for its first `wt` seconds
+    // only. The sharp copy is cut to start where the blur ends, so a clip runs on with no jump back.
+    let wt = (d / 2.0).min(0.35);
+    // A slow 5 percent push, under the moves that would otherwise hold a photo still (the slideshow gate fails a
+    // picture that does not move for a second).
+    let slow = zoom_xy(
+        &format!("1+0.05*on/{n}"),
+        "iw/2-(iw/zoom/2)",
+        "ih/2-(ih/zoom/2)",
+    );
+    let whip = |vertical: bool, forward: bool| {
+        let (flip, stack, size) = if vertical {
+            ("vflip", "vstack", h)
+        } else {
+            ("hflip", "hstack", w)
+        };
+        // The move ends on the picture itself, never on its mirror: forward, the mirror comes first.
+        let (a, b) = if forward { (0, size) } else { (size, 0) };
+        let pair = if forward {
+            format!("[cm{tag}c][cm{tag}a]")
+        } else {
+            format!("[cm{tag}a][cm{tag}c]")
+        };
+        let pos = format!("{a}+({b}-{a})*(1-pow(1-min(t/{wt:.3},1),3))");
+        let (x, y) = if vertical {
+            ("0".to_string(), pos)
+        } else {
+            (pos, "0".to_string())
+        };
+        format!(
+            "split[cm{tag}a][cm{tag}b];[cm{tag}b]{flip}[cm{tag}c];{pair}{stack},crop={w}:{h}:x='{x}':y='{y}',split[cm{tag}d][cm{tag}e];\
+             [cm{tag}d]tmix=frames=5,trim=duration={wt:.3}[cm{tag}f];[cm{tag}e]trim=start={wt:.3},setpts=PTS-STARTPTS[cm{tag}g];\
+             [cm{tag}f][cm{tag}g]concat=n=2:v=1:a=0,{slow}"
+        )
+    };
+    // The picture as a card at 84 percent over a darker blurred copy of itself.
+    let card = |bg_x: &str, fg_x: &str, fg_y: &str| {
+        format!(
+            "split[cm{tag}a][cm{tag}b];[cm{tag}a]scale={qw}:{qh},boxblur=8:2,scale={bw}:{bh},eq=brightness=-0.12,crop={w}:{h}:x='{bg_x}':y='(ih-oh)/2'[cm{tag}c];\
+             [cm{tag}b]scale={fw}:{fh}[cm{tag}d];[cm{tag}c][cm{tag}d]overlay=x='{fg_x}':y='{fg_y}'",
+            qw = even(f64::from(w) / 4.0),
+            qh = even(f64::from(h) / 4.0),
+            bw = even(f64::from(w) * 1.15),
+            bh = even(f64::from(h) * 1.15),
+            fw = even(f64::from(w) * 0.84),
+            fh = even(f64::from(h) * 0.84),
+        )
+    };
+    // The frame mixed with a second copy `two` by `k` (0 keeps the frame, 1 takes the copy), per pixel and frame.
+    let mix = |two: &str, k: &str| {
+        format!(
+            "split[cm{tag}a][cm{tag}b];[cm{tag}b]{two}[cm{tag}c];[cm{tag}a][cm{tag}c]blend=all_expr='A*(1-({k}))+B*({k})'"
+        )
+    };
+    let r = (d / 2.0).min(1.2);
     Ok(match name {
-        "push_in" => zoom(&format!("1+0.12*on/{n}")),
+        "push_in" | "dolly_in" => zoom(&format!("1+0.12*on/{n}")),
         "pull_out" => zoom(&format!("1.12-0.12*on/{n}")),
-        "pan_right" => pan(&format!("(iw-ow)*min(t/{d:.3},1)")),
-        "pan_left" => pan(&format!("(iw-ow)*(1-min(t/{d:.3},1))")),
+        "slow_push" => zoom(&format!("1+0.05*on/{n}")),
+        "ken_burns" => zoom(&format!("1+0.18*on/{n}")),
+        "crash_zoom" => zoom(&format!(
+            "1+0.4*(1-pow(1-min(on/{c},1),3))+0.05*on/{n}",
+            c = 0.3 * f
+        )),
+        "crash_out" => zoom(&format!(
+            "1.45-0.4*(1-pow(1-min(on/{c},1),3))-0.05*on/{n}",
+            c = 0.3 * f
+        )),
+        "punch_in" => zoom(&format!("if(lt(on,{}),1,1.18)", (n / 2.0).round())),
+        "zoom_steps" => zoom(&format!("1+0.1*min(floor(3*on/{n}),2)")),
+        "pull_back_reveal" => zoom(&format!("1.5-0.5*(1-pow(1-min(on/{n},1),3))")),
+        "breathe" => zoom(&format!("1.03-0.03*cos(2*PI*on/{n})")),
+        "bounce_in" => zoom(&format!("1.15-0.15*exp(-6*on/{f})*cos(10*on/{f})")),
+        "pan_right" => pan(&format!("(iw-ow)*{p}")),
+        "pan_left" => pan(&format!("(iw-ow)*(1-{p})")),
+        "tilt_up" => tilt(&format!("(ih-oh)*(1-{p})")),
+        "tilt_down" => tilt(&format!("(ih-oh)*{p}")),
+        "drift" => crop(1.12, &format!("(iw-ow)*{p}"), &format!("(ih-oh)*(1-{p})")),
+        "whip_left" => whip(false, false),
+        "whip_right" => whip(false, true),
+        "whip_up" => whip(true, false),
+        "whip_down" => whip(true, true),
+        "shake" => crop(
+            1.1,
+            "(iw-ow)/2*(1+0.9*exp(-4*t)*sin(53*t))",
+            "(ih-oh)/2*(1+0.9*exp(-4*t)*cos(47*t))",
+        ),
+        "handheld" => crop(
+            1.06,
+            "(iw-ow)/2*(1+0.5*sin(1.1*t)+0.3*sin(2.9*t+1))",
+            "(ih-oh)/2*(1+0.5*sin(0.9*t+2)+0.3*sin(2.3*t))",
+        ),
+        "rack_focus" => mix("gblur=sigma=12", &format!("1-min(T/{r:.3},1)")),
+        "rack_out" => mix(
+            "gblur=sigma=12",
+            &format!("max(0,min((T-{:.3})/{r:.3},1))", d - r),
+        ),
+        "split_diopter" => format!(
+            "{slow},{}",
+            mix("gblur=sigma=10", "max(0,min((X/W-0.4)/0.2,1))")
+        ),
+        "dutch_angle" => format!("{slow},{}", rotate("0.07", 0.07)),
+        "roll_left" => rotate(&format!("-0.05*{p}"), 0.05),
+        "roll_right" => rotate(&format!("0.05*{p}"), 0.05),
+        "spin_settle" => rotate("0.15*pow(1-min(t/0.8,1),3)", 0.15),
+        "orbit_left" => format!(
+            "{},{}",
+            zoom_xy(
+                &format!("1.12+0.05*on/{n}"),
+                &format!("(iw-iw/zoom)*(1-on/{n})"),
+                "ih/2-(ih/zoom/2)"
+            ),
+            rotate(&format!("0.035*{p}"), 0.035)
+        ),
+        "orbit_right" => format!(
+            "{},{}",
+            zoom_xy(
+                &format!("1.12+0.05*on/{n}"),
+                &format!("(iw-iw/zoom)*on/{n}"),
+                "ih/2-(ih/zoom/2)"
+            ),
+            rotate(&format!("-0.035*{p}"), 0.035)
+        ),
+        "crane_up" => zoom_xy(
+            &format!("1.15+0.05*on/{n}"),
+            "iw/2-(iw/zoom/2)",
+            &format!("(ih-ih/zoom)*(1-on/{n})"),
+        ),
+        "crane_down" => zoom_xy(
+            &format!("1.15+0.05*on/{n}"),
+            "iw/2-(iw/zoom/2)",
+            &format!("(ih-ih/zoom)*on/{n}"),
+        ),
+        "parallax" => card(
+            &format!("(iw-ow)*{p}"),
+            &format!("(W-w)/2+W*0.04*(1-2*{p})"),
+            "(H-h)/2",
+        ),
+        "float" => card(
+            "(iw-ow)/2",
+            "(W-w)/2",
+            &format!("(H-h)/2+H*0.015*sin(2*PI*t/{:.3})", d.max(1.0)),
+        ),
+        "dolly_zoom" => mix(
+            &zoom_xy(
+                &format!("1+0.25*on/{n}"),
+                "iw/2-(iw/zoom/2)",
+                "ih/2-(ih/zoom/2)",
+            ),
+            "max(0,min((hypot(X/W-0.5,(Y/H-0.5)*H/W)-0.2)/0.12,1))",
+        ),
         other => {
             return Err(format!(
-                "unknown camera {other}: use push_in, pull_out, pan_left or pan_right"
+                "unknown camera {other}: use {}",
+                CAMERAS
+                    .iter()
+                    .map(|(n, _)| *n)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ))
         }
     })
@@ -481,7 +844,7 @@ pub fn graph_part(
         let mv = moves
             .get(i)
             .and_then(|m| m.as_deref())
-            .and_then(|m| camera(m, (w, h), d, fps).ok())
+            .and_then(|m| camera(m, (w, h), d, fps, i).ok())
             .map(|f| format!("{f},"))
             .unwrap_or_default();
         let p = item.path.to_string_lossy().into_owned();
@@ -843,15 +1206,29 @@ mod tests {
 
     #[test]
     fn camera_moves_are_known_or_refused() {
-        assert!(camera("push_in", (1080, 1920), 5.0, 30)
+        assert!(camera("push_in", (1080, 1920), 5.0, 30, 0)
             .unwrap()
             .contains("z='1+0.12*on/150'"));
-        assert!(camera("pan_left", (1080, 1920), 5.0, 30)
+        assert!(camera("pan_left", (1080, 1920), 5.0, 30, 0)
             .unwrap()
             .contains("scale=1210:2150,crop=1080:1920"));
-        assert!(camera("orbit", (1080, 1920), 5.0, 30)
+        assert!(camera("swirl", (1080, 1920), 5.0, 30, 0)
             .unwrap_err()
             .contains("use push_in"));
+        // A focus point moves the zoom there; a bad one is refused.
+        assert!(camera("ken_burns@0.7,0.3", (1080, 1920), 5.0, 30, 0)
+            .unwrap()
+            .contains("0.7*iw-iw/zoom/2"));
+        assert!(camera("push_in@2,0", (1080, 1920), 5.0, 30, 0).is_err());
+        // Two-layer moves carry the shot's tag in their labels, so two shots in one graph do not clash.
+        assert!(camera("parallax", (1080, 1920), 5.0, 30, 7)
+            .unwrap()
+            .contains("[cm7a]"));
+        let names: std::collections::HashSet<_> = CAMERAS.iter().map(|(n, _)| n).collect();
+        assert_eq!(names.len(), CAMERAS.len());
+        for (n, _) in CAMERAS {
+            assert!(camera(n, (1080, 1920), 5.0, 30, 0).is_ok(), "{n}");
+        }
         let items = vec![Item {
             path: "a.mp4".into(),
             kind: Kind::Video,
@@ -876,7 +1253,14 @@ mod tests {
         assert_eq!(look(None).unwrap(), None);
         assert_eq!(look(Some("natural")).unwrap(), None);
         assert!(look(Some("film")).unwrap().unwrap().contains("vignette"));
-        assert!(look(Some("sepia")).unwrap_err().contains("use natural"));
+        for name in ["sketch", "lineart"] {
+            let f = look(Some(name)).unwrap().unwrap();
+            assert!(
+                f.contains("edgedetect") && !f.contains('['),
+                "{name}: one linear chain, {f}"
+            );
+        }
+        assert!(look(Some("vhs")).unwrap_err().contains("use natural"));
         // Test files live in the project: a file outside is refused.
         let d = tempfile::tempdir_in(".").unwrap();
         let bad = d.path().join("bad.cube");

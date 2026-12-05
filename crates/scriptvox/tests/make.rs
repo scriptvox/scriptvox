@@ -56,6 +56,106 @@ fn script_becomes_a_captioned_video() {
     );
 }
 
+/// `export --timeline capcut`: a draft folder whose JSON parses, whose segments add up to the video in microseconds,
+/// whose captions are text segments, and whose every media path is a file in the folder.
+#[test]
+fn run_exports_as_a_capcut_draft() {
+    let Some(ff) = ready() else { return };
+    let e = Env::new(&ff);
+    let (code, v) = e.make("One scene here. And then a second scene.", "ok", &[]);
+    assert_eq!(code, 0, "{v}");
+    let run = v["run_id"].as_str().unwrap();
+    let out = e
+        .cmd("ok")
+        .args([
+            "export",
+            run,
+            "--timeline",
+            "capcut",
+            "--dir",
+            "out",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let x: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{x}");
+    let fold = Path::new(x["artifacts"]["timeline_capcut"].as_str().unwrap());
+    // The next step says where CapCut finds a draft (eval 3 Dec).
+    assert!(x["next"].to_string().contains("com.lveditor.draft"), "{x}");
+    let read = |f: &str| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(fold.join(f)).unwrap()).unwrap()
+    };
+    let (c, meta) = (read("draft_content.json"), read("draft_meta_info.json"));
+    let secs: f64 = probe(
+        &ff,
+        &fold.join("Resources/video.mp4"),
+        "v:0",
+        "stream=duration",
+    )
+    .parse()
+    .unwrap();
+    let total = c["duration"].as_i64().unwrap();
+    assert!(
+        (total as f64 / 1e6 - secs).abs() < 0.05,
+        "{total} us for {secs} s"
+    );
+    assert_eq!(meta["tm_duration"], total);
+    let tracks = c["tracks"].as_array().unwrap();
+    let kinds: Vec<&str> = tracks.iter().map(|t| t["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds[0], "video");
+    assert!(
+        kinds.contains(&"audio"),
+        "the voice is its own track: {kinds:?}"
+    );
+    let pic: i64 = tracks[0]["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["target_timerange"]["duration"].as_i64().unwrap())
+        .sum();
+    assert_eq!(pic, total);
+    let srt = std::fs::read_to_string(x["artifacts"]["captions_srt"].as_str().unwrap()).unwrap();
+    let cues = srt.matches("-->").count();
+    let texts = tracks.iter().find(|t| t["type"] == "text").unwrap();
+    assert_eq!(texts["segments"].as_array().unwrap().len(), cues);
+    for slot in ["videos", "audios"] {
+        for m in c["materials"][slot].as_array().unwrap() {
+            let p = m["path"].as_str().unwrap();
+            let rel = p
+                .strip_prefix("##_draftpath_placeholder_0E685133-18CE-45ED-8CB8-2904A212EC80_##/")
+                .unwrap();
+            assert!(fold.join(rel).is_file(), "{p}");
+        }
+    }
+    // The same run exported again gives the same draft, byte for byte.
+    let again = e
+        .cmd("ok")
+        .args([
+            "export",
+            run,
+            "--timeline",
+            "capcut",
+            "--dir",
+            "out2",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(again.status.code(), Some(0));
+    assert_eq!(
+        std::fs::read(
+            e.dir
+                .path()
+                .join("out2")
+                .join(fold.file_name().unwrap())
+                .join("draft_content.json")
+        )
+        .unwrap(),
+        std::fs::read(fold.join("draft_content.json")).unwrap()
+    );
+}
+
 #[test]
 fn arabic_refusal_is_needs_input_without_english_engines() {
     let Some(ff) = ready() else { return };
@@ -647,6 +747,75 @@ fn a_title_behind_the_subject_is_a_step_of_the_plan() {
             .any(|st| st["stage"] == "behind" && st["tool"].as_str().unwrap().starts_with("matte.")),
         "{v}"
     );
+}
+
+/// `export --bundle x.zip`: the folder with the run's brief, receipt and page, and a zip of the same files.
+#[test]
+fn export_bundle_is_one_folder_and_a_zip() {
+    let Some(ff) = ready() else { return };
+    let e = Env::new(&ff);
+    let (code, v) = e.make("A short line for the bundle, with captions.", "ok", &[]);
+    assert_eq!(code, 0, "{v}");
+    let run = v["run_id"].as_str().unwrap();
+    let p = e.dir.path();
+    let o = common::bin()
+        .current_dir(p)
+        .env("SCRIPTVOX_DATA", p.join("data"))
+        .args(["export", run, "--bundle", "hand/on.zip", "--json"])
+        .output()
+        .unwrap();
+    let x: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{x}");
+    assert!(
+        x["artifacts"]["bundle"]
+            .as_str()
+            .unwrap()
+            .ends_with("on.zip"),
+        "{x}"
+    );
+    let files: Vec<&str> = x["bundle_files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().unwrap())
+        .collect();
+    for f in [
+        "video.mp4",
+        "captions.srt",
+        "captions.vtt",
+        "metadata.json",
+        "brief.json",
+        "receipt.json",
+        "index.html",
+    ] {
+        assert!(files.contains(&f), "{f}: {x}");
+        assert!(p.join("hand/on").join(f).is_file(), "{f}");
+    }
+    let page = std::fs::read_to_string(p.join("hand/on/index.html")).unwrap();
+    assert!(page.contains("src=\"video.mp4\"") && !page.contains("file://"));
+    // No path of this machine in any text file of the bundle (the receipt held two).
+    for f in &files {
+        if let Ok(text) = std::fs::read_to_string(p.join("hand/on").join(f)) {
+            assert!(!text.contains(&p.display().to_string()), "{f}");
+        }
+    }
+    assert!(p.join("hand/on.zip").is_file());
+    // The same folder again: not empty, refused.
+    let o = common::bin()
+        .current_dir(p)
+        .env("SCRIPTVOX_DATA", p.join("data"))
+        .args(["export", run, "--bundle", "hand/on.zip", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    // --bundle with --dir: one folder only.
+    let o = common::bin()
+        .current_dir(p)
+        .env("SCRIPTVOX_DATA", p.join("data"))
+        .args(["export", run, "--bundle", "b", "--dir", "c", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
 }
 
 #[test]

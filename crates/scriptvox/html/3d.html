@@ -1,0 +1,28 @@
+canvas{position:absolute;inset:0}
+.ttl{position:absolute;top:8vh;inset-inline:6vw;font-weight:800;font-size:7vmin;text-align:center}
+</style><script type="importmap">{"imports":{"three":"./three.module.js"}}</script></head><body><div class="ttl sh" id="t"></div><script>
+/*BOOT*/
+document.getElementById("t").textContent = D.title || "";
+</script><script type="module">
+import * as THREE from "three";
+const W = innerWidth, H = innerHeight;
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+r.setSize(W, H); r.setClearColor(0x000000, 0); document.body.append(r.domElement);
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(38, W / H, 0.1, 100);
+cam.position.z = W > H ? 6 : 10.5;
+const color = /^#[0-9a-fA-F]{6}$/.test(D.color || "") ? D.color : getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#ffd23f";
+const shapes = { knot: () => new THREE.TorusKnotGeometry(1, 0.32, 200, 32), torus: () => new THREE.TorusGeometry(1.2, 0.42, 48, 120),
+  box: () => new THREE.BoxGeometry(2, 2, 2), sphere: () => new THREE.SphereGeometry(1.5, 64, 48), card: () => new THREE.BoxGeometry(2.6, 1.6, 0.08) };
+const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.15 });
+const mesh = new THREE.Mesh((shapes[D.shape] || shapes.knot)(), mat);
+scene.add(mesh, new THREE.AmbientLight(0xffffff, 0.7));
+const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(3, 4, 5); scene.add(key);
+// A picture of the project on the shape (box, sphere, card): loaded before the first frame.
+window.scriptvoxReady = D.image
+  ? new THREE.TextureLoader().loadAsync("/" + String(D.image).replace(/^\/+/, "")).then((t) => { t.colorSpace = THREE.SRGBColorSpace; mat.map = t; mat.color.set(0xffffff); mat.needsUpdate = true; })
+  : Promise.resolve();
+const turns = Number(D.spin ?? 1) / 5;
+const draw = (t) => { mesh.rotation.y = t * turns * Math.PI * 2; mesh.rotation.x = Math.sin(t * 0.7) * 0.25; const k = ease(t / 0.6); mesh.scale.setScalar(0.6 + 0.4 * k); r.render(scene, cam); };
+window.addEventListener("scriptvox:frame", (e) => draw(e.detail.t));
+draw(0);
+</script></body></html>

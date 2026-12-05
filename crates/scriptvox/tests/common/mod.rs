@@ -110,7 +110,7 @@ def synthesize(input, ctx):
         raise ToolError(-32010, f"Edge refused voice {input['voice']} (403)")
     if mode == "slow":
         import time
-        time.sleep(8)
+        time.sleep(120)  # always cancelled or killed: a short sleep let a busy machine finish the run first
     if mode == "flaky":
         raise ToolError(-32011, "Edge TTS failed: timeout")
     out = Path(input["out_dir"])

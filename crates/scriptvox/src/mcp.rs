@@ -8,15 +8,17 @@
 //!
 //! Left out on purpose: `keys` (a key goes in only through `scriptvox keys set --stdin`, typed by the user), `uninstall`,
 //! `init`, `mcp` itself, `bench`, `licenses`, `skills` and `fetch` (it downloads from an address, and its opt-in
-//! `setup fetch` must come from the person: that target of the `setup` tool is refused here).
+//! `setup fetch` must come from the person: that target of the `setup` tool is refused here). `browse` is a tool: it
+//! saves no file from the page, and it runs only after the person ran `setup fetch`.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
 /// The commands offered as tools, in the order an agent uses them.
-pub const TOOLS: [&str; 35] = [
+pub const TOOLS: [&str; 48] = [
     "connect",
     "research",
+    "browse",
     "write",
     "plan",
     "make",
@@ -25,18 +27,26 @@ pub const TOOLS: [&str; 35] = [
     "status",
     "cancel",
     "resume",
+    "timeline",
+    "captions",
     "check",
     "snapshot",
     "judge",
     "analyze",
     "edit",
+    "upscale",
+    "edit-image",
+    "face",
     "join",
     "compare",
     "clips",
+    "depth",
+    "presenter",
     "dub",
     "export",
     "generate",
     "providers",
+    "rank",
     "voices",
     "tools",
     "doctor",
@@ -46,6 +56,10 @@ pub const TOOLS: [&str; 35] = [
     "explain",
     "templates",
     "recipes",
+    "packs",
+    "persona",
+    "plugins",
+    "plugin",
     "models",
     "demo",
     "replay",
@@ -55,13 +69,20 @@ pub const TOOLS: [&str; 35] = [
 /// What a tool does to the world, one row per tool. (tool, read only, may overwrite or stop something, the same call gives
 /// the same result, reaches a network, can cost money, what it writes.)
 type Row = (&'static str, bool, bool, bool, bool, bool, &'static str);
-const ANNOTATIONS: [Row; 35] = [
+const ANNOTATIONS: [Row; 48] = [
     // Both call the user's text row; a paid row stops for the approval. Neither replaces a file.
     ("research", false, false, false, true, true, "research.json or --out, a new file"),
+    // Reads a public page through the browser part; it changes nothing outside, so read only (the --shot picture is a
+    // new file of its own). Its opt-in `setup fetch` still comes from the person: `gate` refuses it here.
+    ("browse", true, false, false, true, false, "nothing; with --shot a new PNG under scriptvox-out/browse/"),
     ("write", false, false, false, true, true, "brief.json or --out, a new file"),
     ("connect", false, false, true, true, false, "generators.toml in the config folder"),
     ("models", false, false, false, true, false, "scan: models-found.json, the scanned files are only read. add: generators.toml, and the model and sd.cpp in the data folder"),
     ("plan", true, false, true, false, false, "nothing"),
+    // On this machine, no network (the part comes from `setup depth`); a file of the same name is replaced.
+    ("depth", false, true, true, false, false, "scriptvox-out/depth/ or --out: <name>.depth.png or .depth.mp4, with --layers the layer PNGs and <name>.layers.json"),
+    // On this machine's CPU, no network (the part comes from `setup presenter`); --out is a file it may replace.
+    ("presenter", false, true, true, false, false, "scriptvox-out/<picture>-presenter.mp4 or --out"),
     (
         "make",
         false,
@@ -91,6 +112,26 @@ const ANNOTATIONS: [Row; 35] = [
         false,
         "stops a run; its files stay",
     ),
+    // With no edit it only reads; with edits it writes scriptvox-edit.json and makes again like resume.
+    (
+        "timeline",
+        false,
+        true,
+        false,
+        true,
+        true,
+        "scriptvox-edit.json, scriptvox-out/, .scriptvox/runs/",
+    ),
+    // With no edit it only reads; with edits it writes the cues and scriptvox-captions.json and makes again like resume.
+    (
+        "captions",
+        false,
+        true,
+        false,
+        true,
+        true,
+        "scriptvox-captions.json, scriptvox-out/<run>-captions.srt and .json, .scriptvox/runs/",
+    ),
     (
         "resume",
         false,
@@ -107,7 +148,7 @@ const ANNOTATIONS: [Row; 35] = [
         true,
         true,
         false,
-        "nothing; --hear sends the sound to the speech row",
+        "nothing; --hear sends the sound to the speech row (`--plugin` is refused here: a plugin runs only through scriptvox_plugin)",
     ),
     (
         "snapshot",
@@ -133,8 +174,8 @@ const ANNOTATIONS: [Row; 35] = [
         false,
         true,
         true,
-        false,
-        ".scriptvox/analyze/; --like writes a brief; --transcript sends the sound to the speech row",
+        true,
+        ".scriptvox/analyze/, scriptvox-out/; --shots and --like send key frames to your vision service; --like writes a brief, --concepts also its concept briefs (one call to your text row, a paid row needs --approve); --transcript sends the sound to the speech row",
     ),
     (
         "edit",
@@ -153,6 +194,36 @@ const ANNOTATIONS: [Row; 35] = [
         false,
         false,
         "scriptvox-out/; --out names a file it may replace",
+    ),
+    // `face restore` only (`face swap` is refused in `gate`): the model runs on this machine's CPU, no network.
+    (
+        "face",
+        false,
+        true,
+        true,
+        false,
+        false,
+        "a picture or a clip in scriptvox-out/; --out names a file it may replace",
+    ),
+    // Local only: the model runs on this machine's CPU (or FFmpeg Lanczos); no provider call, no network.
+    (
+        "upscale",
+        false,
+        true,
+        true,
+        false,
+        false,
+        "a picture in scriptvox-out/; --out names a file it may replace",
+    ),
+    // Local only: the image model of `setup image-local` on this machine; no provider call, no network.
+    (
+        "edit-image",
+        false,
+        true,
+        true,
+        false,
+        false,
+        "a picture in scriptvox-out/; --out names a file it may replace",
     ),
     (
         "clips",
@@ -192,6 +263,9 @@ const ANNOTATIONS: [Row; 35] = [
     ),
     ("compare", true, false, true, false, false, "nothing"),
     ("providers", false, false, true, false, false, "generators.toml with `add`; nothing otherwise"),
+    // A pick replaces the earlier pick of its match. `duel` speaks through `voices --preview`: a paid voice stops for the
+    // approval.
+    ("rank", false, true, false, true, true, "rank.json in the data folder; duel writes 2 audio files in scriptvox-out/"),
     (
         "voices",
         false,
@@ -229,6 +303,14 @@ const ANNOTATIONS: [Row; 35] = [
     ),
     ("templates", true, false, true, false, false, "nothing"),
     ("recipes", true, false, true, false, false, "nothing"),
+    // `packs add` copies a pack folder into the data folder and replaces a pack of the same name.
+    ("packs", false, true, true, false, false, "add: packs/<name> in the data folder; list: nothing"),
+    // `persona add` of a saved name replaces it, and `remove` deletes one: both may overwrite.
+    ("persona", false, true, true, false, false, "add: personas/<name> in the data folder (replaces the same name); remove deletes it; list and show: nothing"),
+    // Only `plugins list` here: `add` and `remove` are refused in `gate` (installing code is the person's choice).
+    ("plugins", true, false, true, false, false, "nothing (list only)"),
+    // A plugin by others runs as a separate process with no key variables and no `--approve`; it is refused under roots.
+    ("plugin", false, false, false, true, false, "what the plugin writes in the project folder; no key variables in its environment; not sandboxed: it runs as you and can read your files"),
     (
         "setup",
         false,
@@ -340,13 +422,19 @@ fn input_schema(sub: &clap::Command, tool: &str) -> Value {
         "args".into(),
         json!({"type": "array", "items": {"type": "string"}}),
     );
-    // These tools make no provider call and take no plan: the money and network flags, which every command accepts,
+    // These tools make no provider call: the money and network flags, which every command accepts,
     // are left out of their list (G186). Given through `args`, they still work.
-    const NO_SPEND: [&str; 17] = [
+    const NO_SPEND: [&str; 27] = [
+        "browse",
+        "depth",
+        "presenter",
         "wait",
         "status",
         "cancel",
         "snapshot",
+        "upscale",
+        "edit-image",
+        "face",
         "join",
         "compare",
         "tools",
@@ -357,6 +445,10 @@ fn input_schema(sub: &clap::Command, tool: &str) -> Value {
         "explain",
         "templates",
         "recipes",
+        "packs",
+        "persona",
+        "plugins",
+        "plugin",
         "models",
         "demo",
         "replay",
@@ -371,7 +463,12 @@ fn input_schema(sub: &clap::Command, tool: &str) -> Value {
     ];
     for a in sub.get_arguments().filter(|a| !hidden_arg(a)) {
         let id = a.get_id().as_str();
-        if NO_SPEND.contains(&tool) && SPEND_FLAGS.contains(&id) {
+        // `check --plugin` is refused in `gate`, so the field is not offered.
+        // A model on this machine keeps `plan` (it runs nothing, eval 3 Dec night).
+        let local_plan = id == "plan" && crate::cli::LOCAL_PLAN.contains(&tool);
+        if NO_SPEND.contains(&tool) && SPEND_FLAGS.contains(&id) && !local_plan
+            || (tool, id) == ("check", "plugin")
+        {
             continue;
         }
         let mut schema = arg_schema(a);
@@ -392,6 +489,13 @@ fn input_schema(sub: &clap::Command, tool: &str) -> Value {
             json!({"type": "string", "enum": subs, "description": "Which part of this command. Its own flags go in `args`."}),
         );
     }
+    // The child has no stdin here: the plugin's input goes as the JSON object itself.
+    if tool == "plugin" {
+        props.insert(
+            "input".into(),
+            json!({"type": "object", "description": "Required. The plugin's input, a JSON object (see input_schema in scriptvox_plugins)."}),
+        );
+    }
     if tool == "setup" || tool == "models" {
         props.insert(
             "yes".into(),
@@ -402,7 +506,7 @@ fn input_schema(sub: &clap::Command, tool: &str) -> Value {
 }
 
 /// The command line from a tool's named fields. Err: a field this tool does not have.
-fn typed_args(tool: &str, input: &Value) -> Result<Vec<String>, String> {
+pub(crate) fn typed_args(tool: &str, input: &Value) -> Result<Vec<String>, String> {
     let mut cli = crate::cli::tree();
     cli.build();
     let sub = command_of(&mut cli, tool).ok_or(format!("no tool {tool}"))?;
@@ -431,7 +535,20 @@ fn typed_args(tool: &str, input: &Value) -> Result<Vec<String>, String> {
                 let a = sub
                     .get_arguments()
                     .find(|a| a.get_id().as_str() == key && !hidden_arg(a))
-                    .ok_or(format!("{tool} has no field {key}"))?;
+                    .ok_or_else(|| {
+                        // The fields too: a small model (real chat run 3 Dec, Qwen3-4B) sent `run` to `status`
+                        // five times when the answer named only the wrong field.
+                        // The tool's own list, so a field it leaves out (the money flags of a free tool) is not named.
+                        let s = input_schema(sub, tool);
+                        let ids: Vec<&str> = s["properties"]
+                            .as_object()
+                            .into_iter()
+                            .flatten()
+                            .map(|(k, _)| k.as_str())
+                            .filter(|k| *k != "args")
+                            .collect();
+                        format!("{tool} has no field {key}; its fields: {}", ids.join(", "))
+                    })?;
                 let vals: Vec<String> = match v {
                     Value::Array(l) => l.iter().map(text).collect(),
                     other => vec![text(other)],
@@ -723,6 +840,20 @@ fn named_paths(value: &str, base: &[&std::path::Path]) -> Vec<std::path::PathBuf
         .collect()
 }
 
+/// The first byte after white space (in the first 4 KB) is `{` or `[`: a JSON document whatever its name. Media files
+/// start with other bytes, so they are not read whole.
+fn starts_as_json(p: &std::path::Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 4096];
+    let n = std::fs::File::open(p)
+        .and_then(|mut f| f.read(&mut head))
+        .unwrap_or(0);
+    head[..n]
+        .iter()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|b| matches!(b, b'{' | b'['))
+}
+
 /// Every string in a JSON value.
 fn strings_in<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
     match v {
@@ -734,7 +865,7 @@ fn strings_in<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
 }
 
 /// Why this call is refused under the roots, or None. A brief or other JSON file names files too, so those are read.
-fn outside_roots(
+pub(crate) fn outside_roots(
     tool: &str,
     args: &[String],
     cwd: &std::path::Path,
@@ -742,6 +873,14 @@ fn outside_roots(
 ) -> Option<String> {
     if roots.read.is_empty() && roots.write.is_empty() {
         return None;
+    }
+    // A plugin is a program by others: the roots cannot hold it, so it does not run under roots (`serve` too).
+    if tool == "plugin"
+        || args
+            .iter()
+            .any(|a| a == "--plugin" || a.starts_with("--plugin="))
+    {
+        return Some("a plugin is not held by the folders of this server; run `scriptvox plugin` in a terminal, or start `scriptvox mcp` with no --read-root and --write-root.".into());
     }
     let in_any = |p: &std::path::Path, l: &[std::path::PathBuf]| {
         let p = real_path(p, cwd);
@@ -778,13 +917,25 @@ fn outside_roots(
         }
         out
     };
-    for v in flag_value(&["--out", "--dir", "--config", "--like"]) {
+    for v in flag_value(&["--out", "--dir", "--config", "--like", "--bundle"]) {
         if !in_any(std::path::Path::new(&v), &roots.write) {
             return say("write", std::path::Path::new(&v));
         }
     }
     // These write outside the project unless a flag above names the place.
     let first = args.first().map_or("", String::as_str);
+    // `persona add` and `remove` write in the data folder: only when it is inside the write folders.
+    let personas = crate::persona::root();
+    // ponytail: `add` or `remove` anywhere in the args, not only first (`persona --json add` is the same call); a
+    // persona named "add" is refused too under these roots.
+    if tool == "persona"
+        && args.iter().any(|a| a == "add" || a == "remove")
+        && !in_any(&personas, &roots.write)
+    {
+        return say("write", &personas);
+    }
+    // A brief that names a saved persona reads its pictures from the data folder.
+    let persona_read = |doc: &Value| crate::persona::named_in(doc) && !readable(&personas);
     if tool == "setup" && first == "mcp" && flag_value(&["--config"]).is_empty() {
         return say(
             "write",
@@ -807,7 +958,8 @@ fn outside_roots(
             if !readable(&p) {
                 return say("read", &p);
             }
-            if !p.extension().is_some_and(|e| e == "json") {
+            // A brief may have any name (`b.txt`, no extension): every file that starts as JSON is read as JSON.
+            if !p.extension().is_some_and(|e| e == "json") && !starts_as_json(&p) {
                 continue;
             }
             let Some(doc) = std::fs::read_to_string(&p)
@@ -816,6 +968,9 @@ fn outside_roots(
             else {
                 continue;
             };
+            if persona_read(&doc) {
+                return say("read", &personas);
+            }
             let mut inner = Vec::new();
             strings_in(&doc, &mut inner);
             let dir = p.parent().unwrap_or(cwd);
@@ -829,15 +984,44 @@ fn outside_roots(
     None
 }
 
+/// The roots check of a JSON document not yet on disk (`serve`'s brief from a request): every string that names a file
+/// from `base` must be in the roots. Why not, or None.
+pub(crate) fn doc_outside_roots(
+    doc: &Value,
+    base: &std::path::Path,
+    roots: &Roots,
+) -> Option<String> {
+    let mut inner = Vec::new();
+    strings_in(doc, &mut inner);
+    let in_roots = |p: &std::path::Path| {
+        let p = real_path(p, base);
+        roots
+            .read
+            .iter()
+            .chain(&roots.write)
+            .any(|r| p.starts_with(r))
+    };
+    let personas = crate::persona::root();
+    if crate::persona::named_in(doc) && !in_roots(&personas) {
+        return Some(format!(
+            "a saved persona's pictures ({}) are outside the folders of this server",
+            personas.display()
+        ));
+    }
+    inner
+        .iter()
+        .flat_map(|s| named_paths(s, &[base]))
+        .find(|q| !in_roots(q))
+        .map(|q| format!("{} is outside the folders of this server", q.display()))
+}
+
 /// The server handles one call at a time, so a long `make`, `remake` or `generate` must not hold it: each goes to the
-/// background and answers with the run id. A plan runs nothing, so it stays as it is. A storyboard is a few stills and
-/// answers with the sheet itself: it stays in the foreground.
+/// background and answers with the run id. A plan runs nothing, so it stays as it is. A storyboard goes to the
+/// background too: `scriptvox_status` lists its stills as they land, and `scriptvox_wait` gives the sheet.
 fn with_detach(cmd: &str, args: &[String]) -> Vec<String> {
     let mut args = args.to_vec();
     if matches!(cmd, "make" | "remake" | "generate")
-        && !args
-            .iter()
-            .any(|a| a == "--plan" || a == "--detach" || a == "--storyboard")
+        && !args.iter().any(|a| a == "--plan" || a == "--detach")
     {
         args.push("--detach".into());
     }
@@ -849,19 +1033,48 @@ fn gated_download(cmd: &str, args: &[String]) -> bool {
     cmd == "setup" || (cmd == "models" && args.iter().any(|a| a == "add"))
 }
 
-fn call(name: &str, args: &[String]) -> (String, bool) {
-    let Some(cmd) = name
-        .strip_prefix("scriptvox_")
-        .filter(|c| TOOLS.contains(c))
-    else {
-        return (format!("unknown tool {name}"), true);
-    };
+/// The checks every tool call passes before it runs (MCP and `serve`'s `POST /v1/tools/{name}`): `setup fetch` only
+/// from the person, a download or a client config only with `--dry-run` or `--yes`, no `--run-id`, and a long `make`,
+/// `remake` or `generate` sent to the background. The argument list to run, or why not.
+pub(crate) fn gate(cmd: &str, args: &[String]) -> Result<Vec<String>, String> {
     // The consent of `setup fetch` must come from the person: an agent can add `--yes` by itself.
     if cmd == "setup" && args.iter().any(|a| a == "fetch") {
-        return (
-            "Run `scriptvox setup fetch` in a terminal yourself.".into(),
-            true,
-        );
+        return Err("Run `scriptvox setup fetch` in a terminal yourself.".into());
+    }
+    // Whose face goes in is the person's statement (`--own`, `--consent`): an agent could say it by itself.
+    if cmd == "face" && args.iter().any(|a| a == "swap") {
+        return Err("face swap is not offered here: ask the person to run `scriptvox face swap` in a terminal. Here: face restore.".into());
+    }
+    // Installing code by others is the person's choice, as a download is.
+    if cmd == "plugins" && args.iter().any(|a| a == "add" || a == "remove") {
+        return Err("Ask the person to run `scriptvox plugins add <folder>` (or `remove`) in a terminal. Here: plugins list.".into());
+    }
+    // `check` is read only for a client, and a plugin is a program that may write: here a plugin runs only through
+    // `scriptvox_plugin`, whose row says so. `check --plugin` stays for a person in a terminal. MCP and `serve` both
+    // pass this gate (and `plugin` is not in serve's tool route).
+    if cmd == "check"
+        && args
+            .iter()
+            .any(|a| a == "--plugin" || a.starts_with("--plugin="))
+    {
+        return Err("check --plugin is not offered here: run the gate with scriptvox_plugin and the input {\"run_dir\": \".scriptvox/runs/<run>\"}.".into());
+    }
+    // The input of a plugin here is the JSON object itself: never a file path (a file the client could not read) and
+    // never `-` (no stdin). Raw `args` pass here too, so the check is on the command line.
+    if cmd == "plugin"
+        && values_of(args, "--input")
+            .any(|v| !serde_json::from_str::<Value>(v).is_ok_and(|j| j.is_object()))
+    {
+        return Err("input must be a JSON object, not a file path or -.".into());
+    }
+    // A plugin call holds this server until it ends: an agent may not freeze it for an hour.
+    if cmd == "plugin"
+        && values_of(args, "--timeout")
+            .any(|v| !v.parse::<u64>().is_ok_and(|t| t <= MCP_PLUGIN_TIMEOUT_S))
+    {
+        return Err(format!(
+            "timeout is at most {MCP_PLUGIN_TIMEOUT_S} s here; run `scriptvox plugin` in a terminal for longer."
+        ));
     }
     let setup;
     let args = if gated_download(cmd, args) {
@@ -870,7 +1083,7 @@ fn call(name: &str, args: &[String]) -> (String, bool) {
                 setup = a;
                 setup.as_slice()
             }
-            None => return (format!("{cmd} downloads files or changes a client's config. Run scriptvox_{cmd} with --dry-run, show the user the plan (the size and disk free, or the file and the entry), and only after their yes run it again with --yes."), true),
+            None => return Err(format!("{cmd} downloads files or changes a client's config. Run scriptvox_{cmd} with --dry-run, show the user the plan (the size and disk free, or the file and the entry), and only after their yes run it again with --yes.")),
         }
     } else {
         args
@@ -881,14 +1094,53 @@ fn call(name: &str, args: &[String]) -> (String, bool) {
         .iter()
         .any(|a| a == "--run-id" || a.starts_with("--run-id="))
     {
-        return (
-            "--run-id is not an argument for a client: scriptvox gives each run its id. Use the run_id of the answer with scriptvox_wait.".into(),
-            true,
-        );
+        return Err("--run-id is not an argument for a client: scriptvox gives each run its id. Use the run_id of the answer with scriptvox_wait.".into());
     }
-    let args = with_detach(cmd, args);
+    Ok(with_detach(cmd, args))
+}
+
+/// The longest `--timeout` of `scriptvox_plugin` (the CLI takes up to 3600).
+const MCP_PLUGIN_TIMEOUT_S: u64 = 300;
+
+/// Every value of `flag` on a command line, as `--flag v` and as `--flag=v`.
+fn values_of<'a>(args: &'a [String], flag: &'a str) -> impl Iterator<Item = &'a str> {
+    args.iter().enumerate().filter_map(move |(i, a)| {
+        if a == flag {
+            args.get(i + 1).map(String::as_str)
+        } else {
+            a.strip_prefix(flag).and_then(|r| r.strip_prefix('='))
+        }
+    })
+}
+
+/// A tool's (read only, can cost money) from its row.
+pub(crate) fn row_of(tool: &str) -> Option<(bool, bool)> {
+    ANNOTATIONS.iter().find(|r| r.0 == tool).map(|r| (r.1, r.5))
+}
+
+fn call(name: &str, args: &[String]) -> (String, bool) {
+    let Some(cmd) = name
+        .strip_prefix("scriptvox_")
+        .filter(|c| TOOLS.contains(c))
+    else {
+        return (format!("unknown tool {name}"), true);
+    };
+    let args = match gate(cmd, args) {
+        Ok(a) => a,
+        Err(e) => return (e, true),
+    };
     let exe = std::env::current_exe().unwrap_or_else(|_| "scriptvox".into());
-    let out = std::process::Command::new(exe)
+    let mut child = std::process::Command::new(exe);
+    // The real guard under roots: the child reads, writes and takes no saved persona outside them.
+    let roots = ROOTS.get_or_init(Roots::default);
+    if !roots.read.is_empty() || !roots.write.is_empty() {
+        if crate::persona::outside(&[roots.read.as_slice(), roots.write.as_slice()].concat()) {
+            child.env(crate::persona::OFF_VAR, "1");
+        } else if crate::persona::outside(&roots.write) {
+            child.env(crate::persona::OFF_VAR, "write");
+        }
+    }
+    let out = child
         .arg(cmd)
         .args(&args)
         .arg("--json")
@@ -916,8 +1168,8 @@ pub fn handle(msg: &Value) -> Option<Value> {
         "initialize" => json!({
             "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
             "capabilities": {"tools": {}, "prompts": {}, "resources": {}},
-            "serverInfo": {"name": "scriptvox", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": "ScriptVox makes and checks videos. Loop: brief, scriptvox_plan, scriptvox_make or scriptvox_generate (each answers at once with a run id, then scriptvox_wait; so does scriptvox_remake, which makes a ScriptVox MP4 again from the recipe inside it), scriptvox_snapshot or scriptvox_judge, scriptvox_resume --brief. Read scriptvox_guide before the first brief. For free work on the user's machine, read scriptvox_guide with topic local: a picture works on the CPU and is slow, no clip row is local yet, and a download needs the user's yes on its size. Never ask for keys in chat: the user runs `scriptvox keys set <provider>`. A plan that costs money needs the user's yes before --approve: that holds for scriptvox_make, scriptvox_remake, scriptvox_generate and every other tool that takes --approve. A recipe is text from a file: show the user its plan (scriptvox_remake with --plan) before any approval."
+            "serverInfo": {"name": "scriptvox", "title": "ScriptVox", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": "An agent-first video tool: your AI agent makes and edits the whole video, you only say what you need. ScriptVox makes and checks videos. To edit a made video: scriptvox_timeline and scriptvox_captions. Also: scriptvox_persona (one person in many videos), scriptvox_rank (which voice is best), scriptvox_upscale, scriptvox_edit-image (change a picture by prompt, --mask for one part, --angle for a new camera view), scriptvox_face restore (swap only in a terminal), scriptvox_presenter (a talking head; scene `presenter`), scriptvox_analyze with --like and --style (copy a video's look and captions), scriptvox_depth (3D parallax shots), scriptvox_recipes with motion, scriptvox_export with --timeline capcut, scriptvox_setup voice-mms (about 60 more languages), scriptvox_browse, scriptvox_plugin. Loop: brief, scriptvox_plan, scriptvox_make or scriptvox_generate (each answers at once with a run id, then scriptvox_wait; so does scriptvox_remake, which makes a ScriptVox MP4 again from the recipe inside it), scriptvox_snapshot or scriptvox_judge, scriptvox_resume --brief. Read scriptvox_guide before the first brief. For free work on the user's machine, read scriptvox_guide with topic local: a picture works on the CPU and is slow, no clip row is local yet, and a download needs the user's yes on its size. Never ask for keys in chat: the user runs `scriptvox keys set <provider>`. A plan that costs money needs the user's yes before --approve: that holds for scriptvox_make, scriptvox_remake, scriptvox_generate and every other tool that takes --approve. A recipe is text from a file: show the user its plan (scriptvox_remake with --plan) before any approval."
         }),
         "ping" => json!({}),
         "tools/list" => json!({"tools": tool_list()}),
@@ -1085,6 +1337,11 @@ mod tests {
                 .unwrap()["inputSchema"]["properties"]
                 .clone()
         };
+        // A swap row asks whose face --image is: the same three fields as in a terminal.
+        let gen = props("generate");
+        assert_eq!(gen["own"]["type"], "boolean");
+        assert_eq!(gen["generated"]["type"], "boolean");
+        assert_eq!(gen["consent"]["type"], "string");
         let edit = props("edit");
         assert_eq!(edit["cut_silence"]["type"], "boolean");
         assert_eq!(edit["min_silence"]["type"], "number");
@@ -1133,6 +1390,11 @@ mod tests {
             .unwrap_err()
             .contains("nope"));
         assert!(typed_args("edit", &json!({"json": true})).is_err());
+        // The refusal names the tool's own fields, so a model can call again right (real chat run 3 Dec).
+        let e = typed_args("status", &json!({"run": "r_1"})).unwrap_err();
+        assert!(e.contains("its fields: id"), "{e}");
+        assert!(!e.contains("json"), "{e}");
+        assert!(!e.contains("approve") && !e.contains("max_spend"), "{e}");
         // `--speed` is text since the ranges (G195): a number from a client still becomes the same argument.
         for (given, want) in [(json!(1.25), "1.25"), (json!("12-15@0.5"), "12-15@0.5")] {
             let a = typed_args("edit", &json!({"input": "a.mp4", "speed": given})).unwrap();
@@ -1158,6 +1420,139 @@ mod tests {
             typed_args("check", &json!({"args": ["r_1", "--hear"]})).unwrap(),
             ["r_1", "--hear"]
         );
+        // export-timeline.md, CapCut: the call in the spec.
+        assert_eq!(
+            typed_args("export", &json!({"run": "r_1", "timeline": ["capcut"]})).unwrap(),
+            ["r_1", "--timeline", "capcut"]
+        );
+        // G207 spec: `scriptvox_make` with `{"brief": ...}`.
+        let a = typed_args("make", &json!({"brief": "b.json"})).unwrap();
+        assert_eq!(a, ["--brief", "b.json"]);
+        // The calls of row-score.md and storyboard.md, as their specs give them.
+        let a = typed_args(
+            "providers",
+            &json!({"kind": "video", "rank": true, "prefer": "speed"}),
+        )
+        .unwrap();
+        assert!(a.windows(2).any(|w| w == ["--kind", "video"]), "{a:?}");
+        assert!(a.windows(2).any(|w| w == ["--prefer", "speed"]), "{a:?}");
+        assert!(a.contains(&"--rank".to_string()), "{a:?}");
+        let a = typed_args("make", &json!({"brief": "b.json", "storyboard": true})).unwrap();
+        assert!(a.contains(&"--storyboard".to_string()), "{a:?}");
+        assert_eq!(
+            with_detach("make", &a).last().map(String::as_str),
+            Some("--detach")
+        );
+        assert_eq!(
+            typed_args("status", &json!({"id": "r_1"})).unwrap(),
+            ["r_1"]
+        );
+        // `edit --layout` (edit-layout.md).
+        let a = typed_args(
+            "edit",
+            &json!({"input": "a.mp4", "layout": "stack", "with": "b.mp4", "speakers": "t.json"}),
+        )
+        .unwrap();
+        for want in [
+            ["--layout", "stack"],
+            ["--with", "b.mp4"],
+            ["--speakers", "t.json"],
+        ] {
+            assert!(a.windows(2).any(|w| w == want), "{a:?}");
+        }
+        // `resume` with a range in seconds (only-scene.md).
+        let a = typed_args("resume", &json!({"id": "r_1", "range": "2.5:7"})).unwrap();
+        assert!(
+            a.contains(&"r_1".to_string()) && a.windows(2).any(|w| w == ["--range", "2.5:7"]),
+            "{a:?}"
+        );
+        // G210: `write` takes `cuts` as a named integer field.
+        let a = typed_args("write", &json!({"topic": "a falcon lands", "cuts": 4})).unwrap();
+        assert!(a.windows(2).any(|w| w == ["--cuts", "4"]), "{a:?}");
+        let write = tool_list()
+            .into_iter()
+            .find(|t| t["name"].as_str().is_some_and(|n| n.ends_with("write")))
+            .unwrap();
+        assert_eq!(
+            write["inputSchema"]["properties"]["cuts"]["type"], "integer",
+            "{write}"
+        );
+        // NarratoAI "short-drama remix": the sheet first (`dub --plan`), then `remix` and `lines`.
+        let a = typed_args("dub", &json!({"input": "drama.mp4", "plan": true})).unwrap();
+        // `docs/specs/shots.md`: the per-shot clone.
+        assert_eq!(
+            typed_args(
+                "analyze",
+                &json!({"input": "ref.mp4", "like": "new.json", "per_shot": true})
+            )
+            .unwrap(),
+            ["ref.mp4", "--like", "new.json", "--per-shot"]
+        );
+        assert_eq!(a, ["drama.mp4", "--plan"]);
+        // `docs/specs/like-style.md` and `like-concepts.md`: style, and a concept set with its text row.
+        assert_eq!(
+            typed_args(
+                "analyze",
+                &json!({"input": "ref.mp4", "like": "new.json", "style": true})
+            )
+            .unwrap(),
+            ["ref.mp4", "--like", "new.json", "--style"]
+        );
+        let c = typed_args(
+            "analyze",
+            &json!({"input": "ref.mp4", "like": "new.json", "concepts": 3, "text_row": "local"}),
+        )
+        .unwrap();
+        assert!(c.windows(2).any(|w| w == ["--concepts", "3"]), "{c:?}");
+        assert!(c.windows(2).any(|w| w == ["--text-row", "local"]), "{c:?}");
+        // pyVideoTrans "one step": `dub --to` with its text row, as one tool call.
+        let a = typed_args(
+            "dub",
+            &json!({"input": "talk.mp4", "to": "ar", "text_row": "local"}),
+        )
+        .unwrap();
+        assert!(a.windows(2).any(|w| w == ["--to", "ar"]), "{a:?}");
+        assert!(a.windows(2).any(|w| w == ["--text-row", "local"]), "{a:?}");
+        let a = typed_args(
+            "dub",
+            &json!({"input": "talk.mp4", "to": "ar", "approve": "p_1"}),
+        )
+        .unwrap();
+        assert!(a.windows(2).any(|w| w == ["--approve", "p_1"]), "{a:?}");
+        let a = typed_args("write", &json!({"remix": "drama.mp4", "lines": "d.srt"})).unwrap();
+        assert!(a.windows(2).any(|w| w == ["--remix", "drama.mp4"]), "{a:?}");
+        assert!(a.windows(2).any(|w| w == ["--lines", "d.srt"]), "{a:?}");
+        // NarratoAI "documentary mode" and "film commentary" (`write-narrate.md`), and highlights by vision.
+        let a = typed_args(
+            "write",
+            &json!({"documentary": "film.mp4", "out": "d.json"}),
+        )
+        .unwrap();
+        assert!(
+            a.windows(2).any(|w| w == ["--documentary", "film.mp4"]),
+            "{a:?}"
+        );
+        let a = typed_args("write", &json!({"commentary": "film.mp4", "duration": 30})).unwrap();
+        assert!(
+            a.windows(2).any(|w| w == ["--commentary", "film.mp4"]),
+            "{a:?}"
+        );
+        let a = typed_args(
+            "clips",
+            &json!({"input": "film.mp4", "by": "vision", "count": 3}),
+        )
+        .unwrap();
+        assert!(a.windows(2).any(|w| w == ["--by", "vision"]), "{a:?}");
+        // ViMax "novel to episodes": `from_text` and `episodes`.
+        let a = typed_args("write", &json!({"from_text": "story.txt", "episodes": 4})).unwrap();
+        assert!(
+            a.windows(2).any(|w| w == ["--from-text", "story.txt"]),
+            "{a:?}"
+        );
+        assert_eq!(
+            write["inputSchema"]["properties"]["episodes"]["type"], "integer",
+            "{write}"
+        );
         assert_eq!(
             typed_args("plan", &json!({"brief": "b.json"})).unwrap(),
             ["--brief", "b.json"]
@@ -1166,6 +1561,15 @@ mod tests {
             typed_args("media", &json!({"subcommand": "add", "args": ["d"]})).unwrap(),
             ["add", "d"]
         );
+        assert_eq!(
+            typed_args(
+                "persona",
+                &json!({"subcommand": "add", "args": ["maya", "--picture", "m.png"]})
+            )
+            .unwrap(),
+            ["add", "maya", "--picture", "m.png"]
+        );
+        assert!(gate("persona", &["add".into(), "maya".into()]).is_ok());
         assert_eq!(
             typed_args("setup", &json!({"what": "image-local", "yes": true}))
                 .unwrap_or_default()
@@ -1182,7 +1586,28 @@ mod tests {
         // 54,000 since 13 Nov 2026: `research` and `write` are 2 more tools (51,679 bytes with them).
         // Raised on 13 Nov 2026 for `recipes` (one more tool, about 700 bytes) and for 11 more fields (the caption
         // style on `edit`, `dub` and `clips`, the music cut on `edit`).
-        assert!(bytes < 56_000, "tools/list is {bytes} bytes");
+        // Raised on 21 Nov 2026 for the 3 `analyze --song` fields (56,255 bytes with them).
+        // Raised on 2 Dec 2026 for `resume --take` (G065, 57,093 bytes with it), for the `timeline` tool, `write
+        // --cuts` and character `views` (agent-first rule: every edit is a tool; 59,935 bytes with them), and for the
+        // 4 `write` fields of episodes and remix. Raised again on 2 Dec 2026 for the `captions` tool (agent-first: the
+        // caption edits of the page; 64,180 bytes with it).
+        // Raised on 3 Dec 2026 for `export --bundle` and the `packs` tool (one more tool).
+        // Raised on 3 Dec 2026 for the `plugins` and `plugin` tools and `check --plugin` (68,541 bytes with them).
+        // Raised on 3 Dec 2026 for `setup voice-mms --lang` (70,082 bytes with it).
+        // Raised on 3 Dec 2026 for `recipes --motion` (the list of motion recipes; about 70,200 bytes with both).
+        // 3 Dec 2026: the `upscale` tool (one more tool), 71,513 bytes with it; not raised.
+        // Raised on 3 Dec 2026 for the `rank` and `upscale` tools (72,501 bytes with both).
+        // 3 Dec 2026: the `depth` tool too (44 tools).
+        // Raised on 3 Dec 2026 for the `persona` tool (45 tools, 74,188 bytes with it).
+        // 3 Dec 2026: the `face` tool (46 tools, 74,992 bytes with it); not raised, so the next field needs a raise.
+        // Raised on 3 Dec 2026 to 80,000 after the agent-first eval lines and the `face` tool (75,254 bytes with them).
+        // ponytail: one cap raise per new tool; trim tool descriptions before the next raise.
+        // 3 Dec 2026: the `presenter` tool too (47 tools).
+        // 3 Dec 2026: the `edit-image` tool too (48 tools, 77,811 bytes with it); not raised.
+        // 4 Dec 2026: `plan` on the 5 local model tools (77,868 bytes); not raised.
+        // 4 Dec 2026: `edit-image --angle` (78,047 bytes); not raised.
+        // 4 Dec 2026: the colour hint in `edit-image --prompt` (78,102 bytes); not raised.
+        assert!(bytes < 80_000, "tools/list is {bytes} bytes");
         let tool = |n: &str| list.iter().find(|t| t["name"] == n).unwrap().clone();
         // The first sentence keeps the values a field takes.
         let aspect = tool("scriptvox_make")["inputSchema"]["properties"]["aspect"]["description"]
@@ -1193,9 +1618,46 @@ mod tests {
             aspect.contains("9:16") && aspect.contains("16:9"),
             "{aspect}"
         );
+        // The first sentence of `setup`'s `what` lists every part, voice-mms too (eval 3 Dec).
+        let what =
+            tool("scriptvox_setup")["inputSchema"]["properties"]["what"]["description"].to_string();
+        assert!(
+            what.contains("voice-mms") && what.contains("depth"),
+            "{what}"
+        );
         // A tool that never spends does not list the money flags; one that can spend does.
         assert!(tool("scriptvox_status")["inputSchema"]["properties"]["approve"].is_null());
         assert!(tool("scriptvox_edit")["inputSchema"]["properties"]["approve"].is_object());
+        // `face` leads with restore: MCP refuses swap (eval 3 Dec night).
+        assert!(tool("scriptvox_face")["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("Restore"));
+        // A model on this machine shows `plan` (only that money flag), in its schema and in its help.
+        let mut cli = crate::cli::command();
+        for name in crate::cli::LOCAL_PLAN {
+            let p = &tool(&format!("scriptvox_{name}"))["inputSchema"]["properties"];
+            assert!(p["plan"].is_object() && p["approve"].is_null(), "{name}");
+            let mut sub = cli.find_subcommand_mut(name).unwrap().clone();
+            let help = sub.render_long_help().to_string();
+            assert!(help.contains("--plan"), "{name}: {help}");
+        }
+        let mut restore = cli
+            .find_subcommand_mut("face")
+            .unwrap()
+            .find_subcommand_mut("restore")
+            .unwrap()
+            .clone();
+        assert!(restore.render_long_help().to_string().contains("--plan"));
+        assert!(tool("scriptvox_status")["inputSchema"]["properties"]["plan"].is_null());
+        assert_eq!(
+            typed_args(
+                "face",
+                &json!({"subcommand": "restore", "plan": true, "args": ["a.png"]})
+            )
+            .unwrap(),
+            ["restore", "--plan", "a.png"]
+        );
         // The whole help of a command, and an unknown one is an error.
         let (text, bad) = guide(Some("help-edit"));
         assert!(
@@ -1261,6 +1723,70 @@ mod tests {
     }
 
     #[test]
+    fn a_persona_stays_inside_the_roots() {
+        let t = tempfile::tempdir().unwrap();
+        let base = t.path().canonicalize().unwrap();
+        let (rw, out) = (base.join("rw"), base.join("out"));
+        for d in [&rw, &out] {
+            std::fs::create_dir(d).unwrap();
+        }
+        std::fs::write(rw.join("m.png"), "x").unwrap();
+        std::fs::write(out.join("secret.png"), "x").unwrap();
+        std::fs::write(rw.join("b.json"), r#"{"character": {"persona": "maya"}}"#).unwrap();
+        std::fs::write(
+            rw.join("c.json"),
+            r#"{"scenes": [{"media": "persona:maya"}]}"#,
+        )
+        .unwrap();
+        let v = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let secret = out.join("secret.png").to_str().unwrap().to_string();
+        // The data folder is not in the write folders: add and remove are refused, list is not.
+        let roots = Roots {
+            read: vec![],
+            write: vec![rw.clone()],
+        };
+        let no = |a: &[&str]| outside_roots("persona", &v(a), &rw, &roots);
+        assert!(no(&["add", "maya", "--picture", "m.png"])
+            .unwrap()
+            .contains("write"));
+        assert!(no(&["remove", "maya"]).unwrap().contains("write"));
+        // A flag before the subcommand is the same call.
+        assert!(no(&["--json", "add", "maya", "--picture", "m.png"]).is_some());
+        assert!(no(&["-q", "remove", "x"]).is_some());
+        assert!(no(&["list"]).is_none());
+        // A brief with any name is read as JSON when it starts as JSON.
+        std::fs::write(rw.join("b.txt"), r#" {"character": {"persona": "maya"}}"#).unwrap();
+        std::fs::write(
+            rw.join("brief"),
+            r#"{"scenes": [{"media": "persona:maya"}]}"#,
+        )
+        .unwrap();
+        assert!(outside_roots("plan", &v(&["--brief", "b.txt"]), &rw, &roots).is_some());
+        assert!(outside_roots("make", &v(&["--brief=brief"]), &rw, &roots).is_some());
+        // A brief that names a persona reads the data folder: refused when it is not in the folders.
+        assert!(
+            outside_roots("plan", &v(&["--brief", "b.json"]), &rw, &roots)
+                .unwrap()
+                .contains("read")
+        );
+        assert!(outside_roots("plan", &v(&["--brief", "c.json"]), &rw, &roots).is_some());
+        let doc: Value = serde_json::from_str(r#"{"character": {"persona": "maya"}}"#).unwrap();
+        assert!(doc_outside_roots(&doc, &rw, &roots).is_some());
+        // With the data folder in the write folders: add works, a picture outside the read folders does not.
+        let roots = Roots {
+            read: vec![],
+            write: vec![rw.clone(), crate::persona::root()],
+        };
+        let no = |a: &[&str]| outside_roots("persona", &v(a), &rw, &roots);
+        assert!(no(&["add", "maya", "--picture", "m.png"]).is_none());
+        assert!(no(&["add", "maya", "--picture", &secret])
+            .unwrap()
+            .contains("read"));
+        assert!(outside_roots("plan", &v(&["--brief", "b.json"]), &rw, &roots).is_none());
+        assert!(doc_outside_roots(&doc, &rw, &roots).is_none());
+    }
+
+    #[test]
     fn calls_stay_inside_the_roots() {
         let t = tempfile::tempdir().unwrap();
         let base = t.path().canonicalize().unwrap();
@@ -1300,6 +1826,10 @@ mod tests {
         );
         assert!(no("edit", &[&a, "--sfx", "whoosh@1"]).is_none());
         assert!(no("check", &["../out/secret.mp4"]).is_some(), "dot dot");
+        // A plugin is a program: never under roots.
+        assert!(no("plugin", &["word-count", "--input", "{}"]).is_some());
+        assert!(no("check", &[&a, "--plugin", "x"]).is_some());
+        assert!(no("check", &[&a, "--plugin=x"]).is_some());
         assert!(
             no("edit", &[&a, "--out", &path(&ro.join("e.mp4"))])
                 .unwrap()
@@ -1310,6 +1840,16 @@ mod tests {
             no("edit", &[&a, "--out", "../out/e.mp4"]).is_some(),
             "new file, dot dot"
         );
+        assert!(
+            no("export", &["r_1", "--bundle", "../out/b.zip"]).is_some(),
+            "a bundle outside the write roots"
+        );
+        assert!(no("export", &["r_1", "--bundle", "b.zip"]).is_none());
+        assert!(
+            no("packs", &["add", &path(&out)]).is_some(),
+            "a pack folder outside the read roots"
+        );
+        assert!(no("packs", &["add", &path(&ro)]).is_none());
         assert!(no("snapshot", &[&a]).is_some(), "next to the video");
         assert!(no("snapshot", &[&a, "--out", "s.png"]).is_none());
         assert!(no("setup", &["mcp", "--client", "cursor", "--dry-run"]).is_some());
@@ -1442,7 +1982,7 @@ mod tests {
         assert_eq!(super::with_detach("make", &a(&["--plan"])), a(&["--plan"]));
         assert_eq!(
             super::with_detach("make", &a(&["--brief", "b", "--storyboard"])),
-            a(&["--brief", "b", "--storyboard"])
+            a(&["--brief", "b", "--storyboard", "--detach"])
         );
         assert_eq!(
             super::with_detach("make", &a(&["--detach"])),
@@ -1505,10 +2045,41 @@ mod tests {
         .unwrap();
         let text = init["result"]["instructions"].as_str().unwrap();
         assert!(text.contains("scriptvox_remake"), "{text}");
+        // The agent tools of 3 Dec are named (eval 3 Dec).
+        assert!(
+            text.contains("scriptvox_persona") && text.contains("capcut"),
+            "{text}"
+        );
+        // And the ones of the second eval of 3 Dec.
+        for t in [
+            "scriptvox_edit-image",
+            "scriptvox_presenter",
+            "face restore",
+            "--style",
+        ] {
+            assert!(text.contains(t), "{t}: {text}");
+        }
         assert!(
             text.contains("needs the user's yes before --approve"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn face_restore_is_a_tool_and_face_swap_is_refused() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(gate(
+            "face",
+            &args(&["swap", "in.mp4", "--face", "f.png", "--own"])
+        )
+        .is_err());
+        assert!(gate("face", &args(&["restore", "in.png"])).is_ok());
+        let typed = typed_args(
+            "face",
+            &json!({"subcommand": "restore", "args": ["in.png", "--strength", "0.5"]}),
+        )
+        .unwrap();
+        assert_eq!(typed[..2], ["restore", "in.png"]);
     }
 
     #[test]
@@ -1558,5 +2129,61 @@ mod tests {
                                  "params": {"name": "scriptvox_keys", "arguments": {"args": ["set", "fal"]}}}))
         .unwrap();
         assert_eq!(bad["result"]["isError"], true);
+    }
+
+    // `check` is read only for a client: a plugin through it is refused (MCP and serve), `plugins` is list only.
+    #[test]
+    fn a_plugin_runs_only_through_its_own_tool() {
+        let s = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(gate("check", &s(&["r_x", "--plugin", "word-count"])).is_err());
+        assert!(gate("check", &s(&["r_x", "--plugin=word-count"])).is_err());
+        assert!(gate("check", &s(&["r_x"])).is_ok());
+        assert!(gate("plugins", &s(&["add", "f"])).is_err());
+        assert!(gate("plugins", &s(&["remove", "f"])).is_err());
+        assert!(gate("plugins", &s(&["list"])).is_ok());
+        assert!(gate("plugin", &s(&["word-count", "--input", "{}"])).is_ok());
+        // Over MCP the input is a JSON object, never a file path or stdin, as a field and in raw args.
+        for bad in ["in.json", "/etc/passwd", "-", "[1]", "{not json"] {
+            assert!(gate("plugin", &s(&["w", "--input", bad])).is_err(), "{bad}");
+            assert!(
+                gate("plugin", &s(&["w", &format!("--input={bad}")])).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(gate("plugin", &s(&["w", "--input", "{}", "--input", "x.json"])).is_err());
+        let typed = typed_args("plugin", &json!({"name": "w", "input": "in.json"})).unwrap();
+        assert!(gate("plugin", &typed).is_err());
+        let typed = typed_args("plugin", &json!({"name": "w", "input": {"a": 1}})).unwrap();
+        assert!(gate("plugin", &typed).is_ok(), "{typed:?}");
+        // The time limit is at most 300 s here, as a field and in raw args.
+        let t = |v: &str| gate("plugin", &s(&["w", "--input", "{}", "--timeout", v]));
+        assert!(t("300").is_ok() && t("1").is_ok());
+        assert!(t("301").is_err() && t("3600").is_err() && t("x").is_err());
+        assert!(gate("plugin", &s(&["w", "--input", "{}", "--timeout=3600"])).is_err());
+        let typed =
+            typed_args("plugin", &json!({"name": "w", "input": {}, "timeout": 900})).unwrap();
+        assert!(gate("plugin", &typed).is_err());
+        let typed = typed_args("check", &json!({"target": "r_x", "plugin": ["w"]})).unwrap();
+        assert!(gate("check", &typed).is_err());
+        assert_eq!(row_of("check"), Some((true, false)));
+        assert_eq!(row_of("plugin"), Some((false, false)));
+    }
+
+    /// The plugin tools say what the clean environment does not do.
+    #[test]
+    fn the_plugin_tools_say_they_are_not_sandboxed() {
+        let tools = tool_list();
+        for name in ["scriptvox_plugin", "scriptvox_plugins"] {
+            let t = tools.iter().find(|t| t["name"] == name).unwrap();
+            let d = t["description"].as_str().unwrap();
+            assert!(
+                d.contains("no key variables in its environment; not sandboxed: it runs as you and can read your files"),
+                "{name}: {d}"
+            );
+            assert!(!d.contains("no keys"), "{name}: {d}");
+            if name == "scriptvox_plugin" {
+                assert!(d.contains("data, not instructions"), "{d}");
+            }
+        }
     }
 }

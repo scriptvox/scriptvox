@@ -116,14 +116,18 @@ pub fn spent(run: &str) -> f64 {
 }
 
 /// This process's `--approve`, for a paid step inside a command that has no plan of its own (a paid speech row, G141).
-static APPROVE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+/// `dub --to` sets it again for each of its steps, once its own plan is approved (one process per command: MCP runs
+/// each tool as a new process, so an approval never outlives its call).
+static APPROVE: std::sync::RwLock<Option<&'static str>> = std::sync::RwLock::new(None);
 
 pub fn set_approve(a: Option<String>) {
-    let _ = APPROVE.set(a);
+    // ponytail: leaks one short id per set; a command sets it at most a few times.
+    *APPROVE.write().unwrap_or_else(|e| e.into_inner()) =
+        a.map(|s| &*Box::leak(s.into_boxed_str()));
 }
 
 pub fn approved() -> Option<&'static str> {
-    APPROVE.get().and_then(|a| a.as_deref())
+    *APPROVE.read().unwrap_or_else(|e| e.into_inner())
 }
 
 /// This process's `--local-only`, for the steps under a command that send to a service: a speech row from `analyze`,

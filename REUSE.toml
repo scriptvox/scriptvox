@@ -52,3 +52,10 @@ path = "docs/launch/hero-*.mp4"
 precedence = "override"
 SPDX-FileCopyrightText = "2026 ScriptVox contributors"
 SPDX-License-Identifier = "LicenseRef-VendorTerms"
+
+# Public domain photos (US government works) for docs/specs/depth.md, as PROVENANCE.tsv records.
+[[annotations]]
+path = "fixtures/photos/**"
+precedence = "override"
+SPDX-FileCopyrightText = "US government work, no copyright"
+SPDX-License-Identifier = "LicenseRef-public-domain"

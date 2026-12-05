@@ -30,7 +30,7 @@ pub const COMFYUI: &str = "comfyui";
 /// A service described by a data file (`connect --spec`): the row's file is in `<config>/spec/<row>.json`.
 pub const DATA_FILE: &str = "data-file";
 /// What a row makes. Every result is one file behind a URL: video, image, audio, or the JSON of a transcript.
-pub const KINDS: [&str; 11] = [
+pub const KINDS: [&str; 14] = [
     "video.gen",
     "image.gen",
     "music.gen",
@@ -42,6 +42,9 @@ pub const KINDS: [&str; 11] = [
     "matte",
     "stems",
     "lipsync",
+    "master",
+    "swap",
+    "motion",
 ];
 /// The frame shapes scriptvox renders; a visual row must offer at least one.
 const ASPECTS: [&str; 3] = ["9:16", "16:9", "1:1"];
@@ -55,6 +58,13 @@ pub struct Generator {
     /// An image row that takes reference pictures (`image_urls`): the brief's `character`.
     #[serde(default)]
     pub takes_reference: bool,
+    /// A music row whose adapter was trained on captions that start with these words (for example `house-style`): every prompt
+    /// to it starts with them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption_prefix: Option<String>,
+    /// A music row that sings on a guide tune (`--audio`, `--strength`). Other music rows would drop the guide.
+    #[serde(default)]
+    pub takes_guide: bool,
     pub gateway: String,
     pub kind: String,
     pub key: String,
@@ -91,6 +101,10 @@ pub struct Generator {
     pub output: String,
     pub hosts: Vec<String>,
     pub terms: Terms,
+    /// A speech to text row: the languages it hears well enough for the `words` gate to fail a video. Outside the list
+    /// the gate warns (docs/specs/languages-more.md). Empty: no list, the gate fails as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads_well: Vec<String>,
     /// The model takes `duration` as a string ("5"), not a number.
     #[serde(default)]
     pub duration_string: bool,
@@ -103,6 +117,10 @@ pub struct Generator {
     /// The queue URL for a self-hosted gateway (https). Hosted gateways use their own.
     #[serde(default)]
     pub base: Option<String>,
+    /// Several servers of one selfhost row (one per card): `make` spreads its clip jobs at once over them, and `base`
+    /// becomes the first. One key for all. List every host in `hosts` too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bases: Vec<String>,
     /// A CA name: this row's requests trust only `<config>/ca/<name>.pem` (a private PKI), not the system roots.
     #[serde(default)]
     pub ca: Option<String>,
@@ -252,6 +270,15 @@ fn overlay(
         let is_new = row.is_empty();
         for (k, v) in block {
             row.insert(k, v);
+        }
+        // `bases` wins over a built-in `base`: the first server is the row's `base`.
+        if let Some(first) = row
+            .get("bases")
+            .and_then(|b| b.as_array())
+            .and_then(|b| b.first())
+            .cloned()
+        {
+            row.insert("base".into(), first);
         }
         if is_new {
             // A new row of the user's: the fields only the user can know, all named at once; the rest get defaults.
@@ -570,15 +597,29 @@ pub fn local_stt() -> Generator {
     let mut g = local_stt_row();
     if crate::provision::whisper_row_name() != g.name {
         g.name = crate::provision::whisper_row_name().into();
+        g.reads_well = LARGE_READS_WELL.iter().map(|l| l.to_string()).collect();
         g.price_source = "https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2".into();
         g.terms.note = "faster-whisper large-v3-turbo, MIT, on this machine's CPU.".into();
     }
     g
 }
 
+/// The languages Whisper large-v3 (and its turbo) hears well: those with a low word error rate on FLEURS in the
+/// Whisper large-v3 reports, not measured here. The registry rows `whisper-large-v3-self` and `scribe-fal` carry the
+/// same list; a test keeps them equal.
+pub const LARGE_READS_WELL: &[&str] = &[
+    "en", "ar", "es", "fr", "de", "pt", "id", "zh", "ja", "ko", "vi", "el", "it", "ru", "tr", "hi",
+    "nl", "pl", "sv", "ca", "ms", "uk", "cs", "ro", "hu", "fi", "da", "nb", "he", "fa", "gl", "hr",
+    "sk", "sl", "bg", "mk", "sr", "bs", "af",
+];
+
+/// The small model's `reads_well` is measured: `words` 85 percent or more on real Edge videos (13 Nov, 2 and 3 Dec
+/// 2026: latin-languages.md, languages-cjk.md, languages-more.md), and English and Arabic from many runs. Georgian came
+/// back as English words; Bengali, Tamil, Hebrew, Amharic and Persian at 0 to 48 percent.
 fn local_stt_row() -> Generator {
     let row = r#"[[generator]]
 name = "whisper-small-local"
+reads_well = ["en", "ar", "es", "fr", "de", "pt", "id", "zh", "ja", "ko", "vi", "el"]
 gateway = "local"
 kind = "stt"
 key = "selfhost"
@@ -726,6 +767,18 @@ pub fn validate(rows: &[Generator]) -> Vec<String> {
         }) {
             errs.push(format!(
                 "{at}: base must be one URL, with no spaces or quotes"
+            ));
+        }
+        if !g.bases.is_empty()
+            && (g.gateway != "selfhost"
+                || g.bases.iter().any(|b| {
+                    !b.starts_with("https://")
+                        || b.chars()
+                            .any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == ',')
+                }))
+        {
+            errs.push(format!(
+                "{at}: bases is only for a selfhost row, each one URL \"https://...\" with no spaces, quotes or commas"
             ));
         }
         // A `base` is the user's host: a built-in key must not go there. The self-hosted key is made for that host.
@@ -1058,7 +1111,7 @@ impl Generator {
         if self.undeployed() {
             format!("; {s}; not deployed yet: {}", self.deploy_step())
         } else {
-            format!("; {s}")
+            format!("; {s}{}", self.spread_words())
         }
     }
 
@@ -1078,35 +1131,50 @@ impl Generator {
     /// Whether the user's own GPU service of this row answers now: one TCP connect to its host, 1.5 s at most, asked
     /// one time for each host in a process. `None`: the row is not on a service of the user's own (a paid API, a
     /// local row), or the network goes through a proxy, so it is not asked. Nothing of the brief is sent.
+    /// With several servers: true when one of them answers.
     pub fn answers_now(&self) -> Option<bool> {
-        use std::net::{TcpStream, ToSocketAddrs};
-        static SEEN: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
-        let proxied = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
-            .iter()
-            .any(|v| std::env::var_os(v).is_some());
-        if self.gateway != "selfhost" || self.undeployed() || proxied {
+        if self.gateway != "selfhost" || self.undeployed() {
             return None;
         }
-        let base = std::env::var("SCRIPTVOX_FAL_BASE")
-            .ok()
-            .or_else(|| self.base.clone())?;
-        let (scheme, rest) = base.split_once("://")?;
-        let host = rest.split('/').next()?;
-        let addr = match host.contains(':') {
-            true => host.to_string(),
-            false => format!("{host}:{}", if scheme == "http" { 80 } else { 443 }),
-        };
-        let mut seen = SEEN.lock().ok()?;
-        if let Some((_, up)) = seen.iter().find(|(a, _)| *a == addr) {
-            return Some(*up);
+        let up: Vec<Option<bool>> = self.bases().iter().map(|b| base_answers(b)).collect();
+        if up.is_empty() || up.contains(&None) {
+            return None;
         }
-        let up = addr.to_socket_addrs().ok().is_some_and(|mut list| {
-            list.any(|sa| {
-                TcpStream::connect_timeout(&sa, std::time::Duration::from_millis(1500)).is_ok()
-            })
-        });
-        seen.push((addr, up));
-        Some(up)
+        Some(up.contains(&Some(true)))
+    }
+
+    /// The queue servers of this row, in order: `SCRIPTVOX_FAL_BASE` (loopback tests, a comma list), else `bases`,
+    /// else `base`. Empty for a hosted row with no test server.
+    pub fn bases(&self) -> Vec<String> {
+        if let Ok(env) = std::env::var("SCRIPTVOX_FAL_BASE") {
+            return env
+                .split(',')
+                .map(|b| b.trim().trim_end_matches('/').to_string())
+                .filter(|b| !b.is_empty())
+                .collect();
+        }
+        if !self.bases.is_empty() {
+            return self.bases.clone();
+        }
+        self.base.iter().cloned().collect()
+    }
+
+    /// `; jobs at once spread over 2 servers: 1 <base>, 2 <base>` for the plan line of a row with several servers.
+    pub fn spread_words(&self) -> String {
+        let b = self.bases();
+        if b.len() < 2 {
+            return String::new();
+        }
+        let list: Vec<String> = b
+            .iter()
+            .enumerate()
+            .map(|(i, b)| format!("{} {b}", i + 1))
+            .collect();
+        format!(
+            "; jobs at once spread over {} servers: {}",
+            b.len(),
+            list.join(", ")
+        )
     }
 
     /// What to do before an undeployed row can run.
@@ -1245,10 +1313,18 @@ impl Generator {
         matches!(self.kind.as_str(), "video.gen" | "image.gen")
     }
 
+    /// A clip and one picture of a character in (`swap`, `motion`): the face of the picture ends up in the result, so
+    /// it needs a consent (`faces::consent_of`).
+    pub fn takes_character(&self) -> bool {
+        matches!(self.kind.as_str(), "swap" | "motion")
+    }
+
     /// File extension of the result.
     pub fn ext(&self) -> &'static str {
         match self.kind.as_str() {
-            "video.gen" | "upscale" | "interpolate" | "matte" | "lipsync" => "mp4",
+            "video.gen" | "upscale" | "interpolate" | "matte" | "lipsync" | "swap" | "motion" => {
+                "mp4"
+            }
             "image.gen" => "png",
             "stt" => "json",
             _ => "wav",
@@ -1289,6 +1365,12 @@ impl Generator {
                 put("video_url", r.video.clone().map(Into::into));
                 put("audio_url", r.audio.clone().map(Into::into));
             }
+            // A clip and one picture. swap: the person in the clip becomes the character of the picture. motion: the
+            // character moves like that person, in the picture's own scene.
+            "swap" | "motion" => {
+                put("video_url", r.video.clone().map(Into::into));
+                put("image_url", r.image.clone().map(Into::into));
+            }
             "stt" => {
                 put("audio_url", r.audio.clone().map(Into::into));
                 put(
@@ -1300,6 +1382,8 @@ impl Generator {
             }
             // A track split into voice and the rest; the row returns the rest (music, ambience).
             "stems" => put("audio_url", r.audio.clone().map(Into::into)),
+            // A song master: the take split in stems, a gain per stem, one bus chain (`melody-first.md`).
+            "master" => put("audio_url", r.audio.clone().map(Into::into)),
             _ => {
                 put("prompt", text);
                 put(
@@ -1413,8 +1497,51 @@ impl Generator {
     }
 }
 
+/// Whether one queue server answers now: one TCP connect to its host, 1.5 s at most, asked one time for each host in
+/// a process. `None` when the network goes through a proxy, so it is not asked. Nothing of the brief is sent.
+pub fn base_answers(base: &str) -> Option<bool> {
+    use std::net::{TcpStream, ToSocketAddrs};
+    static SEEN: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+    let proxied = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some());
+    if proxied {
+        return None;
+    }
+    let (scheme, rest) = base.split_once("://")?;
+    let host = rest.split('/').next()?;
+    let addr = match host.contains(':') {
+        true => host.to_string(),
+        false => format!("{host}:{}", if scheme == "http" { 80 } else { 443 }),
+    };
+    let mut seen = SEEN.lock().ok()?;
+    if let Some((_, up)) = seen.iter().find(|(a, _)| *a == addr) {
+        return Some(*up);
+    }
+    let up = addr.to_socket_addrs().ok().is_some_and(|mut list| {
+        list.any(|sa| {
+            TcpStream::connect_timeout(&sa, std::time::Duration::from_millis(1500)).is_ok()
+        })
+    });
+    seen.push((addr, up));
+    Some(up)
+}
+
 #[cfg(test)]
 mod tests {
+    /// Every speech row carries the languages it reads well; the large rows carry the same list.
+    #[test]
+    fn speech_rows_know_the_languages_they_read_well() {
+        let small = super::local_stt_row();
+        assert!(
+            small.reads_well.iter().any(|l| l == "vi")
+                && !small.reads_well.iter().any(|l| l == "ka")
+        );
+        for g in super::all().into_iter().filter(|g| g.kind == "stt") {
+            assert_eq!(g.reads_well, super::LARGE_READS_WELL, "{}", g.name);
+        }
+    }
+
     #[test]
     fn a_retired_row_never_runs_and_names_its_successor() {
         let mut g = super::local_image();
@@ -1751,6 +1878,43 @@ mod tests {
         assert!(errs[1].starts_with("generator half-row:"), "{errs:?}");
     }
 
+    /// `bases` alone on a built-in selfhost row: the first server becomes `base`, and the row is valid. On a hosted
+    /// row, or with an http server, it is refused.
+    #[test]
+    fn bases_on_a_selfhost_row_set_base_to_the_first() {
+        let mut rows = parse(REGISTRY).unwrap();
+        let own = rows
+            .iter()
+            .find(|g| g.gateway == "selfhost")
+            .unwrap()
+            .name
+            .clone();
+        let text = format!(
+            "[[generator]]\nname = {own:?}\nbases = [\"https://a.example/q\", \"https://b.example/q\"]\nhosts = [\"a.example\", \"b.example\"]\n"
+        );
+        let mut errs = Vec::new();
+        overlay(
+            &text,
+            "f.toml",
+            &tables(REGISTRY, "").0,
+            &mut rows,
+            &mut errs,
+        );
+        assert!(errs.is_empty(), "{errs:?}");
+        let g = rows.iter().find(|g| g.name == own).unwrap().clone();
+        assert_eq!(g.base.as_deref(), Some("https://a.example/q"));
+        assert!(!g.undeployed());
+        assert!(validate(std::slice::from_ref(&g)).is_empty());
+        let mut bad = g.clone();
+        bad.bases.push("http://c.example/q".into());
+        assert!(validate(&[bad])[0].contains("bases is only for a selfhost row"));
+        let mut hosted = rows.iter().find(|g| g.gateway == "fal").unwrap().clone();
+        hosted.bases = g.bases.clone();
+        assert!(validate(&[hosted])
+            .iter()
+            .any(|e| e.contains("bases is only for a selfhost row")));
+    }
+
     #[test]
     fn why_not_names_a_placeholder_host_before_any_key() {
         let rows = parse(REGISTRY).unwrap();
@@ -1765,6 +1929,33 @@ mod tests {
             .find(|g| g.undeployed() && g.kind == "image.gen")
             .unwrap();
         assert!(still.deploy_step().contains("setup image-local"));
+    }
+
+    #[test]
+    fn swap_and_motion_rows_send_the_clip_and_the_picture() {
+        let rows = parse(REGISTRY).unwrap();
+        // Two modes of one engine on one service: replace and animate.
+        for (kind, engine) in [
+            ("swap", "wan22-animate-14b/replace"),
+            ("motion", "wan22-animate-14b/animate"),
+        ] {
+            let g = rows.iter().find(|g| g.kind == kind).unwrap();
+            assert_eq!(g.t2v.as_deref(), Some(engine));
+            assert!(g.takes_character());
+            // The same body as `animate_replace` and `animate_motion` in services/gen/test_engines.py check.
+            let body = g.request(&GenInput {
+                prompt: "not sent".into(),
+                video: Some("data:video/mp4;base64,AA".into()),
+                image: Some("data:image/png;base64,BB".into()),
+                ..Default::default()
+            });
+            assert_eq!(
+                body,
+                serde_json::json!({"video_url": "data:video/mp4;base64,AA", "image_url": "data:image/png;base64,BB"})
+            );
+            assert_eq!(g.ext(), "mp4");
+            assert!(g.unverified, "no run proves this row yet");
+        }
     }
 
     #[test]

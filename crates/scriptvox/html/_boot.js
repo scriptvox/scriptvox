@@ -1,0 +1,10 @@
+const D = window.scriptvoxData || {};
+const RTL = ["ar", "fa", "ur", "he"].includes(D.lang);
+document.documentElement.lang = D.lang || "en";
+document.documentElement.dir = RTL ? "rtl" : "ltr";
+if (/^#[0-9a-fA-F]{6}$/.test(D.accent || "")) document.body.style.setProperty("--accent", D.accent);
+const clamp = (t) => (t < 0 ? 0 : t > 1 ? 1 : t);
+const ease = (t) => 1 - Math.pow(1 - clamp(t), 3);
+const num = (v, d) => Number(v).toLocaleString(D.lang === "ar" ? "ar-EG" : "en-US", { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 });
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = String(text); return e; };
+const onFrame = (fn) => { fn(0); window.addEventListener("scriptvox:frame", (e) => fn(e.detail.t)); };

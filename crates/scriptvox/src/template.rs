@@ -28,6 +28,163 @@ pub const MONO_FONT: &[u8] = include_bytes!("../../../assets/fonts/NotoSansMono-
 /// (`scripts/make_symbols_font.py`). Without it libass fell back to Noto Sans Math and drew them at a quarter size.
 pub const SYMBOLS_FONT: &[u8] = include_bytes!("../../../assets/fonts/RawivoxSymbols-Regular.ttf");
 
+/// Caption fonts for the scripts the embedded fonts lack: (language, pin in `toolchain.lock`, family). They are
+/// downloaded on the first video that needs one, or by `scriptvox setup fonts` (docs/specs/languages-cjk.md,
+/// docs/specs/languages-more.md); never in the binary or in git (the Chinese one is 8.5 MB). Marathi and Nepali share
+/// the Devanagari font of Hindi.
+pub const SCRIPT_FONTS: &[(&str, &str, &str)] = &[
+    ("zh", "font-sc", "Noto Sans SC"),
+    ("ja", "font-jp", "Noto Sans JP"),
+    ("ko", "font-kr", "Noto Sans KR"),
+    ("hi", "font-deva", "Noto Sans Devanagari"),
+    ("mr", "font-deva", "Noto Sans Devanagari"),
+    ("ne", "font-deva", "Noto Sans Devanagari"),
+    // Rows of one pin stay together (`setup fonts` drops a repeat next to it). Maithili, Magahi, Awadhi, Assamese and Tigrinya: the
+    // MMS voices (docs/specs/voice-mms.md).
+    ("mai", "font-deva", "Noto Sans Devanagari"),
+    ("mag", "font-deva", "Noto Sans Devanagari"),
+    ("awa", "font-deva", "Noto Sans Devanagari"),
+    ("bn", "font-beng", "Noto Sans Bengali"),
+    ("as", "font-beng", "Noto Sans Bengali"),
+    ("gu", "font-gujr", "Noto Sans Gujarati"),
+    ("ta", "font-taml", "Noto Sans Tamil"),
+    ("te", "font-telu", "Noto Sans Telugu"),
+    ("kn", "font-knda", "Noto Sans Kannada"),
+    ("ml", "font-mlym", "Noto Sans Malayalam"),
+    ("si", "font-sinh", "Noto Sans Sinhala"),
+    ("he", "font-hebr", "Noto Sans Hebrew"),
+    ("am", "font-ethi", "Noto Sans Ethiopic"),
+    ("ti", "font-ethi", "Noto Sans Ethiopic"),
+    ("ka", "font-geor", "Noto Sans Georgian"),
+];
+
+/// The script font a character needs (its pin), when the embedded fonts lack it. Han goes with the language: Chinese,
+/// Japanese and Korean draw some of it in other shapes.
+pub fn script_pin(c: char, lang: &str) -> Option<&'static str> {
+    let own = SCRIPT_FONTS
+        .iter()
+        .find(|f| f.0 == lang && matches!(lang, "zh" | "ja" | "ko"))
+        .map(|f| f.1);
+    match c {
+        // Bengali writes the danda of the Devanagari block, and its font has it.
+        '\u{0964}' | '\u{0965}' if lang == "bn" => Some("font-beng"),
+        '\u{3040}'..='\u{30FF}' | '\u{31F0}'..='\u{31FF}' | '\u{FF66}'..='\u{FF9F}' => {
+            Some("font-jp")
+        }
+        '\u{AC00}'..='\u{D7AF}' | '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' => {
+            Some("font-kr")
+        }
+        '\u{0900}'..='\u{097F}' | '\u{A8E0}'..='\u{A8FF}' => Some("font-deva"),
+        '\u{0980}'..='\u{09FF}' => Some("font-beng"),
+        '\u{0A80}'..='\u{0AFF}' => Some("font-gujr"),
+        '\u{0B80}'..='\u{0BFF}' => Some("font-taml"),
+        '\u{0C00}'..='\u{0C7F}' => Some("font-telu"),
+        '\u{0C80}'..='\u{0CFF}' => Some("font-knda"),
+        '\u{0D00}'..='\u{0D7F}' => Some("font-mlym"),
+        '\u{0D80}'..='\u{0DFF}' => Some("font-sinh"),
+        '\u{0591}'..='\u{05FF}' | '\u{FB1D}'..='\u{FB4F}' => Some("font-hebr"),
+        '\u{1200}'..='\u{139F}' | '\u{2D80}'..='\u{2DDF}' | '\u{AB00}'..='\u{AB2F}' => {
+            Some("font-ethi")
+        }
+        '\u{10A0}'..='\u{10FF}' | '\u{1C90}'..='\u{1CBF}' | '\u{2D00}'..='\u{2D2F}' => {
+            Some("font-geor")
+        }
+        c if crate::captions::cjk(c)
+            || ('\u{3000}'..='\u{303F}').contains(&c)
+            || ('\u{FF01}'..='\u{FF65}').contains(&c) =>
+        {
+            Some(own.unwrap_or("font-sc"))
+        }
+        _ => None,
+    }
+}
+
+/// The script fonts a video in `lang` with this text needs: the language's own, and one for each other script in it.
+pub fn script_pins(lang: &str, text: &str) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = SCRIPT_FONTS
+        .iter()
+        .filter(|f| f.0 == lang)
+        .map(|f| f.1)
+        .collect();
+    for c in text.chars() {
+        if let Some(p) = script_pin(c, lang).filter(|p| !out.contains(p)) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The pins of [`script_pins`] that are not installed yet: the plan lists them as downloads.
+pub fn script_fonts_missing(lang: &str, text: &str) -> Vec<crate::provision::Pin> {
+    script_pins(lang, text)
+        .into_iter()
+        .filter_map(crate::provision::pin)
+        .filter(|p| crate::provision::installed(p).is_none())
+        .collect()
+}
+
+/// `scriptvox setup fonts`: every caption font of [`SCRIPT_FONTS`] now (about 20 MB), each checked by its sha256,
+/// instead of on the first video in the language.
+pub fn setup_fonts(dry_run: bool) -> crate::envelope::Envelope {
+    use crate::envelope::Envelope;
+    use serde_json::json;
+    let mut pins: Vec<crate::provision::Pin> = SCRIPT_FONTS
+        .iter()
+        .filter_map(|f| crate::provision::pin(f.1))
+        .collect();
+    pins.dedup_by(|a, b| a.name == b.name);
+    if dry_run {
+        return crate::doctor::setup_dry_run(&pins);
+    }
+    let mut rows: Vec<serde_json::Value> = vec![];
+    for &(lang, pin, family) in SCRIPT_FONTS {
+        let Some(p) = pins.iter().find(|p| p.name == pin) else {
+            continue;
+        };
+        if rows.iter().any(|r| r["pin"] == pin) {
+            continue;
+        }
+        match crate::provision::install(p, &|m| eprintln!("scriptvox: {m}")) {
+            Ok(files) => rows.push(json!({"lang": lang, "family": family, "pin": pin, "file": files[0], "licence": p.licence})),
+            Err(e) => {
+                return Envelope::fail(
+                    "setup",
+                    crate::exit::Exit::ProviderRetryable,
+                    format!("the caption font {pin} did not download: {e}"),
+                    Some("Check the network and run `scriptvox setup fonts` again; the files already there are kept.".into()),
+                )
+            }
+        }
+    }
+    Envelope::ok("setup").with("fonts", json!(rows))
+}
+
+/// The bytes of an installed script font, read once per process. None: not installed.
+fn script_font(pin: &str) -> Option<&'static [u8]> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static LOADED: std::sync::OnceLock<Mutex<HashMap<String, &'static [u8]>>> =
+        std::sync::OnceLock::new();
+    let mut m = LOADED.get_or_init(Default::default).lock().ok()?;
+    if let Some(b) = m.get(pin) {
+        return Some(b);
+    }
+    let bytes: &'static [u8] = std::fs::read(crate::provision::pin_file(pin)?).ok()?.leak();
+    m.insert(pin.to_string(), bytes);
+    Some(bytes)
+}
+
+/// The installed script fonts: (file name, family, bytes).
+fn installed_script_fonts() -> Vec<(String, &'static str, &'static [u8])> {
+    SCRIPT_FONTS
+        .iter()
+        .filter_map(|(_, pin, family)| {
+            let name = crate::provision::pin(pin)?.bins.first()?.clone();
+            Some((name, *family, script_font(pin)?))
+        })
+        .collect()
+}
+
 /// A brief's own font for this run: (file name, family, bytes). One run is one process.
 static BRAND_FONT: std::sync::OnceLock<(String, String, Vec<u8>)> = std::sync::OnceLock::new();
 
@@ -92,7 +249,18 @@ pub fn font_for(lang: &str) -> (&'static str, &'static [u8]) {
     if let Some((_, family, bytes)) = BRAND_FONT.get() {
         return (family, bytes);
     }
-    let (_, family, bytes) = if lang == "ar" { FONTS[1] } else { FONTS[0] };
+    if let Some(f) = SCRIPT_FONTS
+        .iter()
+        .find(|f| f.0 == lang)
+        .and_then(|(_, pin, family)| Some((*family, script_font(pin)?)))
+    {
+        return f;
+    }
+    let (_, family, bytes) = if crate::captions::arabic_script_lang(lang) {
+        FONTS[1]
+    } else {
+        FONTS[0]
+    };
     (family, bytes)
 }
 
@@ -104,7 +272,14 @@ pub fn font_bytes(family: &str) -> Option<&'static [u8]> {
     match family {
         crate::formula::FAMILY => Some(MATH_FONT),
         crate::code_card::FAMILY => Some(MONO_FONT),
-        _ => FONTS.iter().find(|f| f.1 == family).map(|f| f.2),
+        _ => FONTS
+            .iter()
+            .find(|f| f.1 == family)
+            .map(|f| f.2)
+            .or_else(|| {
+                let pin = SCRIPT_FONTS.iter().find(|f| f.2 == family)?.1;
+                script_font(pin)
+            }),
     }
 }
 
@@ -116,6 +291,10 @@ pub fn write_fonts(work: &Path) -> std::io::Result<PathBuf> {
         std::fs::write(fonts.join(name), bytes)?;
     }
     if let Some((name, _, bytes)) = BRAND_FONT.get() {
+        std::fs::write(fonts.join(name), bytes)?;
+    }
+    // Every installed script font, so a Chinese word in a Japanese line still finds its letters.
+    for (name, _, bytes) in installed_script_fonts() {
         std::fs::write(fonts.join(name), bytes)?;
     }
     std::fs::write(fonts.join("NotoSansMath-Regular.ttf"), MATH_FONT)?;

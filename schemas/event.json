@@ -27,7 +27,9 @@
         "stage.done",
         "fallback",
         "range_done",
-        "run.end"
+        "run.end",
+        "storyboard.start",
+        "storyboard.still"
       ]
     },
     "v": {

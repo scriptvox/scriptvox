@@ -1,0 +1,20 @@
+{
+  "lang": "en",
+  "tts": "kokoro-rust",
+  "voice": "am_michael",
+  "aspect": "9:16",
+  "duration": 30,
+  "waveform": true,
+  "music": "calm",
+  "music_level": "quiet",
+  "background": "night",
+  "transition": "cut",
+  "captions": "karaoke",
+  "caption_at": "middle",
+  "scenes": [
+    {"script": "Here is something most people get wrong about sleep in the summer."},
+    {"script": "It is not the light that keeps you up. It is the heat. Your body has to cool down by about one degree before deep sleep starts."},
+    {"script": "On a warm night it cannot, so you wake more often and you do not notice it."},
+    {"script": "So try this tonight. Cool the room an hour before bed, not when you lie down. That is the whole trick."}
+  ]
+}

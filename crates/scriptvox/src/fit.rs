@@ -16,7 +16,21 @@
 pub fn words_per_s(lang: &str, engine: &str) -> f64 {
     // No voice: an easy reading pace for text on screen.
     if engine == "none" {
-        return if lang == "ar" { 1.8 } else { 2.5 };
+        // Chinese and Japanese count characters (one word each, docs/specs/languages-cjk.md).
+        return match lang {
+            "ar" => 1.8,
+            "zh" => 5.0,
+            "ja" => 6.0,
+            _ => 2.5,
+        };
+    }
+    // Chatterbox speaks these too, but is not measured in them: the Edge rate stands in.
+    if let Some(w) = cjk_words_per_s(lang).or_else(|| more_words_per_s(lang)) {
+        return w;
+    }
+    // The MMS languages: measured on the sample line of each (docs/specs/voice-mms.md).
+    if let Some(l) = crate::mms::find(lang) {
+        return l.words_per_s;
     }
     if engine == "kokoro-rust" && lang != "ar" {
         return KOKORO_RUST_WORDS_PER_S;
@@ -32,7 +46,9 @@ pub fn words_per_s(lang: &str, engine: &str) -> f64 {
     }
 }
 
-/// Words a second of the Edge voices of five more languages (docs/specs/latin-languages.md). Measured 13 Nov 2026: three
+/// Words a second of the Edge voices of five more languages (docs/specs/latin-languages.md), and of Italian, Russian
+/// and Turkish (docs/specs/languages-cjk.md, measured 2 Dec 2026 the same way: Italian 2.67 to 2.98, Russian 2.14 to
+/// 2.24, Turkish 1.95 to 2.31). Measured 13 Nov 2026: three
 /// plain texts of 35 to 45 words (12 to 20 s) on the two voices of each language, speech time from the first to the last
 /// word event. Spanish 2.79 to 3.14, French 3.03 to 3.53, German 2.57 to 2.99, Portuguese 2.73 to 3.09. Indonesian is the
 /// default voice (Ardi, 2.32 to 2.66); the other voice (Gadis) is slower, 1.78 to 2.05, and the fitter re-reads it.
@@ -43,15 +59,99 @@ fn latin_words_per_s(lang: &str) -> Option<f64> {
         "de" => 2.75,
         "pt" => 2.95,
         "id" => 2.5,
+        "it" => 2.85,
+        "ru" => 2.2,
+        "tr" => 2.15,
         _ => return None,
     })
+}
+
+/// Chinese and Japanese in characters a second (each Han or kana character is one word after
+/// [`crate::captions::cjk_space`]), Korean and Hindi in words. Measured 2 Dec 2026 on the two Edge voices of each
+/// language, two or three plain texts of 9 to 14 s, speech time from the first to the last word event
+/// (docs/specs/languages-cjk.md): Chinese 4.24 to 5.03, Japanese 4.53 to 5.87, Korean 1.77 to 2.08, Hindi 2.31 to 2.66.
+fn cjk_words_per_s(lang: &str) -> Option<f64> {
+    Some(match lang {
+        "zh" => 4.5,
+        "ja" => 5.2,
+        "ko" => 1.9,
+        "hi" => 2.5,
+        _ => return None,
+    })
+}
+
+/// Words a second of the Edge voices of 56 more languages (docs/specs/languages-more.md), measured 3 Dec 2026: one plain
+/// text of 13 to 30 words (6 to 11 s) on the two voices of each language (one voice for Danish and Greek), speech time
+/// from the first to the last word event. Nl, pl, uk, el, vi, he, bn, ta, fa, sw, fi and am had a second text: the mean
+/// of both is the value, and the two texts differed by up to 20 percent (Dutch), so a value can be off by that much; the
+/// fitter reads the real length after the voice and corrects it.
+fn more_words_per_s(lang: &str) -> Option<f64> {
+    const RATES: &[(&str, f64)] = &[
+        ("af", 3.05),
+        ("am", 2.25),
+        ("az", 2.15),
+        ("bg", 2.6),
+        ("bn", 2.65),
+        ("bs", 2.5),
+        ("ca", 2.6),
+        ("cs", 2.4),
+        ("cy", 3.05),
+        ("da", 2.7),
+        ("el", 3.2),
+        ("et", 2.3),
+        ("fa", 2.7),
+        ("fi", 1.9),
+        ("fil", 2.9),
+        ("ga", 2.6),
+        ("gl", 3.05),
+        ("gu", 1.95),
+        ("he", 2.0),
+        ("hr", 2.4),
+        ("hu", 2.4),
+        ("is", 2.75),
+        ("jv", 2.6),
+        ("ka", 2.05),
+        ("kk", 2.35),
+        ("kn", 1.65),
+        ("lt", 2.1),
+        ("lv", 2.15),
+        ("mk", 2.85),
+        ("ml", 1.6),
+        ("mn", 2.45),
+        ("mr", 1.65),
+        ("ms", 2.55),
+        ("mt", 2.55),
+        ("nb", 2.9),
+        ("ne", 2.15),
+        ("nl", 2.8),
+        ("pl", 2.6),
+        ("ps", 3.15),
+        ("ro", 2.8),
+        ("si", 2.85),
+        ("sk", 2.35),
+        ("sl", 2.4),
+        ("so", 2.7),
+        ("sq", 3.55),
+        ("sr", 2.6),
+        ("su", 2.3),
+        ("sv", 2.3),
+        ("sw", 2.4),
+        ("ta", 1.5),
+        ("te", 1.75),
+        ("uk", 2.35),
+        ("ur", 3.25),
+        ("uz", 2.3),
+        ("vi", 3.9),
+        ("zu", 1.65),
+    ];
+    RATES.iter().find(|r| r.0 == lang).map(|r| r.1)
 }
 
 /// The voice engine takes a speaking rate (Edge, ElevenLabs, the Rust Kokoro, the silent reading pace). The open voice
 /// and the Kokoro plugin do not (the plugin speaks at its one speed): re-reading them at another rate gives the same
 /// length, so the fitter goes straight to `atempo` or stops.
 pub fn takes_rate(engine: &str) -> bool {
-    !matches!(engine, "selfhost" | "kokoro")
+    !matches!(engine, "selfhost" | "kokoro" | "mms")
 }
 
 /// The slowest and fastest rate an engine takes, in percent. ElevenLabs: its `speed` setting is 0.7 to 1.2 (its
@@ -435,6 +535,47 @@ mod tests {
         assert_eq!(read_words("3,5", "de"), 3);
         assert_eq!(read_words("1,250", "en"), 3);
         assert_eq!(read_words("3.5", "en"), 3);
+    }
+
+    /// Chinese and Japanese count a word per character (the script is spaced by `cjk_space` first); the rate is in
+    /// characters. Korean, Hindi, Italian, Russian and Turkish count words.
+    #[test]
+    fn cjk_and_other_languages_have_their_rate() {
+        let zh = crate::captions::cjk_space("城市里的雨水需要很快流走。");
+        assert_eq!(read_words(&zh, "zh"), 12);
+        assert_eq!(words_per_s("zh", "edge"), 4.5);
+        assert_eq!(words_per_s("ja", "edge"), 5.2);
+        assert_eq!(words_per_s("ko", "edge"), 1.9);
+        assert_eq!(words_per_s("zh", "none"), 5.0);
+        assert_eq!(words_per_s("it", "edge"), 2.85);
+        // Italian, Russian and Turkish write "3,5" for a decimal.
+        assert_eq!(read_words("3,5", "ru"), 3);
+        assert_eq!(read_words("1.250", "tr"), 3);
+        // About 2.7 s for this Chinese line on Edge (measured 4.24 to 5.03 characters a second).
+        let s = read_words(&zh, "zh") as f64 / words_per_s("zh", "edge");
+        assert!((2.3..3.0).contains(&s), "{s}");
+    }
+
+    /// Each language with an Edge voice row has its measured rate, not the English 3.3 (docs/specs/languages-more.md).
+    #[test]
+    fn every_voiced_language_has_its_rate() {
+        assert_eq!(words_per_s("ta", "edge"), 1.5);
+        assert_eq!(words_per_s("vi", "edge"), 3.9);
+        let langs: std::collections::BTreeSet<String> = crate::voices::all()
+            .into_iter()
+            .filter(|v| v.engine == "edge")
+            .map(|v| v.lang)
+            .collect();
+        assert!(langs.len() >= 70, "{}", langs.len());
+        for l in langs.iter().filter(|l| !matches!(l.as_str(), "en" | "ar")) {
+            assert!(
+                latin_words_per_s(l)
+                    .or(cjk_words_per_s(l))
+                    .or(more_words_per_s(l))
+                    .is_some(),
+                "{l}"
+            );
+        }
     }
 
     #[test]

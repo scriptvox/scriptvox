@@ -1446,6 +1446,7 @@ dependencies = [
  "getrandom 0.3.4",
  "harfrust",
  "insta",
+ "libc",
  "proptest",
  "read-fonts",
  "rusqlite",

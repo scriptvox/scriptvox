@@ -1,0 +1,14 @@
+svg{position:absolute;inset:0;width:100%;height:100%}
+.lb{position:absolute;font-weight:800;font-size:5.4vmin;color:var(--accent);background:rgba(0,0,0,.7);padding:.8vmin 2vmin;border-radius:1.4vmin;opacity:0;white-space:nowrap;transform:translate(-50%,0)}
+</style></head><body><svg id="s"><ellipse id="e" fill="none" stroke-width="10" stroke-linecap="round" pathLength="1" stroke-dasharray="1.1 1" stroke-dashoffset="1.1"/></svg><div class="lb sh" id="lb"></div><script>
+/*BOOT*/
+// A hand-drawn ring round `x`, `y` (fractions of the frame), `r` wide (a fraction of the width), then the `label` under it.
+const px = Number(D.x ?? 0.5), py = Number(D.y ?? 0.45), pr = Number(D.r ?? 0.18);
+document.getElementById("lb").textContent = D.label || "";
+const e = document.getElementById("e"); e.style.stroke = "var(--accent)";
+onFrame((t) => { const W = innerWidth, H = innerHeight, rx = pr * W, ry = rx * 0.72;
+  document.getElementById("s").setAttribute("viewBox", `0 0 ${W} ${H}`);
+  for (const [k, v] of [["cx", px * W], ["cy", py * H], ["rx", rx], ["ry", ry], ["transform", `rotate(-8 ${px * W} ${py * H})`]]) e.setAttribute(k, String(v));
+  e.setAttribute("stroke-dashoffset", String(1.1 * (1 - ease(t / 0.7))));
+  Object.assign(document.getElementById("lb").style, { left: `${px * W}px`, top: `${py * H + ry + H * 0.02}px`, opacity: ease((t - 0.6) / 0.3) }); });
+</script></body></html>

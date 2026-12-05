@@ -741,7 +741,17 @@ fn ass_time(t: f64) -> String {
     )
 }
 
-/// The same event, ending at `end`: an end card holds its title for the whole card, past the 2.5 s title limit.
+/// The last time a card shown from `start` to `end` is on screen: a lower third goes after 4 s, every other card stays
+/// to `end` (a title too: it left at 2.5 s before 2 Dec 2026, though `cards.json` said it stayed). `cards.json` records this.
+pub fn shown_until(card: &Card, start: f64, end: f64) -> f64 {
+    let end = end.max(start + 0.5);
+    match card.kind {
+        Kind::LowerThird => end.min(start + 4.0),
+        _ => end,
+    }
+}
+
+/// The same event, ending at `end`: an end card holds its text for the whole card.
 pub fn until(line: &str, end: f64) -> String {
     let f: Vec<&str> = line.splitn(4, ',').collect();
     match f.as_slice() {
@@ -897,7 +907,7 @@ pub fn events(
             let tags = format!("\\an5\\pos({},{y}){look}\\fs{s}\\fad(120,200)\\fscx85\\fscy85\\t(0,200,\\fscx100\\fscy100)", w / 2.0);
             out.push(line(
                 start,
-                end.min(start + 2.5),
+                end,
                 &tags,
                 &joined(card.text.as_deref().unwrap_or(""), s, w * 0.86),
             ));
@@ -961,7 +971,7 @@ pub fn events(
                 text += &format!("\\N{{\\fs{}\\b0}}{}", size * 4 / 5, esc(l));
             }
             let tags = format!("\\an{an}\\move({x0},{y},{x1},{y},0,300)\\fad(0,250)");
-            out.push(line(start, end.min(start + 4.0), &tags, &text));
+            out.push(line(start, shown_until(card, start, end), &tags, &text));
         }
         Kind::Bars => {
             let items = card.items.as_deref().unwrap_or(&[]);
@@ -2564,8 +2574,8 @@ pub fn landed_card(card: &Card, start: f64, end: f64) -> f64 {
 }
 
 /// `landed_card`, moved inside the time when every part of the card is on screen (from the last part in, plus
-/// 0.5 s of fade, to the first part out, less 0.25 s), as the card's own events give it. A title goes after
-/// 2.5 s and a list item comes with its word, so 75 percent of the window missed both (4 Nov 2026 eval: the
+/// 0.5 s of fade, to the first part out, less 0.25 s), as the card's own events give it. A title went after
+/// 2.5 s (until 2 Dec 2026) and a list item comes with its word, so 75 percent of the window missed both (4 Nov 2026 eval: the
 /// title shot at 7.16 s showed no card, the list shot showed 3 of 4 items).
 pub fn landed_in(card: &Card, events: &[String], start: f64, end: f64) -> f64 {
     let t = landed_card(card, start, end);
@@ -3466,10 +3476,16 @@ mod tests {
         let ev = events(&t, 0.0, 4.0, &f, &no_wrap, &[]);
         assert!(ev[0].contains("\\pos(540,691.2)\\shad5\\fs252"), "{ev:?}");
         assert!(move_to(&ev[0], 800.0).contains("\\pos(540,800)\\shad5"));
-        // The title stops at 2.5 s; an end card holds it to its end.
+        // The title stays to the end of its window (2 Dec 2026 eval: it left at 2.5 s, though `cards.json` said
+        // it stayed); `until` moves the end, for an end card.
         assert!(
-            ev[0].starts_with("Dialogue: 2,0:00:00.00,0:00:02.50,"),
+            ev[0].starts_with("Dialogue: 2,0:00:00.00,0:00:04.00,"),
             "{ev:?}"
+        );
+        assert_eq!(shown_until(&t, 0.0, 4.0), 4.0);
+        assert_eq!(
+            shown_until(&card(Kind::LowerThird, Some("A"), None), 1.0, 9.0),
+            5.0
         );
         assert!(until(&ev[0], 12.34).starts_with("Dialogue: 2,0:00:00.00,0:00:12.34,Card,"));
         // A title that would wrap at the full size shrinks until it is one line (here: two lines above size 200).

@@ -56,12 +56,20 @@ pub fn fontconfig(fonts_dir: &Path, cache_dir: &Path) -> String {
             .replace('<', "&lt;")
             .replace('>', "&gt;")
     };
+    // The script fonts (Devanagari, Bengali, Hebrew...) have no Latin letters, and most no digits: the same fall back
+    // to Noto Sans. Without it "2026" and "AI" in a Bengali caption came out at about a third of the size (3 Dec 2026).
+    let mut scripts: Vec<&str> = crate::template::SCRIPT_FONTS.iter().map(|f| f.2).collect();
+    scripts.dedup();
+    let script_aliases: String = scripts
+        .iter()
+        .map(|f| format!("  <alias binding=\"strong\"><family>{f}</family><accept><family>Noto Sans</family></accept></alias>\n"))
+        .collect();
     format!(
         // Latin inside Arabic text falls back to Noto Sans. Without the alias fontconfig may pick Noto Sans Math or
         // Mono (formula and code cards), whose tall line metrics draw the Latin letters at about a third of the size
         // (seen 4 Nov 2026 on an Arabic label). A symbol Noto Sans lacks ("≤", "→") falls back to Rawivox Symbols,
         // which has Noto Sans's metrics, for the same reason.
-        "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n  <dir>{}</dir>\n  <cachedir>{}</cachedir>\n  <alias binding=\"strong\"><family>Noto Sans Arabic</family><accept><family>Noto Sans</family></accept></alias>\n  <alias binding=\"strong\"><family>Noto Sans</family><accept><family>Rawivox Symbols</family></accept></alias>\n</fontconfig>\n",
+        "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n  <dir>{}</dir>\n  <cachedir>{}</cachedir>\n  <alias binding=\"strong\"><family>Noto Sans Arabic</family><accept><family>Noto Sans</family></accept></alias>\n{script_aliases}  <alias binding=\"strong\"><family>Noto Sans</family><accept><family>Rawivox Symbols</family></accept></alias>\n</fontconfig>\n",
         x(fonts_dir),
         x(cache_dir)
     )
@@ -96,5 +104,6 @@ mod tests {
         assert!(c.contains("<dir>/a&amp;b/fonts</dir>"));
         assert!(c.contains("<family>Noto Sans Arabic</family><accept><family>Noto Sans</family>"));
         assert!(c.contains("<family>Noto Sans</family><accept><family>Rawivox Symbols</family>"));
+        assert!(c.contains("<family>Noto Sans Bengali</family><accept><family>Noto Sans</family>"));
     }
 }

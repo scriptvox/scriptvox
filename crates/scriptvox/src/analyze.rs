@@ -7,7 +7,6 @@ use crate::envelope::Envelope;
 use crate::exit::Exit;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub struct Args {
     pub input: PathBuf,
@@ -15,12 +14,28 @@ pub struct Args {
     pub transcript: bool,
     pub lang: Option<String>,
     pub like: Option<PathBuf>,
+    /// Each shot apart (docs/specs/shots.md).
+    pub shots: bool,
+    /// With `like`: one scene per shot.
+    pub per_shot: bool,
+    /// With `shots` or `per_shot`: say how many vision requests, send nothing.
+    pub plan: bool,
     pub terms: Option<crate::say::Terms>,
     /// With `transcript`: who speaks, as `S1`, `S2` on each word and sentence (a row that tells speakers apart).
     pub speakers: bool,
     /// Also find the beat grid of the sound (docs/specs/beats.md).
     pub beats: bool,
+    /// Also measure the song (`docs/specs/song-measure.md`).
+    pub song: Option<crate::song::Ask>,
     pub use_system: bool,
+    /// With `like`: the style and the roles from frames (docs/specs/like-style.md).
+    pub style: bool,
+    /// With `like`: this many concept briefs from the text row (docs/specs/like-concepts.md).
+    pub concepts: Option<usize>,
+    pub topic: Option<String>,
+    pub text_row: Option<String>,
+    pub max_spend: Option<f64>,
+    pub local_only: bool,
 }
 
 fn fail(exit: Exit, msg: impl Into<String>, fix: &str) -> Envelope {
@@ -30,6 +45,82 @@ fn fail(exit: Exit, msg: impl Into<String>, fix: &str) -> Envelope {
 /// Cut times from FFmpeg `showinfo` lines after a scene `select`. Only showinfo prints `pts_time:` in these graphs, so
 /// the `[Parsed_showinfo` prefix is not required: the audio and video filters log from two threads, and a line that
 /// lands inside another filter's unfinished line loses its prefix (a cut missed once in about 5 CI runs under load).
+/// The 4 fps scene filter with every sample's score in the log (`pick_cuts` reads them).
+fn scene_filter() -> &'static str {
+    "fps=4,select='gte(scene,0)',metadata=print:key=lavfi.scene_score"
+}
+
+/// (time, scene score) of each 4 fps sample, from the log of `scene_filter`.
+fn parse_scores(log: &str) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    let mut t = None;
+    for line in log.lines() {
+        if let Some(i) = line.find("pts_time:") {
+            t = line[i + 9..]
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse::<f64>().ok());
+        } else if let Some(v) = line.split("lavfi.scene_score=").nth(1) {
+            if let (Some(at), Ok(s)) = (t.take(), v.trim().parse::<f64>()) {
+                out.push((at, s));
+            }
+        }
+    }
+    out
+}
+
+/// Cuts from the samples' scores: a score above `threshold` is a cut unless the samples on both sides of it are busy
+/// too (each side's mean at least half of it): that is a shot of constant change, such as noise, a cellular pattern
+/// or a fast screen animation, not a cut (eval of 2 Dec 2026, `analyze-cut-eval.md`). A cut beside such a shot still
+/// counts, as one side is calm. Cuts closer than 0.5 s keep the stronger one, so a dissolve is one boundary.
+pub fn pick_cuts(scores: &[(f64, f64)], threshold: f64) -> Vec<f64> {
+    let side = |r: std::ops::Range<usize>| {
+        let v: Vec<f64> = r.filter_map(|j| scores.get(j).map(|x| x.1)).collect();
+        (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+    };
+    let mut cuts: Vec<(f64, f64)> = Vec::new();
+    for (i, &(t, s)) in scores.iter().enumerate() {
+        // A cut is a local peak of the score.
+        let at = |j: Option<usize>| j.and_then(|j| scores.get(j)).map_or(0.0, |x| x.1);
+        if s < at(i.checked_sub(1)) || s < at(Some(i + 1)) {
+            continue;
+        }
+        // The sides start 0.75 s away, past a dissolve or a fade of up to that length, and look 0.75 s further.
+        let left = side(i.saturating_sub(5)..i.saturating_sub(2));
+        let right = side(i + 3..i + 6);
+        // Above the threshold, or a clear peak over calm sides (a soft cut between two still shots scores 0.16 to
+        // 0.23, eval of 2 Dec 2026).
+        let calm = |m: Option<f64>| m.is_none_or(|m| s >= 4.0 * m.max(0.01));
+        if s <= threshold && !(s >= 0.12 && calm(left) && calm(right)) {
+            continue;
+        }
+        // At the start or the end only one side exists: it decides alone.
+        let busy = |m: f64| m >= s * 0.5;
+        let constant = match (left, right) {
+            (Some(l), Some(r)) => busy(l) && busy(r),
+            (Some(m), None) | (None, Some(m)) => busy(m),
+            (None, None) => false,
+        };
+        // Or both next samples are busy as well: inside such a shot, past the calm side windows of its start.
+        let near = |j: Option<usize>| {
+            j.and_then(|j| scores.get(j))
+                .is_some_and(|x| x.1 >= s * 0.5)
+        };
+        if constant || (near(i.checked_sub(1)) && near(Some(i + 1))) {
+            continue;
+        }
+        match cuts.last_mut() {
+            Some(last) if t - last.0 < 0.5 => {
+                if s > last.1 {
+                    *last = (t, s);
+                }
+            }
+            _ => cuts.push((t, s)),
+        }
+    }
+    cuts.into_iter().map(|c| c.0).collect()
+}
+
 fn parse_cuts(log: &str) -> Vec<f64> {
     log.lines()
         .filter_map(|l| {
@@ -47,7 +138,8 @@ fn parse_cuts(log: &str) -> Vec<f64> {
 /// None when it is not found there.
 pub fn exact_cut(ff: &Ffmpeg, video: &Path, near: f64, threshold: f64) -> Option<f64> {
     let from = (near - 0.5).max(0.0);
-    let o = Command::new(&ff.ffmpeg)
+    let o = ff
+        .command()
         .args([
             "-hide_banner",
             "-nostdin",
@@ -74,20 +166,17 @@ pub fn exact_cut(ff: &Ffmpeg, video: &Path, near: f64, threshold: f64) -> Option
 
 /// Cut times of the picture only (the same 4 fps scene test as `analyze`), for `edit --track`.
 pub fn picture_cuts(ff: &Ffmpeg, video: &Path, threshold: f64) -> Result<Vec<f64>, String> {
-    let o = Command::new(&ff.ffmpeg)
+    let o = ff
+        .command()
         .args(["-hide_banner", "-nostdin"])
         .args(crate::media_gate::input(video)?)
-        .args([
-            "-an",
-            "-vf",
-            &format!("fps=4,select='gt(scene,{threshold})',showinfo"),
-            "-f",
-            "null",
-            "-",
-        ])
+        .args(["-an", "-vf", scene_filter(), "-f", "null", "-"])
         .output()
         .map_err(|e| format!("cannot start FFmpeg: {e}"))?;
-    Ok(parse_cuts(&String::from_utf8_lossy(&o.stderr)))
+    Ok(pick_cuts(
+        &parse_scores(&String::from_utf8_lossy(&o.stderr)),
+        threshold,
+    ))
 }
 
 /// Shot lengths from cuts, and summary numbers: count, mean, shortest, longest, cuts per minute.
@@ -142,7 +231,8 @@ pub fn run(a: Args) -> Envelope {
     let rb = ff.readback(&a.input).ok();
     let hdr = ff.hdr_kind(&a.input);
     // One pass: scene cuts on the picture, loudness and silence on the sound.
-    let o = Command::new(&ff.ffmpeg)
+    let o = ff
+        .command()
         .args(["-hide_banner", "-nostdin"])
         // Refused files stopped at `duration` above; with no input FFmpeg opens nothing.
         .args(crate::media_gate::input(&a.input).unwrap_or_default())
@@ -150,7 +240,7 @@ pub fn run(a: Args) -> Envelope {
             "-vf",
             // Sampled at 4 fps: a crossfade spreads a cut over many frames (0.09 per frame on a scriptvox fade),
             // but between two samples 0.25 s apart it scores about 0.4; a moving shot with no cut stays near 0.08.
-            &format!("fps=4,select='gt(scene,{})',showinfo", a.threshold),
+            scene_filter(),
             "-af",
             // framelog=quiet: only the summary, not a line per 100 ms written in pieces between the showinfo lines.
             "silencedetect=n=-40dB:d=0.5,ebur128=framelog=quiet",
@@ -169,7 +259,7 @@ pub fn run(a: Args) -> Envelope {
             )
         }
     };
-    let (shots, stats) = shot_stats(&parse_cuts(&log), total);
+    let (shots, stats) = shot_stats(&pick_cuts(&parse_scores(&log), a.threshold), total);
     let silence: f64 = log
         .split("silence_duration:")
         .skip(1)
@@ -241,6 +331,33 @@ pub fn run(a: Args) -> Envelope {
         .map(|(s, e)| json!({"start": (s * 100.0).round() / 100.0, "end": (e * 100.0).round() / 100.0}))
         .collect();
     env = env.with("shot_list", json!(shot_list));
+    let mut per_shot = None;
+    if a.shots || a.per_shot {
+        let n = crate::shots::calls(shots.len());
+        if a.plan {
+            env.metrics.insert("vision_calls".into(), json!(n));
+            env.metrics.insert(
+                "vision_frames".into(),
+                json!(shots.len().min(n * crate::shots::BATCH)),
+            );
+            env.metrics.insert(
+                "vision_set".into(),
+                json!(crate::judge::vision_url().is_some()),
+            );
+            env.next = vec!["Nothing was sent. Run the same command without --plan.".into()];
+            return env;
+        }
+        let dir = PathBuf::from("scriptvox-out").join(format!("{stem}.shots"));
+        let (list, findings, sent) = crate::shots::read(&ff, &a.input, &shots, &dir);
+        env.findings.extend(findings);
+        env.metrics.insert("vision_calls".into(), json!(sent));
+        env.metrics.insert(
+            "shots_seen".into(),
+            json!(list.iter().filter(|s| s["type"].is_string()).count()),
+        );
+        env = env.with("shots", json!(list));
+        per_shot = Some(list);
+    }
     if a.beats {
         if !has_audio {
             return fail(Exit::Usage, "the video has no audio track", "Drop --beats.");
@@ -275,8 +392,34 @@ pub fn run(a: Args) -> Envelope {
         };
         env = env.with("beats", beats);
     }
+    if let Some(ask) = &a.song {
+        if !has_audio {
+            return fail(Exit::Usage, "the file has no audio track", "Drop --song.");
+        }
+        match crate::song::report(&ff, &a.input, ask) {
+            Ok((part, findings, loop_file)) => {
+                env.findings.extend(findings);
+                if let Some(f) = loop_file {
+                    env.artifacts
+                        .insert("loop".into(), json!(std::path::absolute(&f).unwrap_or(f)));
+                }
+                env = env.with("song", part);
+            }
+            Err((exit, msg, fix)) => return fail(exit, msg, fix),
+        }
+    }
     if let Some(path) = &a.like {
-        return like(env, &ff, &a, path, &shots, total, has_audio);
+        let list = per_shot.filter(|_| a.per_shot);
+        return like(
+            env,
+            &ff,
+            &a,
+            path,
+            &shots,
+            total,
+            has_audio,
+            list.as_deref(),
+        );
     }
     if a.transcript {
         if !has_audio {
@@ -305,6 +448,7 @@ pub fn run(a: Args) -> Envelope {
 }
 
 /// `--like`: the starter brief. The free rows add the words and the look; without them the measured part still stands.
+#[allow(clippy::too_many_arguments)]
 fn like(
     mut env: Envelope,
     ff: &Ffmpeg,
@@ -313,8 +457,46 @@ fn like(
     shots: &[(f64, f64)],
     total: f64,
     has_audio: bool,
+    per_shot: Option<&[serde_json::Value]>,
 ) -> Envelope {
     use crate::like::{Said, Seen};
+    let styled = a.style || a.concepts.is_some();
+    if let Some(n) = a
+        .concepts
+        .filter(|n| !(crate::like_concepts::MIN..=crate::like_concepts::MAX).contains(n))
+    {
+        return fail(
+            Exit::Usage,
+            format!("--concepts {n}: give 2 or 3"),
+            "For example --concepts 3.",
+        );
+    }
+    // The text row first: a stop for its approval comes before any frame or sound is sent.
+    let budget = match a.concepts {
+        Some(n) => match concept_budget(a, n) {
+            Ok(b) => Some(b),
+            Err(e) if a.plan && e.ok => {
+                let mut e = *e;
+                e.command = "analyze".into();
+                e.metrics.insert("vision_calls_at_most".into(), json!(2));
+                e.metrics
+                    .insert("speech_calls".into(), json!(u8::from(has_audio)));
+                if e.next.is_empty() {
+                    e.next = vec!["Nothing was sent. Run the same command without --plan.".into()];
+                }
+                return e;
+            }
+            Err(e) => return *e,
+        },
+        None => None,
+    };
+    if a.plan && styled {
+        env.metrics.insert("vision_calls_at_most".into(), json!(2));
+        env.metrics
+            .insert("speech_calls".into(), json!(u8::from(has_audio)));
+        env.next = vec!["Nothing was sent. Run the same command without --plan.".into()];
+        return env;
+    }
     let mut warn = |detail: String, fix: &str| {
         env.findings
             .push(json!({"gate": "like", "status": "warn", "detail": detail, "fix": fix}));
@@ -346,6 +528,23 @@ fn like(
             ),
         }
     }
+    let size = ff
+        .shown_size(&a.input)
+        .map_or((1080, 1920), |(w, h)| (u64::from(w), u64::from(h)));
+    let real = ff.frame_rate(&a.input).unwrap_or(30.0);
+    if styled {
+        return style_like(env, ff, a, path, total, &said, (size, real), budget);
+    }
+    if let Some(list) = per_shot {
+        let brief = crate::shots::brief(size, real, list, &said);
+        if !said.is_empty() {
+            warn(
+                "the scripts hold the reference's own words, as a guide to length and tone".into(),
+                "Write your own words before you make the video. Do not publish the reference's script.",
+            );
+        }
+        return write_brief(env, path, &brief, list.len());
+    }
     let spans = crate::like::scenes(shots, &said);
     // One frame per scene, a third of the way in (past a crossfade).
     let dir = Path::new(".scriptvox/analyze");
@@ -374,10 +573,6 @@ fn like(
             );
             Seen::default()
         });
-    let size = ff
-        .shown_size(&a.input)
-        .map_or((1080, 1920), |(w, h)| (u64::from(w), u64::from(h)));
-    let real = ff.frame_rate(&a.input).unwrap_or(30.0);
     let brief = crate::like::brief(size, real, &spans, &said, &seen);
     if !said.is_empty() {
         warn(
@@ -385,7 +580,240 @@ fn like(
             "Write your own words before you make the video. Do not publish the reference's script.",
         );
     }
-    let text = serde_json::to_string_pretty(&brief).unwrap_or_default();
+    write_brief(env, path, &brief, spans.len())
+}
+
+/// The text row's budget for `--concepts n`. With `--plan` the error envelope holds the plan (it is `ok`).
+fn concept_budget(a: &Args, n: usize) -> Result<crate::text_rows::Budget, Box<Envelope>> {
+    let row = crate::text_rows::pick("analyze", a.text_row.as_deref())?;
+    if a.local_only && !row.local() {
+        return Err(Box::new(fail(
+            Exit::Usage,
+            format!(
+                "{}: the text row {} is at {}.",
+                crate::plan::LOCAL_ONLY_STOP,
+                row.name,
+                row.host()
+            ),
+            "Use a text row on this machine with --text-row, or run without --local-only.",
+        )));
+    }
+    let inputs = json!({"reference": crate::store::hash_file(&a.input).unwrap_or_default(),
+        "concepts": n, "topic": a.topic});
+    crate::text_rows::plan(
+        "analyze",
+        row,
+        inputs,
+        crate::like_concepts::MAX_CALLS,
+        crate::like_concepts::PROMPT_CHARS,
+        crate::like_concepts::max_tokens(n),
+        a.max_spend,
+        a.plan,
+    )
+}
+
+/// `--style` and `--concepts`: frames to the vision service, a starter brief with the style fields that pass the
+/// brief's checks, then the concept briefs from the text row.
+#[allow(clippy::too_many_arguments)]
+fn style_like(
+    mut env: Envelope,
+    ff: &Ffmpeg,
+    a: &Args,
+    path: &Path,
+    total: f64,
+    said: &[crate::like::Said],
+    (size, real): ((u64, u64), f64),
+    budget: Option<crate::text_rows::Budget>,
+) -> Envelope {
+    use crate::like_style as st;
+    let dir = Path::new(".scriptvox/analyze");
+    let _ = std::fs::create_dir_all(dir);
+    // Caption size and case are measured from the frames, with no model; the model's words only say where to look.
+    let rgb = st::rgb_frames(ff, &a.input, total, size, dir);
+    let url = match crate::judge::need_vision() {
+        Ok(u) => u,
+        Err((exit, why)) => {
+            let m = st::measure(&rgb, "bottom", None);
+            let (style, missing) = st::measured_only(&m);
+            let report = json!({"measured": st::measured_report(&m), "missing": missing});
+            // The concepts need the model's style: nothing is written.
+            if a.concepts.is_some() {
+                return fail(
+                    exit,
+                    why,
+                    "Set your vision service, or drop --concepts. The measured caption fields are in `style`.",
+                )
+                .with("style", report);
+            }
+            // --style: a brief with the measured fields (they need no model), as plain --like writes one.
+            let spans = st::spans(&[total / 2.0], total, &style.parts);
+            let check = dir.join("style-check.json");
+            let brief = match st::brief(size, real, total, &spans, said, &style, &check) {
+                Ok((b, _)) => b,
+                Err(e) => {
+                    return fail(
+                        Exit::Error,
+                        format!("the starter brief is not valid: {e}"),
+                        "Report this: the style brief must always load.",
+                    )
+                }
+            };
+            env.findings.push(json!({"gate": "like", "status": "warn",
+                "detail": format!("{why}: the brief has only the measured caption fields; `style.missing` lists the rest"),
+                "fix": "Set SCRIPTVOX_VISION_URL to your vision service and run again without --local-only, or set the missing fields yourself."}));
+            if !said.is_empty() {
+                env.findings.push(json!({"gate": "like", "status": "warn",
+                    "detail": "the scripts hold the reference's own words, as a guide to length and tone",
+                    "fix": "Write your own words before you make the video. Do not publish the reference's script."}));
+            }
+            return write_brief(env.with("style", report), path, &brief, 1);
+        }
+    };
+    let at = st::times(total);
+    let frames: Result<Vec<Vec<u8>>, String> = at
+        .iter()
+        .enumerate()
+        .map(|(i, t)| crate::judge::grab(ff, &a.input, *t, 512, &dir.join(format!("style{i}.jpg"))))
+        .collect();
+    let frames = match frames {
+        Ok(f) => f,
+        Err(e) => {
+            return fail(
+                Exit::Error,
+                format!("no frames: {e}"),
+                "Check the video with `scriptvox check`.",
+            )
+        }
+    };
+    let body = st::request(&crate::judge::vision_model(), &at, &frames);
+    let mut calls = 0;
+    let mut once = || {
+        calls += 1;
+        crate::judge::ask(&url, &body)
+            .map_err(|e| e.1)
+            .and_then(|t| st::parse(&t, at.len()))
+    };
+    let style = once().or_else(|_| once());
+    env.metrics.insert("vision_calls".into(), json!(calls));
+    let mut style =
+        match style {
+            Ok(s) => s,
+            Err(e) => return fail(
+                Exit::ProviderRetryable,
+                format!("the vision service gave no usable style answer, asked twice: {e}"),
+                "Run again, or set SCRIPTVOX_VISION_MODEL to a model that reads several pictures.",
+            ),
+        };
+    let m = st::measure(&rgb, &style.caption_at, Some(&style.captions));
+    st::apply(&m, &mut style);
+    let spans = st::spans(&at, total, &style.parts);
+    let check = dir.join("style-check.json");
+    let (brief, dropped) = match st::brief(size, real, total, &spans, said, &style, &check) {
+        Ok(x) => x,
+        Err(e) => {
+            return fail(
+                Exit::Error,
+                format!("the starter brief is not valid: {e}"),
+                "Report this: the style brief must always load.",
+            )
+        }
+    };
+    for d in dropped {
+        env.findings.push(json!({"gate": "like", "status": "warn",
+            "detail": format!("left out, the brief refuses it: {d}"),
+            "fix": "Keep it out, or change the brief so it fits (a card takes the middle and the top)."}));
+    }
+    if !said.is_empty() {
+        env.findings.push(json!({"gate": "like", "status": "warn",
+            "detail": "the scripts hold the reference's own words, as a guide to length and tone",
+            "fix": "Write your own words before you make the video. Do not publish the reference's script."}));
+    }
+    let mut report = st::report(&style, &spans);
+    report["measured"] = st::measured_report(&m);
+    env = env.with("style", report.clone());
+    let (Some(n), Some(mut budget)) = (a.concepts, budget) else {
+        return write_brief(env, path, &brief, spans.len());
+    };
+    // No file before the concepts are valid, so a failed run can be run again as it is.
+    let user = crate::like_concepts::prompt(&report, &brief, n, a.topic.as_deref());
+    let max = crate::like_concepts::max_tokens(n);
+    let mut fault = String::new();
+    let mut built = None;
+    for _ in 0..crate::like_concepts::MAX_CALLS {
+        let ask = if fault.is_empty() {
+            user.clone()
+        } else {
+            format!("{user}\n\nYour last answer was not valid: {fault}. Answer again with the JSON object only.")
+        };
+        let answer = match budget.chat(crate::like_concepts::SYSTEM, &ask, max) {
+            Ok(t) => t,
+            Err((exit, m, fix)) => return Envelope::fail("analyze", exit, m, Some(fix)),
+        };
+        match crate::like_concepts::build(&answer, &brief, n, &check) {
+            Ok(b) => {
+                built = Some(b);
+                break;
+            }
+            Err(e) => fault = e.chars().take(600).collect(),
+        }
+    }
+    env.metrics.insert("text_calls".into(), json!(budget.calls));
+    env.metrics.insert("cost_usd".into(), json!(budget.spent));
+    env.plan_id = budget.row.paid().then(|| budget.plan_id.clone());
+    let Some(built) = built else {
+        let mut e = Envelope::fail_code(
+            "analyze",
+            Exit::Error,
+            "SVX_WRITE_INVALID",
+            format!(
+                "the text row {} gave no valid concepts in {} answers: {fault}",
+                budget.row.name, budget.calls
+            ),
+            Some("No file was written. Run the same command again, or use a larger model with --text-row.".into()),
+        );
+        e.metrics = env.metrics;
+        return e;
+    };
+    env = write_brief(env, path, &brief, spans.len());
+    if !env.ok {
+        return env;
+    }
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("brief");
+    let mut list = vec![];
+    for (k, (b, mut info)) in built.into_iter().enumerate() {
+        let f = path.with_file_name(format!("{stem}.concept{}.json", k + 1));
+        if let Err(e) = std::fs::write(
+            &f,
+            serde_json::to_string_pretty(&b).unwrap_or_default() + "\n",
+        ) {
+            return fail(
+                Exit::Error,
+                format!("{}: {e}", f.display()),
+                "Give a --like path in a folder you can write.",
+            );
+        }
+        info["n"] = json!(k + 1);
+        info["brief"] = json!(std::path::absolute(&f).unwrap_or(f));
+        list.push(info);
+    }
+    env.metrics.insert("concepts".into(), json!(list.len()));
+    env.findings.push(json!({"gate": "claims", "status": "warn",
+        "detail": "the concepts are written by the text row from what it knows: their facts are not checked",
+        "fix": "Read each script before you make it, or use `scriptvox research` for checked facts."}));
+    env.next = vec![
+        "Pick one concept by its angle, hook and cost, then: scriptvox make --brief <its brief> --detach --json".into(),
+    ];
+    env.with("concepts", json!(list))
+}
+
+/// Writes the starter brief and names it.
+fn write_brief(
+    mut env: Envelope,
+    path: &Path,
+    brief: &serde_json::Value,
+    scenes: usize,
+) -> Envelope {
+    let text = serde_json::to_string_pretty(brief).unwrap_or_default();
     if let Err(e) = std::fs::write(path, text + "\n") {
         return fail(
             Exit::Error,
@@ -397,7 +825,7 @@ fn like(
         "brief".into(),
         json!(std::path::absolute(path).unwrap_or(path.to_path_buf())),
     );
-    env.metrics.insert("scenes".into(), json!(spans.len()));
+    env.metrics.insert("scenes".into(), json!(scenes));
     env.next = vec![format!("scriptvox plan --brief {} --json", path.display())];
     env
 }
@@ -449,17 +877,8 @@ pub fn transcribe_speakers(
             "Run `scriptvox setup speech-local`, or drop this step. `scriptvox providers` lists what this install has.",
         )));
     };
-    // 16 kHz mono WAV keeps the upload small (about 1.9 MB a minute).
     let dir = Path::new(".scriptvox/analyze");
-    let _ = std::fs::create_dir_all(dir);
-    // Keyed on the content, not the path: a video made again at the same path must be heard again.
-    let key = crate::store::hash_file(input).unwrap_or_else(|_| {
-        blake3::hash(input.to_string_lossy().as_bytes())
-            .to_hex()
-            .to_string()
-    })[..12]
-        .to_string();
-    let wav = dir.join(format!("{key}.wav"));
+    let (wav, key) = source_wav(ff, input)?;
     let hint = terms.map(|t| t.hint()).unwrap_or_default();
     // The hint, the speakers and the language change what the row gives, so each has its own job record. With none of
     // them the old name stays valid.
@@ -471,20 +890,6 @@ pub fn transcribe_speakers(
             .to_hex()[..12]
             .to_string()
     };
-    let args: Vec<String> = vec![
-        "-i".into(),
-        input.display().to_string(),
-        "-vn".into(),
-        "-ac".into(),
-        "1".into(),
-        "-ar".into(),
-        "16000".into(),
-        "-c:a".into(),
-        "pcm_s16le".into(),
-        wav.display().to_string(),
-    ];
-    ff.run(Path::new("."), &args, None)
-        .map_err(|e| Box::new(fail(Exit::Error, e, "Check the video's audio.")))?;
     crate::opentts::stt_gate(&row, &wav)
         .map_err(|m| Box::new(crate::plan::approval_fail("analyze", m)))?;
     let long = std::fs::metadata(&wav).is_ok_and(|m| m.len() > WINDOW_BYTES);
@@ -546,9 +951,57 @@ pub fn transcribe_speakers(
     });
     let pace = (words as f64 / speech.max(1.0) * 60.0).round();
     Ok((
-        json!({"language": v["language"], "text": v["text"], "words": words, "sentences": sentences(&all), "file": doc, "term_fixes": term_fixes}),
+        json!({"language": v["language"], "text": v["text"], "words": words, "sentences": sentences(&all), "file": doc, "term_fixes": term_fixes, "row": row.name, "reads_well": row.reads_well}),
         pace,
     ))
+}
+
+/// The source's sound as a 16 kHz mono WAV (small to send: about 1.9 MB a minute), and its key.
+fn source_wav(ff: &Ffmpeg, input: &Path) -> Result<(PathBuf, String), Box<Envelope>> {
+    let dir = Path::new(".scriptvox/analyze");
+    let _ = std::fs::create_dir_all(dir);
+    // Keyed on the content, not the path: a video made again at the same path must be heard again.
+    let key = crate::store::hash_file(input).unwrap_or_else(|_| {
+        blake3::hash(input.to_string_lossy().as_bytes())
+            .to_hex()
+            .to_string()
+    })[..12]
+        .to_string();
+    let wav = dir.join(format!("{key}.wav"));
+    let args: Vec<String> = vec![
+        "-i".into(),
+        input.display().to_string(),
+        "-vn".into(),
+        "-ac".into(),
+        "1".into(),
+        "-ar".into(),
+        "16000".into(),
+        "-c:a".into(),
+        "pcm_s16le".into(),
+        wav.display().to_string(),
+    ];
+    ff.run(Path::new("."), &args, None)
+        .map_err(|e| Box::new(fail(Exit::Error, e, "Check the video's audio.")))?;
+    Ok((wav, key))
+}
+
+/// The plan of the speech to text of a source, before it runs (`dub --to`): the row, the plan id that `stt_gate`
+/// checks, and the price ($0 on a free row).
+pub fn speech_plan(
+    ff: &Ffmpeg,
+    input: &Path,
+    speakers: bool,
+) -> Result<(String, String, f64), Box<Envelope>> {
+    let Some(row) = crate::opentts::stt_row(speakers) else {
+        return Err(Box::new(fail(
+            Exit::NeedsInput,
+            NO_STT,
+            "Run `scriptvox setup speech-local`, or drop this step. `scriptvox providers` lists what this install has.",
+        )));
+    };
+    let (wav, _) = source_wav(ff, input)?;
+    let (id, _, cost) = crate::opentts::stt_plan(&row, &wav);
+    Ok((row.name, id, cost))
 }
 
 /// Above this a WAV goes in windows. A request holds it as text, a third larger.
@@ -758,6 +1211,38 @@ pub fn sentences(words: &[serde_json::Value]) -> Vec<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cut beside calm shots counts; scores that stay high on both sides (a shot of constant change) do not; two
+    /// samples of one dissolve are one cut.
+    #[test]
+    fn a_cut_is_a_peak_and_constant_change_is_not() {
+        let at = |v: &[f64]| {
+            v.iter()
+                .enumerate()
+                .map(|(i, s)| (i as f64 * 0.25, *s))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            pick_cuts(&at(&[0.02, 0.03, 0.02, 0.9, 0.02, 0.03, 0.02]), 0.25),
+            vec![0.75]
+        );
+        assert!(pick_cuts(&at(&[0.6, 0.7, 0.6, 0.8, 0.7, 0.6, 0.7]), 0.25).is_empty());
+        // Calm, then a cut into noise: one side is calm, so it counts.
+        assert_eq!(
+            pick_cuts(
+                &at(&[0.02, 0.03, 0.02, 0.9, 0.6, 0.7, 0.6, 0.7, 0.6, 0.7]),
+                0.25
+            ),
+            vec![0.75]
+        );
+        // A dissolve over two samples.
+        assert_eq!(
+            pick_cuts(&at(&[0.02, 0.02, 0.02, 0.4, 0.45, 0.02, 0.02, 0.02]), 0.25),
+            vec![1.0]
+        );
+        let log = "[Parsed_metadata_2 @ 0x1] frame:3    pts:3      pts_time:0.75\n[Parsed_metadata_2 @ 0x1] lavfi.scene_score=0.912000\n";
+        assert_eq!(parse_scores(log), vec![(0.75, 0.912)]);
+    }
 
     #[test]
     fn a_split_number_is_whole_again() {

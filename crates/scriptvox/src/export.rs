@@ -21,7 +21,7 @@ pub struct Args {
     pub formats: Vec<String>,
     /// Also write the captions and cards alone on a transparent frame.
     pub overlay: bool,
-    /// Also write the video as an editor's timeline: fcpxml, otio, or both.
+    /// Also write the video as an editor's timeline: fcpxml, otio, edl, capcut, or more than one.
     pub timeline: Vec<String>,
     /// Also write the sound parts as WAVs: narration.wav and music.wav (a run only).
     pub stems: bool,
@@ -32,6 +32,8 @@ pub struct Args {
     pub use_system: bool,
     /// `--cover-prompt`: a cover made by an image row (G116). None: the export is what it was.
     pub cover: Option<Cover>,
+    /// `--bundle`: a folder or a `.zip` that opens from any computer (docs/specs/export-bundle.md).
+    pub bundle: Option<PathBuf>,
 }
 
 /// A cover picture to make, with the money flags of the command line: the same ones `generate` takes.
@@ -139,6 +141,11 @@ fn made_cover(c: &Cover, aspect: &str, out: &Path) -> Result<MadeCover, Box<Enve
         max_spend: c.max_spend,
         plan_only: c.plan_only,
         idempotency_key: c.idempotency_key.clone(),
+        song: None,
+        generated: false,
+        own: false,
+        consent: None,
+        test_pattern: false,
         seed: None,
         last_image: None,
     });
@@ -562,7 +569,36 @@ pub fn gif_args(video: &Path, out: &Path) -> Vec<String> {
     .collect()
 }
 
-pub fn run(a: Args) -> Envelope {
+pub fn run(mut a: Args) -> Envelope {
+    let Some(b) = a.bundle.take() else {
+        return folder(a);
+    };
+    if a.dir.is_some() {
+        return fail(
+            Exit::Usage,
+            "--bundle and --dir both name the folder",
+            "Keep one of the two.",
+        );
+    }
+    let (dir, zip) = crate::bundle::folder_of(&b);
+    // The bundle lists and zips every file of its folder: one with other files in it would carry them along.
+    if std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some()) {
+        return fail(
+            Exit::Usage,
+            format!("{} is not empty", dir.display()),
+            "Give a new folder for --bundle, or remove the old one.",
+        );
+    }
+    a.dir = Some(dir.clone());
+    let run = a.run.clone();
+    let env = folder(a);
+    if !env.ok {
+        return env;
+    }
+    crate::bundle::finish(env, &run, &dir, zip.then_some(b.as_path()))
+}
+
+fn folder(a: Args) -> Envelope {
     if let Some(bad) = a.formats.iter().find(|f| !FORMATS.contains(&f.as_str())) {
         return fail(
             Exit::Usage,
@@ -620,15 +656,15 @@ pub fn run(a: Args) -> Envelope {
     if let Some(bad) = a
         .timeline
         .iter()
-        .find(|t| !matches!(t.as_str(), "fcpxml" | "otio"))
+        .find(|t| !matches!(t.as_str(), "fcpxml" | "otio" | "edl" | "capcut"))
     {
         return fail(
             Exit::Usage,
             format!("unknown timeline \"{bad}\""),
-            "Use fcpxml (Final Cut Pro, DaVinci Resolve), otio (OpenTimelineIO: Kdenlive, Resolve), or both.",
+            "Use fcpxml (Final Cut Pro, DaVinci Resolve), otio (OpenTimelineIO: Kdenlive, Resolve), edl (CMX 3600, older editors), capcut (a CapCut draft folder), or more than one.",
         );
     }
-    if a.stems && !dir.join("voice.wav").is_file() {
+    if a.stems && voice_file(&dir).is_none() {
         return fail(
             Exit::Usage,
             format!("{} has no narration file to give as a stem", a.run),
@@ -1104,6 +1140,39 @@ pub fn run(a: Args) -> Envelope {
         "made_with": format!("scriptvox {}", env!("CARGO_PKG_VERSION")),
         "sources": sources,
     });
+    let mut meta = meta;
+    // Element packs the run used: name, licence, source, author (data only).
+    if receipt["packs"].is_array() {
+        meta["packs"] = receipt["packs"].clone();
+    }
+    // `write --posts <run>`: the model's texts, held to the limits on record, take the place of the plain ones. The
+    // YouTube entry is the one `publish youtube` reads: the Shorts text for a tall or square video.
+    let posts = read(&dir.join("posts.json"));
+    if file.is_none() && posts["posts"].is_object() {
+        let tall = matches!(req["aspect"].as_str(), Some("9:16" | "1:1" | "4:5"));
+        let yt = &posts["posts"][if tall { "youtube-shorts" } else { "youtube" }];
+        if let Some(t) = yt["title"].as_str() {
+            meta["platforms"]["youtube"]["title"] = json!(t);
+        }
+        if let Some(d) = yt["description"].as_str() {
+            // The chapter lines stay when they fit YouTube's 5,000 characters.
+            let marks = if youtube_chapters_ok(&ch, secs) {
+                ch.iter()
+                    .map(|(t, n)| format!("{} {n}", clock(*t)))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                String::new()
+            };
+            let with = format!("{d}\n\n{marks}");
+            let keep = !marks.is_empty() && with.chars().count() <= 5000;
+            meta["platforms"]["youtube"]["description"] =
+                json!(if keep { with } else { d.to_string() });
+            meta["platforms"]["youtube"]["chapters_in_description"] = json!(keep);
+        }
+        meta["posts"] = posts["posts"].clone();
+        let _ = copy(&dir.join("posts.json"), "posts.json");
+    }
     let meta_path = out.join("metadata.json");
     if let Err(e) = std::fs::write(
         &meta_path,
@@ -1205,6 +1274,15 @@ fn ai_parts(parts: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+/// The narration as it went into the mix (from 0): `voice_fit.wav` when `make` changed its pace, else `voice.wav`,
+/// else the `voice.mp3` an online voice leaves when nothing converted it.
+fn voice_file(dir: &Path) -> Option<PathBuf> {
+    ["voice_fit.wav", "voice.wav", "voice.mp3"]
+        .iter()
+        .map(|f| dir.join(f))
+        .find(|p| p.is_file())
+}
+
 /// `--stems` and `--timeline` (G053): the narration and music as 48 kHz WAVs of the video's length, and the timelines
 /// that point at them, the picture cut at its shot changes.
 #[allow(clippy::type_complexity)]
@@ -1218,7 +1296,9 @@ fn timeline_files(
     secs: f64,
 ) -> Result<(Vec<(String, PathBuf)>, Vec<(String, PathBuf)>), String> {
     let mut stems: Vec<(String, PathBuf)> = Vec::new();
-    if a.stems {
+    // A CapCut draft puts the voice and music on their own tracks, so a run gives its stems with it.
+    let capcut = a.timeline.iter().any(|t| t == "capcut");
+    if a.stems || (capcut && voice_file(dir).is_some()) {
         // The bed as it went into the mix, before its level and ducking: the editor sets those.
         let bed = Some(dir.join("bed.wav"))
             .filter(|p| p.is_file())
@@ -1229,10 +1309,7 @@ fn timeline_files(
                     .map(PathBuf::from)
                     .filter(|p| p.is_file())
             });
-        for (name, src, looped) in [
-            ("narration", Some(dir.join("voice.wav")), false),
-            ("music", bed, true),
-        ] {
+        for (name, src, looped) in [("narration", voice_file(dir), false), ("music", bed, true)] {
             let Some(src) = src else { continue };
             let to = out.join(format!("{name}.wav"));
             let mut args: Vec<String> = vec![];
@@ -1284,15 +1361,31 @@ fn timeline_files(
         })
         .collect();
     let name = &a.run;
+    // The chapters are markers (G192). A video file with no run has none.
+    let words: Vec<crate::captions::Word> = std::fs::read_to_string(dir.join("words.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let marks = chapters(req, &words);
     for t in &a.timeline {
+        if t == "capcut" {
+            let p = capcut_draft(ff, a, dir, out, mp4, fps, &shots, &stems)?;
+            files.push(("timeline_capcut".into(), p));
+            continue;
+        }
         let (file, text) = if t == "fcpxml" {
             let size = ff.shown_size(mp4).unwrap_or((1080, 1920));
             (
                 "timeline.fcpxml",
-                crate::timeline::fcpxml(name, mp4, size, fps, &shots, &sounds),
+                crate::timeline::fcpxml(name, mp4, size, fps, &shots, &sounds, &marks),
+            )
+        } else if t == "edl" {
+            (
+                "timeline.edl",
+                crate::timeline::edl(name, mp4, fps, &shots, &sounds, &marks),
             )
         } else {
-            let v = crate::timeline::otio(name, mp4, fps, &shots, &sounds);
+            let v = crate::timeline::otio(name, mp4, fps, &shots, &sounds, &marks);
             (
                 "timeline.otio",
                 serde_json::to_string_pretty(&v).unwrap_or_default(),
@@ -1303,6 +1396,96 @@ fn timeline_files(
         files.push((format!("timeline_{t}"), p));
     }
     Ok((stems, files))
+}
+
+/// `--timeline capcut`: the folder `capcut-<run>` with `draft_content.json`, `draft_meta_info.json` and the media in
+/// `Resources` (hard links when the disk allows, else copies). The captions are the run's own SRT cues.
+#[allow(clippy::too_many_arguments)]
+fn capcut_draft(
+    ff: &Ffmpeg,
+    a: &Args,
+    dir: &Path,
+    out: &Path,
+    mp4: &Path,
+    fps: u32,
+    shots: &[(u64, u64)],
+    stems: &[(String, PathBuf)],
+) -> Result<PathBuf, String> {
+    let name: String = a
+        .run
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let fold =
+        std::path::absolute(out.join(format!("capcut-{name}"))).map_err(|e| e.to_string())?;
+    let res = fold.join("Resources");
+    std::fs::create_dir_all(&res).map_err(|e| format!("{}: {e}", res.display()))?;
+    let put = |src: &Path, file: &str| -> Result<(), String> {
+        let to = res.join(file);
+        let _ = std::fs::remove_file(&to);
+        std::fs::hard_link(src, &to)
+            .or_else(|_| std::fs::copy(src, &to).map(|_| ()))
+            .map_err(|e| format!("{}: {e}", to.display()))
+    };
+    put(mp4, "video.mp4")?;
+    let mut sounds = vec![];
+    for (k, p) in stems {
+        let file = p
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        put(p, &file)?;
+        sounds.push((k.trim_start_matches("stem_").to_string(), file));
+    }
+    let sounds: Vec<(&str, &str)> = sounds
+        .iter()
+        .map(|(n, f)| (n.as_str(), f.as_str()))
+        .collect();
+    let cues: Vec<(f64, f64, String)> = std::fs::read_to_string(dir.join("captions.srt"))
+        .map(|t| crate::review::cues(&t))
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|c| {
+            Some((
+                c["start"].as_f64()?,
+                c["end"].as_f64()?,
+                c["text"].as_str()?.replace('\n', " "),
+            ))
+        })
+        .collect();
+    // The run's time (its receipt), not the copy's, so the same run gives the same draft; 0 for a plain file.
+    let made_us = std::fs::metadata(dir.join("receipt.json"))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_micros() as i64);
+    let size = ff.shown_size(mp4).unwrap_or((1080, 1920));
+    let (content, meta) = crate::timeline::capcut(
+        &a.run,
+        size,
+        fps,
+        "video.mp4",
+        shots,
+        &sounds,
+        &cues,
+        &fold.to_string_lossy(),
+        made_us,
+    );
+    for (file, v) in [
+        ("draft_content.json", content),
+        ("draft_meta_info.json", meta),
+    ] {
+        let p = fold.join(file);
+        std::fs::write(&p, v.to_string()).map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    Ok(fold)
 }
 
 /// Video bitrate in kbit/s for a file of at most `mb` MB over `secs` seconds, with 128 kbit/s of sound and 3 percent

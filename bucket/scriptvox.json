@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "description": "Command-line tool that makes a narrated, captioned video from a script",
+  "description": "An agent-first video tool: your AI agent makes and edits the whole video, you only say what you need.",
   "homepage": "https://github.com/scriptvox/scriptvox",
   "license": "Apache-2.0",
   "architecture": {

@@ -28,7 +28,7 @@ V=$(grep -m1 '^version' "$ROOT/Cargo.toml" | cut -d'"' -f2)
 REPO=$(grep -m1 '^repository' "$ROOT/Cargo.toml" | cut -d'"' -f2)
 BASE=${SCRIPTVOX_BASE_URL:-$REPO/releases/download/v$V}
 BASE=${BASE%/}
-DESC="Command-line tool that makes a narrated, captioned video from a script"
+DESC="An agent-first video tool: your AI agent makes and edits the whole video, you only say what you need."
 LIN="scriptvox-$V-x86_64-unknown-linux-musl"
 WIN="scriptvox-$V-x86_64-pc-windows-gnullvm"
 MARM="scriptvox-$V-aarch64-apple-darwin"
@@ -161,7 +161,7 @@ cat > "$OUT/chocolatey/scriptvox.nuspec" <<EOF
     <bugTrackerUrl>$REPO/issues</bugTrackerUrl>
     <tags>scriptvox video captions narration cli</tags>
     <summary>$DESC</summary>
-    <description>ScriptVox is a command-line tool that makes a narrated and captioned MP4 from a script. It is one binary. At first use it downloads a pinned FFmpeg build into the data folder of the user and checks its sha256. \`scriptvox uninstall --purge\` removes that folder.</description>
+    <description>An agent-first video tool: your AI agent makes and edits the whole video, you only say what you need. ScriptVox makes a narrated and captioned MP4 from a script. It is one binary. At first use it downloads a pinned FFmpeg build into the data folder of the user and checks its sha256. \`scriptvox uninstall --purge\` removes that folder.</description>
   </metadata>
   <files>
     <file src="tools\\**" target="tools" />

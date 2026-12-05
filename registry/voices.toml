@@ -167,6 +167,1364 @@ timing = "exact"
 terms = "unofficial, personal or non-commercial, may break"
 commercial = false
 
+# Chinese, Japanese, Korean, Italian, Russian, Turkish and Hindi (docs/specs/languages-cjk.md). Ids from the live voice list,
+# 2 Dec 2026, each one spoke there. ru-RU-DmitryNeural and both vi-VN voices sent no audio that day: no row.
+[[voice]]
+engine = "edge"
+id = "zh-CN-YunxiNeural"
+lang = "zh"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "zh-CN-XiaoxiaoNeural"
+lang = "zh"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ja-JP-KeitaNeural"
+lang = "ja"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ja-JP-NanamiNeural"
+lang = "ja"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ko-KR-InJoonNeural"
+lang = "ko"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ko-KR-SunHiNeural"
+lang = "ko"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "it-IT-DiegoNeural"
+lang = "it"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "it-IT-ElsaNeural"
+lang = "it"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ru-RU-SvetlanaNeural"
+lang = "ru"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "tr-TR-AhmetNeural"
+lang = "tr"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "tr-TR-EmelNeural"
+lang = "tr"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "hi-IN-MadhurNeural"
+lang = "hi"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "hi-IN-SwaraNeural"
+lang = "hi"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+# 56 more languages (docs/specs/languages-more.md). Ids from the live voice list of 3 Dec 2026; each one spoke a
+# short text with word events that day. da-DK-ChristelNeural and el-GR-AthinaNeural sent no audio (three tries, twice):
+# no row. Thai, Lao, Khmer and Myanmar are left out (no spaces between words), and Inuktitut (edge-tts refuses its ids).
+[[voice]]
+engine = "edge"
+id = "af-ZA-WillemNeural"
+lang = "af"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "af-ZA-AdriNeural"
+lang = "af"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "am-ET-AmehaNeural"
+lang = "am"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "am-ET-MekdesNeural"
+lang = "am"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "az-AZ-BabekNeural"
+lang = "az"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "az-AZ-BanuNeural"
+lang = "az"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "bg-BG-BorislavNeural"
+lang = "bg"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "bg-BG-KalinaNeural"
+lang = "bg"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "bn-BD-PradeepNeural"
+lang = "bn"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "bn-BD-NabanitaNeural"
+lang = "bn"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "bs-BA-GoranNeural"
+lang = "bs"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "bs-BA-VesnaNeural"
+lang = "bs"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ca-ES-EnricNeural"
+lang = "ca"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ca-ES-JoanaNeural"
+lang = "ca"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "cs-CZ-AntoninNeural"
+lang = "cs"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "cs-CZ-VlastaNeural"
+lang = "cs"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "cy-GB-AledNeural"
+lang = "cy"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "cy-GB-NiaNeural"
+lang = "cy"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "da-DK-JeppeNeural"
+lang = "da"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "el-GR-NestorasNeural"
+lang = "el"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "et-EE-KertNeural"
+lang = "et"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "et-EE-AnuNeural"
+lang = "et"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "fa-IR-FaridNeural"
+lang = "fa"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "fa-IR-DilaraNeural"
+lang = "fa"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "fi-FI-HarriNeural"
+lang = "fi"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "fi-FI-NooraNeural"
+lang = "fi"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "fil-PH-AngeloNeural"
+lang = "fil"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "fil-PH-BlessicaNeural"
+lang = "fil"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ga-IE-ColmNeural"
+lang = "ga"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ga-IE-OrlaNeural"
+lang = "ga"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "gl-ES-RoiNeural"
+lang = "gl"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "gl-ES-SabelaNeural"
+lang = "gl"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "gu-IN-NiranjanNeural"
+lang = "gu"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "gu-IN-DhwaniNeural"
+lang = "gu"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "he-IL-AvriNeural"
+lang = "he"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "he-IL-HilaNeural"
+lang = "he"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "hr-HR-SreckoNeural"
+lang = "hr"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "hr-HR-GabrijelaNeural"
+lang = "hr"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "hu-HU-TamasNeural"
+lang = "hu"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "hu-HU-NoemiNeural"
+lang = "hu"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "is-IS-GunnarNeural"
+lang = "is"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "is-IS-GudrunNeural"
+lang = "is"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "jv-ID-DimasNeural"
+lang = "jv"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "jv-ID-SitiNeural"
+lang = "jv"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ka-GE-GiorgiNeural"
+lang = "ka"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ka-GE-EkaNeural"
+lang = "ka"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "kk-KZ-DauletNeural"
+lang = "kk"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "kk-KZ-AigulNeural"
+lang = "kk"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "kn-IN-GaganNeural"
+lang = "kn"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "kn-IN-SapnaNeural"
+lang = "kn"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "lt-LT-LeonasNeural"
+lang = "lt"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "lt-LT-OnaNeural"
+lang = "lt"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "lv-LV-NilsNeural"
+lang = "lv"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "lv-LV-EveritaNeural"
+lang = "lv"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "mk-MK-AleksandarNeural"
+lang = "mk"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "mk-MK-MarijaNeural"
+lang = "mk"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ml-IN-MidhunNeural"
+lang = "ml"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ml-IN-SobhanaNeural"
+lang = "ml"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "mn-MN-BataaNeural"
+lang = "mn"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "mn-MN-YesuiNeural"
+lang = "mn"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "mr-IN-ManoharNeural"
+lang = "mr"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "mr-IN-AarohiNeural"
+lang = "mr"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ms-MY-OsmanNeural"
+lang = "ms"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ms-MY-YasminNeural"
+lang = "ms"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "mt-MT-JosephNeural"
+lang = "mt"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "mt-MT-GraceNeural"
+lang = "mt"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "nb-NO-FinnNeural"
+lang = "nb"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "nb-NO-PernilleNeural"
+lang = "nb"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ne-NP-SagarNeural"
+lang = "ne"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ne-NP-HemkalaNeural"
+lang = "ne"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "nl-NL-MaartenNeural"
+lang = "nl"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "nl-NL-FennaNeural"
+lang = "nl"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "pl-PL-MarekNeural"
+lang = "pl"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "pl-PL-ZofiaNeural"
+lang = "pl"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ps-AF-GulNawazNeural"
+lang = "ps"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ps-AF-LatifaNeural"
+lang = "ps"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ro-RO-EmilNeural"
+lang = "ro"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ro-RO-AlinaNeural"
+lang = "ro"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "si-LK-SameeraNeural"
+lang = "si"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "si-LK-ThiliniNeural"
+lang = "si"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "sk-SK-LukasNeural"
+lang = "sk"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "sk-SK-ViktoriaNeural"
+lang = "sk"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "sl-SI-RokNeural"
+lang = "sl"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "sl-SI-PetraNeural"
+lang = "sl"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "so-SO-MuuseNeural"
+lang = "so"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "so-SO-UbaxNeural"
+lang = "so"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "sq-AL-IlirNeural"
+lang = "sq"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "sq-AL-AnilaNeural"
+lang = "sq"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "sr-RS-NicholasNeural"
+lang = "sr"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "sr-RS-SophieNeural"
+lang = "sr"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "su-ID-JajangNeural"
+lang = "su"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "su-ID-TutiNeural"
+lang = "su"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "sv-SE-MattiasNeural"
+lang = "sv"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "sv-SE-SofieNeural"
+lang = "sv"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "sw-KE-RafikiNeural"
+lang = "sw"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "sw-KE-ZuriNeural"
+lang = "sw"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ta-IN-ValluvarNeural"
+lang = "ta"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ta-IN-PallaviNeural"
+lang = "ta"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "te-IN-MohanNeural"
+lang = "te"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "te-IN-ShrutiNeural"
+lang = "te"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "uk-UA-OstapNeural"
+lang = "uk"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "uk-UA-PolinaNeural"
+lang = "uk"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ur-PK-AsadNeural"
+lang = "ur"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "ur-PK-UzmaNeural"
+lang = "ur"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "uz-UZ-SardorNeural"
+lang = "uz"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "uz-UZ-MadinaNeural"
+lang = "uz"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "vi-VN-NamMinhNeural"
+lang = "vi"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "vi-VN-HoaiMyNeural"
+lang = "vi"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "zu-ZA-ThembaNeural"
+lang = "zu"
+gender = "male"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
+[[voice]]
+engine = "edge"
+id = "zu-ZA-ThandoNeural"
+lang = "zu"
+gender = "female"
+network = true
+cost = "free"
+timing = "exact"
+terms = "unofficial, personal or non-commercial, may break"
+commercial = false
+
 [[voice]]
 engine = "elevenlabs"
 id = "21m00Tcm4TlvDq8ikWAM"
@@ -338,6 +1696,30 @@ commercial = true
 engine = "none"
 id = "no-voice"
 lang = "es,fr,de,pt,id"
+gender = "no voice: text on screen at reading pace, with music if the brief has it"
+network = false
+cost = "free"
+timing = "reading pace"
+terms = "no voice is made"
+commercial = true
+
+# No voice in the languages of docs/specs/languages-cjk.md: its own row, so the other lists stay as they were.
+[[voice]]
+engine = "none"
+id = "no-voice"
+lang = "zh,ja,ko,it,ru,tr,hi"
+gender = "no voice: text on screen at reading pace, with music if the brief has it"
+network = false
+cost = "free"
+timing = "reading pace"
+terms = "no voice is made"
+commercial = true
+
+# No voice in the languages of docs/specs/languages-more.md: its own row, so the other lists stay as they were.
+[[voice]]
+engine = "none"
+id = "no-voice"
+lang = "af,am,az,bg,bn,bs,ca,cs,cy,da,el,et,fa,fi,fil,ga,gl,gu,he,hr,hu,is,jv,ka,kk,kn,lt,lv,mk,ml,mn,mr,ms,mt,nb,ne,nl,pl,ps,ro,si,sk,sl,so,sq,sr,su,sv,sw,ta,te,uk,ur,uz,vi,zu"
 gender = "no voice: text on screen at reading pace, with music if the brief has it"
 network = false
 cost = "free"

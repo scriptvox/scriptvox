@@ -349,9 +349,9 @@ mod tests {
         let (ev, marks) = made(&c, false, &words);
         let marks = marks.unwrap();
         assert_eq!((ev.len(), marks.len()), (1, 1));
-        // From the word (1.0 s) to the end of the title's own event (2.5 s), over the text (layer 3), in the accent.
+        // From the word (1.0 s) to the end of the title's own event (6.0 s), over the text (layer 3), in the accent.
         assert!(
-            marks[0].starts_with("Dialogue: 3,0:00:01.00,0:00:02.50,Card,,0,0,0,,{\\an7\\pos("),
+            marks[0].starts_with("Dialogue: 3,0:00:01.00,0:00:06.00,Card,,0,0,0,,{\\an7\\pos("),
             "{}",
             marks[0]
         );
@@ -489,12 +489,12 @@ mod tests {
         // A word of the script that is not there: the scene's check names it.
         let c = title(serde_json::json!({"part": "hand", "on": "never"}));
         assert!(c.on_problem("Step by step.").unwrap().contains("never"));
-        // The word comes after the title has gone (2.5 s): the render stops and gives the times.
+        // The word comes after the title has gone (6.0 s): the render stops and gives the times.
         let c = title(serde_json::json!({"part": "hand", "on": "late"}));
-        let e = made(&c, false, &said(&[("Step", 0.0), ("late", 4.0)]))
+        let e = made(&c, false, &said(&[("Step", 0.0), ("late", 6.2)]))
             .1
             .unwrap_err();
-        assert!(e.contains("4.0 s") && e.contains("0.0 to 2.5 s"), "{e}");
+        assert!(e.contains("6.2 s") && e.contains("0.0 to 6.0 s"), "{e}");
         // A ring over a line break: refused; an underline is drawn once per line.
         let long = "Simple is better than complex and flat is better than nested every single time";
         let quote = |style: &str| {

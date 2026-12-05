@@ -1,6 +1,6 @@
 [package]
 name = "scriptvox"
-description = "Agent-first CLI that turns a script and your clips into a narrated, captioned, self-checked video"
+description = "An agent-first video tool: your AI agent makes and edits the whole video, you only say what you need."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -34,6 +34,10 @@ toml = { version = "0.9", default-features = false, features = ["parse", "serde"
 unicode-normalization = "0.1.26"
 # The OS random source, the same on every platform (OAuth verifier and state). Already in the tree through rand_core.
 getrandom = "0.3"
+
+# PR_SET_PDEATHSIG: an FFmpeg child dies with ScriptVox. Already in the tree (getrandom, wait-timeout and others).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 assert_cmd = "2"

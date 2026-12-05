@@ -111,6 +111,15 @@ fn cards_of_one_scene_take_turns_in_english_and_arabic() {
     assert_eq!(frames.len(), 3, "{v}");
     let kinds: Vec<&str> = frames.iter().map(|f| f["card"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["title", "stat", "list"]);
+    // Gate `card_shown`: each card stays drawn until its end in cards.json.
+    let (_, v) = run(p, &ff, &["check", &id]);
+    let f = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["gate"] == "card_shown")
+        .unwrap_or_else(|| panic!("no card_shown: {v}"));
+    assert_eq!(f["status"], "pass", "{f}");
     // Arabic: `at` from the scene's start for the second card; the first has no times.
     let (_, ass, rows) = made(
         p,
@@ -221,5 +230,45 @@ fn plan_and_make_refuse_with_the_scene_and_the_card() {
             .unwrap()
             .contains("earlier `on` word"),
         "{v}"
+    );
+}
+
+/// 2 Dec 2026 eval: a title card left the picture 2.5 s after it came in, with no `hold` and with `hold: 5.3`,
+/// though `cards.json` said it stayed. The frame near the card's end in `cards.json` still has the title.
+#[test]
+fn a_title_stays_on_screen_until_its_end_in_cards_json() {
+    let Some(ff) = ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    let (id, _, rows) = made(
+        p,
+        &ff,
+        r#"{"tts": "none", "aspect": "16:9", "scenes": [
+        {"script": "Roofs and roads are hard, so rain runs fast into the drains, and then the streets in the city flood.",
+         "card": {"kind": "title", "text": "HARD GROUND FLOODS"}}]}"#,
+    );
+    let (start, end) = (
+        rows[0]["start"].as_f64().unwrap(),
+        rows[0]["end"].as_f64().unwrap(),
+    );
+    assert!(end - start > 4.0, "{rows:?}");
+    let video = p.join(format!("scriptvox-out/{id}.mp4"));
+    let (w, h) = (1920, 1080);
+    // White text pixels in the title's band (centre, 42 percent height), away from the captions at the bottom.
+    let lit = |t: f64| {
+        let px = frame(&ff, &video, t, (w, h));
+        (h * 36 / 100..h * 48 / 100)
+            .flat_map(|y| (w / 4..w * 3 / 4).map(move |x| y * w + x))
+            .filter(|&i| px[i][..3].iter().all(|&c| c > 220))
+            .count()
+    };
+    let early = lit(start + 1.5);
+    assert!(early > 500, "no title at its start: {early} lit pixels");
+    let late = lit(end - 0.5);
+    assert!(
+        late * 2 > early,
+        "the title left before its end in cards.json: {late} lit pixels at {:.1} s, {early} at {:.1} s",
+        end - 0.5,
+        start + 1.5
     );
 }

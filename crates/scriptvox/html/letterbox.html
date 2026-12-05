@@ -1,0 +1,11 @@
+.b{position:absolute;left:0;right:0;background:#000;height:0}.top{top:0}.bot{bottom:0}
+.t{position:absolute;left:0;right:0;text-align:center;font-weight:700;font-size:3.6vmin;letter-spacing:.3em;text-transform:uppercase;opacity:0;transform:translateY(-50%)}
+</style></head><body><div class="b top" id="a"></div><div class="b bot" id="b"></div><div class="t" id="t"></div><script>
+/*BOOT*/
+// Black bars slide in to the `ratio` (2.39 by default); each bar is at most 30 percent of the height. `title` sits in the top bar.
+document.getElementById("t").textContent = D.title || "";
+const ratio = Number(D.ratio ?? 2.39);
+onFrame((t) => { const H = innerHeight, W = innerWidth, bar = Math.max(0, Math.min((H - W / ratio) / 2, H * 0.3)), k = ease(t / 0.7);
+  for (const id of ["a", "b"]) document.getElementById(id).style.height = `${bar * k}px`;
+  const e = document.getElementById("t"); e.style.top = `${bar / 2}px`; e.style.opacity = ease((t - 0.7) / 0.5); });
+</script></body></html>

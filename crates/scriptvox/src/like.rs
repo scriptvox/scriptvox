@@ -147,7 +147,7 @@ pub fn request(model: &str, frames: &[Vec<u8>]) -> Value {
     }
     content.push(json!({"type": "text", "text": format!(
         "These {} frames come from one video, one per scene, in time order. We want a new video with the same style \
-         and new content. Reply with JSON. `look`: the colour grade, one of natural, warm, cool, film, punchy, mono. \
+         and new content. Reply with JSON. `look`: the colour grade, one of natural, warm, cool, film, punchy, mono, sketch, lineart. \
          `captions`: `pop` for big captions of 1 to 3 words, `karaoke` for one or two lines of smaller text, `none` \
          when no captions show. `prompts`: for each scene a video prompt of 15 to 30 words for the same kind of shot: \
          the subject type, action, framing, camera move, light and style. Describe only what the frame shows: add \
@@ -163,7 +163,7 @@ pub fn request(model: &str, frames: &[Vec<u8>]) -> Value {
         "response_format": {"type": "json_schema", "json_schema": {"name": "style", "schema": {
             "type": "object",
             "properties": {
-                "look": {"type": "string", "enum": ["natural", "warm", "cool", "film", "punchy", "mono"]},
+                "look": {"type": "string", "enum": ["natural", "warm", "cool", "film", "punchy", "mono", "sketch", "lineart"]},
                 "captions": {"type": "string", "enum": ["pop", "karaoke", "none"]},
                 "prompts": {"type": "array", "items": {"type": "string"}, "minItems": frames.len(), "maxItems": frames.len()}
             },

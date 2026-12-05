@@ -1,0 +1,8 @@
+.lt{position:absolute;bottom:34vh;inset-inline-start:6vw;display:flex;flex-direction:column;align-items:flex-start;gap:.8vmin}
+.lt .a{background:var(--accent);height:1vmin;width:0;border-radius:.5vmin}.lt .n{font-weight:800;font-size:6.4vmin}.lt .r{font-weight:600;font-size:4vmin;opacity:.9}
+</style></head><body><div class="lt sh"><div class="a" id="a"></div><div class="n" id="n"></div><div class="r" id="r"></div></div><script>
+/*BOOT*/
+document.getElementById("n").textContent = D.name || ""; document.getElementById("r").textContent = D.role || "";
+const dx = RTL ? 1 : -1;
+onFrame((t) => { document.getElementById("a").style.width = `${ease(t / 0.45) * 22}vmin`; for (const [id, at] of [["n", 0.15], ["r", 0.35]]) { const k = ease((t - at) / 0.45), e = document.getElementById(id); e.style.opacity = k; e.style.transform = `translateX(${dx * (1 - k) * 6}vmin)`; } });
+</script></body></html>

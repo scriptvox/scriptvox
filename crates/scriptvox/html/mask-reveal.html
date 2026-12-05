@@ -1,0 +1,7 @@
+.m{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:0 8vw;text-align:center;font-weight:800;font-size:10vmin;line-height:1.1}
+.m .u{position:absolute;height:1.2vmin;background:var(--accent);bottom:38vh;inset-inline-start:8vw;width:0;border-radius:.6vmin}
+</style></head><body><div class="m sh"><div id="t"></div><div class="u" id="u"></div></div><script>
+/*BOOT*/
+document.getElementById("t").textContent = D.text || "";
+onFrame((t) => { const k = ease(t / 0.9); const cut = (1 - k) * 100; document.getElementById("t").style.clipPath = RTL ? `inset(0 0 0 ${cut}%)` : `inset(0 ${cut}% 0 0)`; document.getElementById("u").style.width = `${ease((t - 0.6) / 0.6) * 84}vw`; });
+</script></body></html>

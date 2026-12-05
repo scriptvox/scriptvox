@@ -1,4 +1,21 @@
 # Python packages of the worker and plugins, from their uv.lock files. Licence as PyPI states it. Regenerate with scripts/python-licences.py.
+browser	greenlet	3.5.6	MIT AND PSF-2.0
+browser	playwright	1.65.2	Apache-2.0
+depth	flatbuffers	25.12.19	Apache Software License
+depth	numpy	2.5.5	BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
+depth	onnxruntime	1.32.0	MIT License
+depth	opencv-python-headless	4.14.0.94	Apache Software License
+depth	packaging	26.4	Apache-2.0 OR BSD-2-Clause
+depth	protobuf	7.36.2	3-Clause BSD License
+faces	flatbuffers	25.12.19	Apache Software License
+faces	ml-dtypes	0.7.0	Apache-2.0
+faces	numpy	2.5.5	BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
+faces	onnx	1.23.2	Apache-2.0
+faces	onnxruntime	1.32.0	MIT License
+faces	opencv-python-headless	4.14.0.94	Apache Software License
+faces	packaging	26.3	Apache-2.0 OR BSD-2-Clause
+faces	protobuf	7.36.2	3-Clause BSD License
+faces	typing-extensions	4.16.0	PSF-2.0
 kokoro	attrs	26.1.0	MIT
 kokoro	cloudpickle	3.1.2	BSD License
 kokoro	dlinfo	2.0.0	MIT
@@ -12,6 +29,116 @@ kokoro	packaging	26.3	Apache-2.0 OR BSD-2-Clause
 kokoro	phonemizer	3.4.0	GNU General Public License v3 or later (GPLv3+)
 kokoro	protobuf	7.36.2	3-Clause BSD License
 kokoro	typing-extensions	4.16.0	PSF-2.0
+mms	certifi	2026.11.20	Mozilla Public License 2.0 (MPL 2.0)
+mms	charset-normalizer	3.5.3	MIT
+mms	colorama	0.4.6	BSD License
+mms	filelock	4.3.2	MIT
+mms	fsspec	2026.9.0	BSD-3-Clause
+mms	hf-xet	1.8.0	Apache-2.0
+mms	huggingface-hub	0.36.2	Apache Software License
+mms	idna	3.20	BSD-3-Clause
+mms	jinja2	3.1.6	BSD License
+mms	markupsafe	3.0.4	BSD-3-Clause
+mms	mpmath	1.3.0	BSD License
+mms	networkx	3.7	BSD-3-Clause
+mms	numpy	2.5.5	BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
+mms	packaging	26.4	Apache-2.0 OR BSD-2-Clause
+mms	pyyaml	6.0.4	MIT License
+mms	regex	2026.12.2	Apache-2.0 AND CNRI-Python
+mms	requests	2.34.2	Apache Software License
+mms	safetensors	0.8.0	Apache Software License
+mms	setuptools	84.2.1	MIT
+mms	sympy	1.14.0	BSD License
+mms	tokenizers	0.22.2	Apache Software License
+mms	torch	2.9.1	BSD-3-Clause
+mms	torch	2.9.1+cpu	BSD-3-Clause
+mms	tqdm	4.70.1	MPL-2.0 AND MIT
+mms	transformers	4.57.3	Apache Software License
+mms	typing-extensions	4.16.0	PSF-2.0
+mms	urllib3	2.8.0	MIT
+mms	uroman	1.3.1.1	Apache Software License
+presenter	audioop-lts	0.2.2	PSF-2.0
+presenter	audioread	3.1.0	MIT
+presenter	certifi	2026.11.20	Mozilla Public License 2.0 (MPL 2.0)
+presenter	cffi	2.1.1	MIT-0
+presenter	charset-normalizer	3.5.3	MIT
+presenter	cloudpickle	3.1.3	BSD-3-Clause
+presenter	colorama	0.4.6	BSD License
+presenter	contourpy	1.3.3	BSD License
+presenter	cycler	0.12.1	BSD License
+presenter	decorator	5.3.2	BSD-2-Clause
+presenter	facexlib	0.3.0	Apache Software License
+presenter	filelock	4.3.2	MIT
+presenter	filterpy	2.0.0	MIT License
+presenter	fonttools	4.69.1	MIT
+presenter	fsspec	2026.9.0	BSD-3-Clause
+presenter	idna	3.20	BSD-3-Clause
+presenter	imageio	2.36.1	BSD License
+presenter	imageio-ffmpeg	0.5.1	BSD License
+presenter	jinja2	3.1.6	BSD License
+presenter	joblib	1.6.0	BSD-3-Clause
+presenter	kiwisolver	1.5.1	BSD License
+presenter	kornia	0.7.3	Apache Software License
+presenter	kornia-rs	0.2.0	Apache Software License
+presenter	lazy-loader	0.6	BSD-3-Clause
+presenter	librosa	0.10.2.post1	ISC License (ISCL)
+presenter	llvmlite	0.43.0	BSD
+presenter	markupsafe	3.0.4	BSD-3-Clause
+presenter	matplotlib	3.11.2	Python Software Foundation License
+presenter	mpmath	1.3.0	BSD License
+presenter	msgpack	1.2.4	Apache-2.0
+presenter	narwhals	2.30.0	MIT
+presenter	networkx	3.7	BSD-3-Clause
+presenter	numba	0.60.0	BSD License
+presenter	numpy	1.26.4	BSD License
+presenter	opencv-python	4.11.0.86	Apache Software License
+presenter	opencv-python-headless	4.10.0.84	Apache Software License
+presenter	packaging	26.4	Apache-2.0 OR BSD-2-Clause
+presenter	pillow	13.0.0	MIT-CMU
+presenter	platformdirs	4.14.9	MIT
+presenter	pooch	1.9.0	BSD-3-Clause
+presenter	pycparser	3.12	BSD-3-Clause
+presenter	pydub	0.25.1	MIT License
+presenter	pyparsing	3.3.3	MIT
+presenter	python-dateutil	4.0.0	BSD-3-Clause
+presenter	pyyaml	6.0.2	MIT License
+presenter	requests	2.34.2	Apache Software License
+presenter	safetensors	0.4.5	Apache Software License
+presenter	scikit-image	0.24.0	BSD License
+presenter	scikit-learn	1.9.1	BSD-3-Clause
+presenter	scipy	1.14.1	BSD License
+presenter	setuptools	75.8.0	MIT License
+presenter	soundfile	0.14.0	BSD License
+presenter	soxr	1.2.0	LGPL-2.1-or-later
+presenter	standard-aifc	3.13.0	Python Software Foundation License
+presenter	standard-chunk	3.13.0	Python Software Foundation License
+presenter	standard-sunau	3.13.0	Python Software Foundation License
+presenter	sympy	1.14.0	BSD License
+presenter	threadpoolctl	3.8.0	BSD-3-Clause
+presenter	tifffile	2026.3.3	BSD-3-Clause
+presenter	torch	2.9.1	BSD-3-Clause
+presenter	torch	2.9.1+cpu	BSD-3-Clause
+presenter	torchvision	0.24.1	BSD
+presenter	torchvision	0.24.1	BSD
+presenter	torchvision	0.24.1+cpu	BSD
+presenter	torchvision	0.24.1+d801a34	BSD
+presenter	tqdm	4.67.1	MIT License / Mozilla Public License 2.0 (MPL 2.0)
+presenter	typing-extensions	4.16.0	PSF-2.0
+presenter	tzdata	2026.6	Apache-2.0
+presenter	urllib3	2.8.0	MIT
+presenter	yacs	0.1.8	Apache Software License
+upscale	filelock	4.3.2	MIT
+upscale	fsspec	2026.9.0	BSD-3-Clause
+upscale	jinja2	3.1.6	BSD License
+upscale	markupsafe	3.0.4	BSD-3-Clause
+upscale	mpmath	1.3.0	BSD License
+upscale	networkx	3.7	BSD-3-Clause
+upscale	numpy	2.5.5	BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0
+upscale	setuptools	84.2.1	MIT
+upscale	sympy	1.14.0	BSD License
+upscale	torch	2.9.1	BSD-3-Clause
+upscale	torch	2.9.1+cpu	BSD-3-Clause
+upscale	typing-extensions	4.16.0	PSF-2.0
 whisper	anyio	4.16.0	MIT
 whisper	av	15.1.0	BSD-3-Clause
 whisper	click	8.5.0	BSD-3-Clause
@@ -51,6 +178,7 @@ worker	multidict	7.2.1	Apache-2.0
 worker	packaging	26.3	Apache-2.0 OR BSD-2-Clause
 worker	pluggy	1.7.0	MIT License
 worker	propcache	0.5.4	Apache-2.0
+worker	pyarud	1.0.0	MIT
 worker	pygments	2.21.0	BSD-2-Clause
 worker	pytest	9.2.0	MIT
 worker	tabulate	0.10.0	MIT

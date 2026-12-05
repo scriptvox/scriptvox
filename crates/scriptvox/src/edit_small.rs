@@ -239,7 +239,7 @@ pub fn loop_plan(n: Option<u32>, to: Option<f64>, total: f64) -> Result<(u32, f6
 fn log(ff: &Ffmpeg, args: &[&str]) -> Result<String, String> {
     let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     let args = crate::media_gate::guard(Path::new(""), &args)?;
-    Command::new(&ff.ffmpeg)
+    ff.command()
         .args(["-hide_banner", "-nostdin"])
         .args(&args)
         .output()
@@ -547,7 +547,7 @@ pub fn step(a: &Args) -> Step {
 }
 
 /// The answer: the file, its measured length and size, and the `av_drift` gate.
-fn result(
+pub(crate) fn result(
     ff: &Ffmpeg,
     out: &Path,
     before: f64,

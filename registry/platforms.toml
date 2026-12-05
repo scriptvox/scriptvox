@@ -2,6 +2,8 @@
 # `source` says where each figure comes from. "official" is the platform's own page. "secondary" is third-party guides
 # that quote the platform; the platform's own page could not be read on that date, so check it before a paid campaign.
 # A limit nobody could read is left out, and `check --platform` says it did not check it.
+# `title_max` and `description_max` (characters, for `write --posts`) come from `text_url`, read on `text_read`. The
+# Instagram and TikTok help pages could not be read on 2 Dec 2026, so their text limits are left out.
 
 [[platform]]
 name = "youtube-shorts"
@@ -12,6 +14,10 @@ read = "2026-11-10"
 source = "official"
 url = "https://support.google.com/youtube/answer/15424877"
 note = "Up to three minutes, square or vertical. A wider frame is not a Short. No published screen zones were found."
+title_max = 100
+description_max = 5000
+text_url = "https://support.google.com/youtube/answer/57404"
+text_read = "2026-12-02"
 
 [[platform]]
 name = "youtube"
@@ -21,6 +27,10 @@ read = "2026-11-10"
 source = "official"
 url = "https://support.google.com/youtube/answer/15424877"
 note = "A 16:9 video stays long form. No length limit was read."
+title_max = 100
+description_max = 5000
+text_url = "https://support.google.com/youtube/answer/57404"
+text_read = "2026-12-02"
 
 [[platform]]
 name = "instagram-reels"

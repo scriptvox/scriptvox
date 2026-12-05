@@ -55,10 +55,17 @@ pub fn scenes_from_script(script: &str) -> Vec<Scene> {
             card: None,
             cards: None,
             camera: None,
+            motion: None,
             inset: None,
             overlay: None,
+            html: None,
+            html_data: None,
+            look: None,
+            look_area: None,
+            presenter: None,
             voice: None,
             transition: None,
+            note: None,
         })
         .collect()
 }

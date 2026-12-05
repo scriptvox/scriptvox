@@ -1,0 +1,22 @@
+.ln{position:absolute;background:rgba(255,255,255,.35);border-radius:.4vmin}.fl{position:absolute;background:var(--accent);border-radius:.4vmin}
+.d{position:absolute;width:3.6vmin;height:3.6vmin;margin:-1.8vmin 0 0 -1.8vmin;border-radius:50%;background:#fff;border:.7vmin solid var(--accent);box-sizing:border-box}
+.e{position:absolute;opacity:0;max-width:60vw}.e .w{font-weight:800;font-size:4.6vmin;color:var(--accent)}.e .t{font-weight:700;font-size:4.4vmin}
+</style></head><body><div class="ln" id="ln"></div><div class="fl" id="fl"></div><div id="box"></div><script>
+/*BOOT*/
+// A timeline of up to 6 `items` ({when, what}, or plain text): a line draws, and each step lights up as the line
+// reaches it. Down the frame on a tall frame, across on a wide one.
+const items = (D.items || []).slice(0, 6).map((x) => (typeof x === "object" && x ? x : { what: x }));
+const box = document.getElementById("box");
+const rows = items.map((x) => { const d = el("div", "d"), e = el("div", "e sh"); if (x.when != null) e.append(el("div", "w", x.when)); e.append(el("div", "t", x.what ?? "")); box.append(d, e); return [d, e]; });
+const per = Number(D.each ?? 0.5);
+onFrame((t) => { const W = innerWidth, H = innerHeight, tall = H > W, n = Math.max(rows.length, 1);
+  const a = tall ? [W * 0.16, H * 0.14] : [W * 0.08, H * 0.42], b = tall ? [W * 0.16, H * 0.62] : [W * 0.92, H * 0.42];
+  const at = (i) => (n === 1 ? 0.5 : i / (n - 1)), pt = (f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  const span = per * Math.max(n - 1, 1), len = clamp((t - 0.2) / span), s = Math.round(Math.min(W, H) * 0.008);
+  const bar = (id, f) => Object.assign(document.getElementById(id).style, tall ? { left: `${a[0] - s / 2}px`, top: `${a[1]}px`, width: `${s}px`, height: `${(b[1] - a[1]) * f}px` } : { left: `${a[0]}px`, top: `${a[1] - s / 2}px`, height: `${s}px`, width: `${(b[0] - a[0]) * f}px` });
+  bar("ln", ease(t / 0.3)); bar("fl", len);
+  rows.forEach(([d, e], i) => { const p = pt(at(i)), reach = 0.2 + at(i) * span, k = ease((t - reach) / 0.3), on = t >= reach;
+    Object.assign(d.style, { left: `${p[0]}px`, top: `${p[1]}px`, transform: `scale(${on ? 1 : 0.6})`, opacity: ease(t / 0.3) });
+    Object.assign(e.style, tall ? { left: `${p[0] + W * 0.06}px`, top: `${p[1]}px`, transform: `translate(${(1 - k) * 3}vmin,-50%)` } : { left: `${p[0]}px`, top: `${p[1] + (i % 2 ? -H * 0.05 : H * 0.05)}px`, transform: `translate(-50%,${i % 2 ? "-100%" : "0"})` });
+    e.style.opacity = on ? k : 0; }); });
+</script></body></html>

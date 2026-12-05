@@ -1,0 +1,14 @@
+.c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3vmin}
+.w{position:relative;width:50vmin;height:50vmin;display:flex;align-items:center;justify-content:center}
+svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}.fg{stroke:var(--accent);stroke-linecap:round}.bg{stroke:rgba(255,255,255,.18)}
+.n{font-weight:900;font-size:26vmin;font-variant-numeric:tabular-nums}.l{font-weight:700;font-size:5.5vmin;max-width:84vw;text-align:center}
+</style></head><body><div class="c sh"><div class="w"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="44" fill="none" stroke-width="5"/><circle id="fg" class="fg" cx="50" cy="50" r="44" fill="none" stroke-width="5" stroke-dasharray="276.5" stroke-dashoffset="0"/></svg><div class="n" id="n"></div></div><div class="l" id="l"></div></div><script>
+/*BOOT*/
+// From `from` (1 to 10) down to 1, one number each `each` seconds, then the `end` text (or 0).
+const from = Math.max(1, Math.min(10, Math.round(Number(D.from ?? 3)))), each = Number(D.each ?? 1);
+document.getElementById("l").textContent = D.label || "";
+onFrame((t) => { const i = Math.floor(t / each), k = (t % each) / each, n = document.getElementById("n");
+  n.textContent = i < from ? num(from - i) : D.end || num(0);
+  n.style.transform = `scale(${1 + 0.35 * Math.pow(1 - clamp(k / 0.3), 3)})`;
+  document.getElementById("fg").setAttribute("stroke-dashoffset", String(i < from ? 276.5 * k : 276.5)); });
+</script></body></html>

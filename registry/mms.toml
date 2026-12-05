@@ -1,0 +1,1027 @@
+# Meta MMS-TTS voices: one opt-in local model a language (`scriptvox setup voice-mms --lang <code>`,
+# docs/specs/voice-mms.md). Weights CC BY-NC 4.0 (data on the voice rows). Each model is pinned by its Hugging Face
+# revision and the sha256 of its 5 files: model.safetensors by the LFS sha256 Hugging Face publishes, the small files
+# by the sha256 of a download on 3 Dec 2026; all checked again at install.
+# `words_per_s`: words of `sample` over the seconds the model spoke it, 3 Dec 2026, on the CPU, seed 0.
+# `sample`: UDHR article 1 (OHCHR translations, UDHR in XML, github.com/eric-muller/udhr at e6a1b6f) or, where that
+# has no text, FLORES-200 dev line 40 (CC BY-SA 4.0). Only languages that passed the speak check are here.
+
+[[lang]]
+code = "ha"
+id = "hau"
+names = "hausa|harshen hausa"
+script = "Latin"
+revision = "f0eb02aa37f7259f35349da63cafe0556cf93e3d"
+words_per_s = 2.07
+sample = "Su dai ’yan-adam, ana haifuwarsu ne duka ’yantattu, kuma kowannensu na da mutunci da hakkoki daidai da na kowa. Suna da hankali da tunani, saboda haka duk abin da za su aikata wa juna, ya kamata su yi shi a cikin ’yan-uwanci."
+sample_source = "UDHR article 1 (udhr_hau_NG)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "336d47b61b0b20c0a29bd76b7e25ac423b48bce4483c37f50308140df2626567" },
+  { name = "model.safetensors", size = 145224440, sha256 = "8a68b8c658853a92fd50eca25fcfd76d069616052f99aa84719c5e40c133249d" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "4f1fb0d57b85d32ae624d33babc8b7505b714cf4dc5ec70d2bd2c8d0854ffcc1" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "12e47c65bf0f93c56ae0f207288d57f24dbc0a253dec58b7d71a40762a739cbf" },
+  { name = "vocab.json", size = 374, sha256 = "5abb858d4b0f2641becb611a4d016437fb1d630a8d09c0256856117ff31bc6ba" },
+]
+
+[[lang]]
+code = "yo"
+id = "yor"
+names = "yoruba|yorùbá|èdè yorùbá"
+script = "Latin"
+revision = "d359e06b481cb5402e2e4215475b90c07a3f12e2"
+words_per_s = 3.33
+sample = "Gbogbo ènìyàn ni a bí ní òmìnira; iyì àti ẹ̀tọ́ kọ̀ọ̀kan sì dọ́gba. Wọ́n ní ẹ̀bùn ti làákàyè àti ti ẹ̀rí‐ọkàn, ó sì yẹ kí wọn ó máa hùwà sí ara wọn gẹ́gẹ́ bí ọmọ ìyá."
+sample_source = "UDHR article 1 (udhr_yor)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "d0378ee0c78342b0e6ccaa43a2c7d93949ca93cd6e74ea5ede0937533c8d9b2a" },
+  { name = "model.safetensors", size = 145231352, sha256 = "aa4e892d1d4feecec41e60757a116de8beac58517a042849340861cfb17043c5" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "25adc57f7cc2f274c334e8c34eedc222737b5e6ea436d4b6fcf37a00c70d5111" },
+  { name = "vocab.json", size = 488, sha256 = "2f95ef547f1aec1cabb7afd18c4a991c6dd4d504211fb86e5cca02decec996cf" },
+]
+
+[[lang]]
+code = "rw"
+id = "kin"
+names = "kinyarwanda|ikinyarwanda"
+script = "Latin"
+revision = "71d00a03419b9bfd203a6bfa4d6bc565cbe3c4e0"
+words_per_s = 1.97
+sample = "Abantu bose bavuka aliko bakwiye agaciro no kwubahwa kimwe. Bose bavukana ubwenge n'umutima, bagomba kugilirana kivandimwe."
+sample_source = "UDHR article 1 (udhr_kin)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "d76f3cad35e24a6d10f9d65d833555b7ab8020d8fa8d30eb5d70070ef15ae315" },
+  { name = "model.safetensors", size = 145232120, sha256 = "33ac99db4e303d9e520eb970f6d795f245713fabaa6002140a418e576e5e650b" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "006837e2029daa237b43a815e3f65fce133b89e772ea22607aa968231fd840c1" },
+  { name = "vocab.json", size = 482, sha256 = "619c23bba52aac89acfbfddf99b4772d7d6673b0ea6254da494296946e318ce5" },
+]
+
+[[lang]]
+code = "lg"
+id = "lug"
+names = "luganda|ganda"
+script = "Latin"
+revision = "7da897bc70b025a01bbbc5a7651b8b5e1325239d"
+words_per_s = 1.41
+sample = "Abantu bazaalibwa nga balina eddembe n'obuyinza ebyenkanankana, batondebwa nga balina amagezi era nga basobola okwawula ekirungi n'ekibi bwebatyo, buli omu agwana okuyisa munne nga muganda we."
+sample_source = "UDHR article 1 (udhr_lug)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "d9c05fd8e591caecc52ada25cda9a06153c9b8202798be08b77c77b78f434c4e" },
+  { name = "model.safetensors", size = 145221368, sha256 = "760896990d813e3da9e134c3ce760d9f9a5e949c818afe19e2a123b852a448b2" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "7289fac663e2135fa428ee6b28b50568a6e0470844047a9427bd8c005eed0b4e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "f1989c8e09b0c85490b9021b4c905fb180742646b25a9249f3d7cd72cd4c9cad" },
+  { name = "vocab.json", size = 324, sha256 = "9055e1b2409457f2d9ad4fb23c2d9d88a2b9f190ba3784ee49b03d34867d6519" },
+]
+
+[[lang]]
+code = "sn"
+id = "sna"
+names = "shona|chishona"
+script = "Latin"
+revision = "129b8ba61c8dbce8daaeb1a134e2cb45c29870ad"
+words_per_s = 1.48
+sample = "Vanhu vese vanoberekwa vakasununguka uyewo vakaenzana pahunhu nekodzero dzavo. Vanhu vese vanechipo chokufunga nekuziva chakaipa nechakanaka saka vanofanira kubatana nomweya wohusahwira."
+sample_source = "UDHR article 1 (udhr_sna)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "4e3a23d341661741470558cfb428a36a1b0524659cb7f2f0314e1af9f61e613d" },
+  { name = "model.safetensors", size = 145223672, sha256 = "b5260f7ee0fcf240fdebe2b2d09c517c472eaaba568fbb8a2dda06b9c2eb5e1c" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "f74b6f7d378b65236cfdb197a02f3ce2f44696f39a4b24a6e930a6fa73446d39" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "3baf7478c4f22bae3b203942329f175c372b5d0130ff397fb8145be586cec1f0" },
+  { name = "vocab.json", size = 357, sha256 = "2a401e954ce427799a84bb2950955bd7497cfaec5e719a245caf892220aeb527" },
+]
+
+[[lang]]
+code = "ny"
+id = "nya"
+names = "chichewa|chewa|nyanja"
+script = "Latin"
+revision = "bd19fd2c0facbd46412426a262ca6f04af74e32c"
+words_per_s = 1.42
+sample = "Anthu onse amabadwa aufulu ndiponso ofanana mu ulemu ndi ufulu wao. Iwowa ndi wodalitsidwa ndi mphamvu zoganiza ndi chikumbumtima ndipo achitirane wina ndi mnzake mwaubale."
+sample_source = "UDHR article 1 (udhr_nya_chechewa)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "8695749d49be938a0d4cd233a9a22f554064de7cae6c41cf48f0317bd4b86686" },
+  { name = "model.safetensors", size = 145228280, sha256 = "961c7c280547a63abf631167897c09f153bd8c8adaa8fe6eb5bb7db0409007c9" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "e1fce461b5aafcc14f3f51f5e02a12586af180ce67643d4c3a9cd56e3c0b67a2" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "247ac766f59a49553654a88855cac987e582fdcbae81f54d62daff740465b6e0" },
+  { name = "vocab.json", size = 423, sha256 = "5fcecb994a765745ae04303d150807d53b5d80a4e6177dab8f189a27c648ae32" },
+]
+
+[[lang]]
+code = "ts"
+id = "tso"
+names = "tsonga|xitsonga"
+script = "Latin"
+revision = "4eee11614c5a79417a5f41309af5398ae39ace2b"
+words_per_s = 2.32
+sample = "Vanhu hin'kwavu va psaliwili na va khululekìle, funthsi va fana hi lisima ni tinfaneno. Và psaliwili ni nyiko ya ku pimisa ni ku yehleketa; hi kolahu, va fanela ku hanya hi moya wa umbìlu ni unghani."
+sample_source = "UDHR article 1 (udhr_tso_MZ)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "d9c05fd8e591caecc52ada25cda9a06153c9b8202798be08b77c77b78f434c4e" },
+  { name = "model.safetensors", size = 145221368, sha256 = "79509b0959ae9b57d81d665ce59df5b496ce64983ffe1697b29e42dd1ff60894" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "070b605d0ff4cac4e51fb7820daa059bc6d47d874d3d6d50866ff1559920ec49" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "99141b84f2a66ce0692ceec487ce3d8772c3be7e3c0d697c1d61255b6bc22799" },
+  { name = "vocab.json", size = 323, sha256 = "2f26db8509f0fdbcb6a6b67c38ae59a770ad658850ef4ddd93593b726e7e74a3" },
+]
+
+[[lang]]
+code = "ee"
+id = "ewe"
+names = "ewe|eʋegbe"
+script = "Latin"
+revision = "601388056e80f1ea403a7785507145ae03444f01"
+words_per_s = 1.86
+sample = "Wodzi amegbetɔwo katã ablɔɖeviwoe eye wodzena bubu kple gomekpɔkpɔ sɔsɔe. Susu kple dzitsinya le wo dometɔ ɖesiaɖe si eyata wodze be woanɔ anyi le ɖekawɔwɔ blibo me."
+sample_source = "UDHR article 1 (udhr_ewe)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "2819b9bd6c999e3d8a22b96ef384f1f51d608d212209154ae074e0df5b120cba" },
+  { name = "model.safetensors", size = 145237496, sha256 = "f950c4b15301f533cfa1de230eb21ec7305a5ecd2f7e987a23e8c928e90d3a9c" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "648c701c164904bfe7f8fa5f15bf88b267843fff043d3fd3183c1056e8a41e39" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "09ddae5cf9f508a088c9fa6cf3befda3842577228b0159f348bcd00677516713" },
+  { name = "vocab.json", size = 579, sha256 = "d86589b520c06eb18e0b5f3e4a092c2541e0928c102f3b723210356dc1b6c24b" },
+]
+
+[[lang]]
+code = "ki"
+id = "kik"
+names = "kikuyu|gĩkũyũ"
+script = "Latin"
+revision = "063336ad2feb161690834f94d3a2b53ccdb06c91"
+words_per_s = 1.89
+sample = "Kĩbindi nokiaheaga ciana mwerekera wa mabuku marĩa cigwetha na cithome rĩrĩa ciathiĩ library."
+sample_source = "FLORES-200 dev line 40 (kik_Latn)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "a839ed88c844508ef86d4eb46265ee3bc446fbddae7a9db5371b77a56f67dea9" },
+  { name = "model.safetensors", size = 145226744, sha256 = "aa054360c2eed927c711e28b537eab54349cd2e77560db0b1fc2d11af7cd5dc5" },
+  { name = "special_tokens_map.json", size = 48, sha256 = "90d301fcef54de0f8db33ebe4cc5539c7e46071199a0c0660fa96823ee448450" },
+  { name = "tokenizer_config.json", size = 288, sha256 = "29653f95def78f7c36ea4310c4f9c11851595a41b975bd1585c4f4eeaaf974fe" },
+  { name = "vocab.json", size = 403, sha256 = "e85a9d43294be8dd29bb3bb1a023083f1c76f68bb1db64ce9b060d6954b887cb" },
+]
+
+[[lang]]
+code = "rn"
+id = "run"
+names = "kirundi|rundi|ikirundi"
+script = "Latin"
+revision = "f98e94332ca1fb56f7a994daab06276df6925aef"
+words_per_s = 2.23
+sample = "Abantu bose bavuka bishira bakizana kandi bangana mu gateka no mu ngingo zibubahiriza. Bafise ubwenge n'umutima kandi bategerezwa kwubahana nk'abavandimwe."
+sample_source = "UDHR article 1 (udhr_run)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "d568b958d22fe39d7b83754e1687c2ce193c07fc404451282cf1560ae62c199f" },
+  { name = "model.safetensors", size = 145220600, sha256 = "8eaf7a6e7e17e358955b7427c6ecdf993ed19a67dd1a902d3a3724d8a6f65594" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "dfcc7f845fbe1fa77bcbcf171e8a97c09354d1fd30f61c552921729357b8e2f7" },
+  { name = "vocab.json", size = 314, sha256 = "3aa390c40adebc36fef1588d229397e18366ce5ec906da9c7f4aee2206071d50" },
+]
+
+[[lang]]
+code = "mg"
+id = "mlg"
+names = "malagasy"
+script = "Latin"
+revision = "315fb13a7db845580c6fa7f0e3b55d617542a2ef"
+words_per_s = 2.09
+sample = "Teraka afaka sy mitovy zo sy fahamendrehana ny olombelona rehetra. Samy manan-tsaina sy fieritreretana ka tokony hifampitondra am- pirahalahiana."
+sample_source = "UDHR article 1 (udhr_plt)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "d9c05fd8e591caecc52ada25cda9a06153c9b8202798be08b77c77b78f434c4e" },
+  { name = "model.safetensors", size = 145221368, sha256 = "18b21824f8273648cf529aaf6866f9302043efaef63d3dec48661aea388c319f" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "26ff6550693eac9d05171f7e1c990702dc92de476904ec80b516e97001a8a25e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "d705ac927ab8ed623423772e6d2418732434678d0372d4535a5956bd43492c0e" },
+  { name = "vocab.json", size = 329, sha256 = "b7c1b2e33a763f8740d77d13a4338fae36c38c885f1cad5f7170cbe551a391aa" },
+]
+
+[[lang]]
+code = "sm"
+id = "smo"
+names = "samoan|gagana samoa"
+script = "Latin"
+revision = "22a60243712186eeaeabd45ab86e89b2c8e8a63d"
+words_per_s = 2.44
+sample = "O tagata soifua uma ua saoloto lo latou fananau mai, ma e tutusa o latou tulaga aloaia faapea a latou aia tatau. Ua faaeeina atu i a latou le mafaufau lelei ma le loto fuatiaifo ma e tatau ona faatino le agaga faauso i le va o le tasi i le isi,"
+sample_source = "UDHR article 1 (udhr_smo)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "115859400c1653733334b764d5a8eb58428531105a901b17369baa970f248760" },
+  { name = "model.safetensors", size = 145218296, sha256 = "2a0fd173e8738b7f8e2c87abf0e388ae54f755cb2eddb9b62228af952dbe5c69" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "f7c72cf472962465503e7e06416a175b0c5f83773edfdc136f0041f06c307012" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "7d9f243b1ed91eabd45655e8ea7a0c14e6a1f4a30aab498686bfece9848f1aca" },
+  { name = "vocab.json", size = 284, sha256 = "b46595479403742bc8f5ccfbf2aab51e9e4ff94d5669b0dd3649cbd01f0cad86" },
+]
+
+[[lang]]
+code = "fj"
+id = "fij"
+names = "fijian|vosa vakaviti"
+script = "Latin"
+revision = "3268dafbd9243a09f986926a38975174e60b78d3"
+words_per_s = 2.79
+sample = "Era sucu ena galala na tamata yadua, era tautauvata ena nodra dokai kei na nodra dodonu. E tiko na nodra vakasama kei na nodra lewaeloma, sa dodonu mera veidokadokai ena yalo ni veitacini."
+sample_source = "UDHR article 1 (udhr_fij)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "e4eb7428ea793b5447f0a43714a89b4831d187f92e414bb1aac4acc369532671" },
+  { name = "model.safetensors", size = 145225976, sha256 = "942c762ff0ffb4374fa2e7ae9a84f52dba50f96af1ccd157fd83fa72cd5239ae" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "687c3bac0ca02f3349e8193a7ff9a1977a63674d117a2310d570196cf1d8ace2" },
+  { name = "vocab.json", size = 393, sha256 = "eba7722e0f053335b90dfc6a200ee3c72fb53c09de315a4eb540e5d2db6158fa" },
+]
+
+[[lang]]
+code = "ht"
+id = "hat"
+names = "haitian creole|haitian|kreyòl ayisyen"
+script = "Latin"
+revision = "0ea3b8deddbce7014e3b830517c36b538c33df12"
+words_per_s = 2.87
+sample = "Tout moun fèt lib, egal ego pou diyite kou wè dwa. Nou gen la rezon ak la konsyans epi nou fèt pou nou aji youn ak lot ak yon lespri fwatènite."
+sample_source = "UDHR article 1 (udhr_hat_kreyol)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "f631d3c86b510407d0be44686b21ca5bef2cd3fcba04360249a5003431c15bc8" },
+  { name = "model.safetensors", size = 145222904, sha256 = "115d7f7e97954bb7fddf5116758d73b442ba5a993aa5926eee897e8c6379c7cd" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "1b33c0c7fb7e31fb17cc1d9f6410d75dbe0bad7fc26dfce1bf67152568c623e4" },
+  { name = "vocab.json", size = 350, sha256 = "abc495db1295a68f3b1ec5435ac33b4119da6c93da1b47a1fcd8a58ade82ff1a" },
+]
+
+[[lang]]
+code = "gn"
+id = "grn"
+names = "guarani|avañe'ẽ"
+script = "Latin"
+revision = "233e2757e0c854430b2c139a223ec62487e49a70"
+words_per_s = 1.93
+sample = "Mayma yvypóra ou ko yvy ári iñapytlʼyre ha eteĩcha dignidad ha derecho jeguerekópe; ha ikatu rupi oikuaa añetéva ha añeteʼyva, iporãva ha ivaíva, tekotevẽ pehenguéicha oiko oñondivekuéra."
+sample_source = "UDHR article 1 (udhr_gug)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "16ca9560a17bf070098feceed4d8480a3ca4fb5c51d7d83ca82a6c93aad800b0" },
+  { name = "model.safetensors", size = 145239032, sha256 = "b7d768c963342e56b993aaa146a927b446563a231b29ab0a269c8db56f64d851" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "ae25357f8a9ea0f44f8ad7c849b67056fd02b3c83cb27b5233813e036582f721" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "3265e8f40fa4a3ee59475aa5daa865156150bfb1818ec01fd9e9b04067de069f" },
+  { name = "vocab.json", size = 593, sha256 = "32155636816e3490f7cf157c06425c6371e7897705b388a458797d6d9431db1c" },
+]
+
+[[lang]]
+code = "ay"
+id = "ayr"
+names = "aymara|aymar aru"
+script = "Latin"
+revision = "8e79a97785a908d9e84bf7784e03671227d8bb91"
+words_per_s = 0.96
+sample = "Taqpach jaqejh khuskat uñjatatäpjhewa munañapansa, lurañapansa, amuyasiñapansa, ukatwa jilani sullkanípjhaspas ukham uñjasipjhañapawa."
+sample_source = "UDHR article 1 (udhr_ayr)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "e7dbd6e0ec39b90fd3b0a58e8d6604110efbaf189b84e876f9c86b124944fd69" },
+  { name = "model.safetensors", size = 145229816, sha256 = "8937df7790b969e8a3c01a759ecf6e66edddd6c81723f8b6bc85867e61aae923" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "26ff6550693eac9d05171f7e1c990702dc92de476904ec80b516e97001a8a25e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "167597617919a50e42393766aec5c44c323bbfdb443ada126de744fbcf611c28" },
+  { name = "vocab.json", size = 457, sha256 = "aaf690409ca76986ce34920ef9aa7894795f4c91f45118d006a35d735920efab" },
+]
+
+[[lang]]
+code = "qu"
+id = "quz"
+names = "quechua|runasimi"
+script = "Latin"
+revision = "c24fad4c936c65434b53c54239effbd34e5891aa"
+words_per_s = 1.6
+sample = "Llapa runan kay pachapi paqarin qispisqa, \"libre\" flisqa, allin kausaypi, chaninchasqa kausaypi kananpaq, yuyayniyoq, yachayniyoq runa kasqanman jina. Llapa runamasinwantaqmi wauqentin jina munanakunan."
+sample_source = "UDHR article 1 (udhr_quz)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "a839ed88c844508ef86d4eb46265ee3bc446fbddae7a9db5371b77a56f67dea9" },
+  { name = "model.safetensors", size = 145226744, sha256 = "cae65477cfda32b518973bc32b866302d758179d7cf27b26f3786c1a016af8e5" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "26ff6550693eac9d05171f7e1c990702dc92de476904ec80b516e97001a8a25e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "29b3cbbd5dcdc47b1ae4a4706df51f92321eb07f800604c6fdaba476021e9997" },
+  { name = "vocab.json", size = 408, sha256 = "32c1346069506110d9009e0593f7be02a5ad5b588b807a02d1e0c37b06def222" },
+]
+
+[[lang]]
+code = "om"
+id = "orm"
+names = "oromo|afaan oromoo"
+script = "Latin"
+revision = "487e44363b7b3e1b6eea1deeeeb77fd8eb89e1c8"
+words_per_s = 1.49
+sample = "Namooti hundinuu birmaduu ta'anii mirgaa fi ulfinaanis wal-qixxee ta'anii dhalatan. Sammuu fi qalbii ittiin yaadan waan uumamaan kennameef, hafuura obbolummaatiin walii-wajjin jiraachuu qabu."
+sample_source = "UDHR article 1 (udhr_gax)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "d568b958d22fe39d7b83754e1687c2ce193c07fc404451282cf1560ae62c199f" },
+  { name = "model.safetensors", size = 145220600, sha256 = "fff12bb8c48f536910d9e7ce734f8c3916ae4fb324f6597d0bdbb85a32bfe545" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "648c701c164904bfe7f8fa5f15bf88b267843fff043d3fd3183c1056e8a41e39" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "67c327b16c3144aac3642c5c003780925a8ce518876900393dd20dac75cc3db5" },
+  { name = "vocab.json", size = 312, sha256 = "068a26ebb1cf2057fce0af7e057ce75a47ccb00bf52cd2295ef8404080c87486" },
+]
+
+[[lang]]
+code = "ceb"
+id = "ceb"
+names = "cebuano|sinugboanon"
+script = "Latin"
+revision = "ecdb76294b588e4fe24e9af35e1ab83e55967002"
+words_per_s = 1.8
+sample = "Ang tanang katawhan gipakatawo nga may kagawasan ug managsama sa kabililhon. Sila gigasahan sa salabutan ug tanlag og mag-ilhanay isip managsoon sa usa'g-usa diha sa diwa sa ospiritu."
+sample_source = "UDHR article 1 (udhr_ceb)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "e7dbd6e0ec39b90fd3b0a58e8d6604110efbaf189b84e876f9c86b124944fd69" },
+  { name = "model.safetensors", size = 145229816, sha256 = "17efc840a12e38222412c54b99d3cef82fd12b9fa1980b132c190da40dc30ccd" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "dd389d3715325ffeb776dbf14e42a38cfe0506dabb7b1f3c5de45de76d9ce407" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "efc3f7104a2f138766d243b2458664790a7a52bd3810669dadce438677997b26" },
+  { name = "vocab.json", size = 446, sha256 = "a7736a58544edd2b02d1ff8c8e943fe14652b567153aa89693f00ed3d9a7298f" },
+]
+
+[[lang]]
+code = "ilo"
+id = "ilo"
+names = "ilocano|ilokano"
+script = "Latin"
+revision = "2c334b99d71f228af73c61f0b8abe42585e71252"
+words_per_s = 1.73
+sample = "Amin nga tao nga sibibiag ket naiyanak a siwawayawaya ken addaan iti agpapada nga dayaw ken kalintegan. Naikkanda ti panagikalintegan ken konsensya a nasken ti panagtitinnulong iti meysa ken meysa iti espiritu nga nainkak-absatan."
+sample_source = "UDHR article 1 (udhr_ilo)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "e7dbd6e0ec39b90fd3b0a58e8d6604110efbaf189b84e876f9c86b124944fd69" },
+  { name = "model.safetensors", size = 145229816, sha256 = "1bb8a2b64d3542e0e9dd61d3c5b1e67bd1530a11dd43c245fa91c726c6c7ee12" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "26ff6550693eac9d05171f7e1c990702dc92de476904ec80b516e97001a8a25e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "159d70947e66d61eccce4a7d5e12c36f2f320a8beeb0eef885976ca2fc87cbc9" },
+  { name = "vocab.json", size = 446, sha256 = "6408cd910009f39f4832040e937e44cd108e4d2294bad9b94fa0385270bd5f6b" },
+]
+
+[[lang]]
+code = "hil"
+id = "hil"
+names = "hiligaynon|ilonggo"
+script = "Latin"
+revision = "1fb63cc7033fa46dada63508b3522a8e1da5cc5b"
+words_per_s = 1.82
+sample = "Ang tanan nga tao ginbun-ag nga hilway kag may pag-alalangay sa dungog kag katarungan. Sila ginhatagan sang pagpamat-od kag konsensya kag nagakadapat nga magbinuligay sa kahulugan sang pag-inuturay."
+sample_source = "UDHR article 1 (udhr_hil)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "ecfc55bd209e4158bfb8b57cd7188371af484f3f5cdbb450250489dc5ccd6c49" },
+  { name = "model.safetensors", size = 145230584, sha256 = "58d2187713e7cb06e7da15e84a4aab017bdea09d70f5169cf1dcf939b561cb34" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "26ff6550693eac9d05171f7e1c990702dc92de476904ec80b516e97001a8a25e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "e75282e5629f0cdcf005b21eae065d08c55e8a028939b9790822d7622baf1571" },
+  { name = "vocab.json", size = 458, sha256 = "1117bcfaaa45f21351b94e7ac1f5357be8af413fb18b749e03d6605c0e63db4f" },
+]
+
+[[lang]]
+code = "war"
+id = "war"
+names = "waray|winaray"
+script = "Latin"
+revision = "4f39b873d7cddf3bb879a9ba9b73c3c8b7f694aa"
+words_per_s = 1.82
+sample = "Nga an ngatanan nga mga tawo, nahimugso talwas ug katpong ha ira dignidad ug katdungan. Hira natawo dinhi ha tuna mayda konsensya ug isip ug kaangayan gud la nga an ira pagtagad ha tagsatagsa sugad hin magburugto."
+sample_source = "UDHR article 1 (udhr_war)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "ecfc55bd209e4158bfb8b57cd7188371af484f3f5cdbb450250489dc5ccd6c49" },
+  { name = "model.safetensors", size = 145230584, sha256 = "1cd84653835d1c52053442bcdba557aac969886bd07bd98a418efdb29818e3a3" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "26ff6550693eac9d05171f7e1c990702dc92de476904ec80b516e97001a8a25e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "6031aeb7788f0f6790173a820aa60f60bb97c2643d13dfa6b64b9edd42a89339" },
+  { name = "vocab.json", size = 458, sha256 = "78cf1c9c52210868695ee39cd3971027629c0487752c6aef75c3ae502f5e283b" },
+]
+
+[[lang]]
+code = "pag"
+id = "pag"
+names = "pangasinan"
+script = "Latin"
+revision = "fc27dc5b13f1e1a441dad581e6a1080d9abaee48"
+words_per_s = 1.79
+sample = "Kada paIabas et mangiter met na rekomendasyon ed arum nin Iibro ya bukayen na saray ugugaw sano onIa rad Iibrarya da."
+sample_source = "FLORES-200 dev line 40 (pag_Latn)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "f631d3c86b510407d0be44686b21ca5bef2cd3fcba04360249a5003431c15bc8" },
+  { name = "model.safetensors", size = 145222904, sha256 = "72f7148dffa40921ea07ac16ebf7da24cf0ec4c04fdd8a0caee2cabf53452939" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "26ff6550693eac9d05171f7e1c990702dc92de476904ec80b516e97001a8a25e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "470625ebd0ad089467af4674ccc1464723ef6ade4257c70c3f6f660ef41df443" },
+  { name = "vocab.json", size = 349, sha256 = "c1c3b5e61196d2ff13dc244382eece62af8f5af50428d7f8a0f7504980f2dda4" },
+]
+
+[[lang]]
+code = "bcl"
+id = "bcl"
+names = "bikol|central bikol"
+script = "Latin"
+revision = "d0d98c002b26abd56d8a8b69fe3e131fc6bc5816"
+words_per_s = 2.03
+sample = "An gabos na tawo ipinangaking may katalinkasan asin parantay sa dignidad asin derechos. Sinda gabos tinawan nin pag-isip asin conciencia kaya dapat na makipag-iriba sa lambang saro bilang mga magturugang."
+sample_source = "UDHR article 1 (udhr_bcl)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "9eec025f1f2c16b977fc3fc7487839b8be7c53ce0ccf702fc6a97952ad5b45c3" },
+  { name = "model.safetensors", size = 145222136, sha256 = "bfbc13a9f003a182aa4a2813fb014818057b3eebb5f2087c94733a93ac008bf1" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "26ff6550693eac9d05171f7e1c990702dc92de476904ec80b516e97001a8a25e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "e46e6cb96d5ce3818f93c53ee49be9cec4574ccbbd7d638353ffb3d9714a21c2" },
+  { name = "vocab.json", size = 336, sha256 = "bcbc94c9295af5d803dc62af9cbafa58b2051cfcdcfc74c348ccc95a816920a7" },
+]
+
+[[lang]]
+code = "ak"
+id = "aka"
+names = "akan|twi|asante twi"
+script = "Latin"
+revision = "c20caea1cb234579cb5e3338b117a67d8235db1c"
+words_per_s = 2.8
+sample = "Nnipa nyinaa yɛ pɛ. Na wɔde adwene ne nyansa na abɔ obiara. Ɛno nti, ɛsɛ sɛ obiara dɔ ne yɔnko, bu ne yɔnko, di ne yɔnko ni."
+sample_source = "UDHR article 1 (udhr_aka_asante)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "d9c05fd8e591caecc52ada25cda9a06153c9b8202798be08b77c77b78f434c4e" },
+  { name = "model.safetensors", size = 145221368, sha256 = "e93643449acf79071e0b43a2dc257efffea8454bdc573e1cae13e1399ee1500d" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "26ff6550693eac9d05171f7e1c990702dc92de476904ec80b516e97001a8a25e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "bf097ca14c3ed4459e221948307695c621190c850f895dd40b3411ec8c6f3bb6" },
+  { name = "vocab.json", size = 327, sha256 = "ae1cfd1926ad4b2b7f1bf19d3ef634d5419040ab6830f2f9161ee5e6bd2ef0aa" },
+]
+
+[[lang]]
+code = "bm"
+id = "bam"
+names = "bambara|bamanankan"
+script = "Latin"
+revision = "11905f69c2982bf15106044f035d957815aafb1d"
+words_per_s = 2.76
+sample = "Hadamaden bɛɛ danmakɛɲɛnen bɛ bange, danbe ni josira la. Hakili ni taasi b’u bɛɛ la, wa u ka kan ka badenɲasira de waleya u ni ɲɔgɔn cɛ."
+sample_source = "UDHR article 1 (udhr_bam)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "e4eb7428ea793b5447f0a43714a89b4831d187f92e414bb1aac4acc369532671" },
+  { name = "model.safetensors", size = 145225976, sha256 = "0bbc837195a415c12259c9750c832ab30a147d0fa6954d598fbcc6490205be86" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "0340767a32f5ab2ba66d5434673d323a3cf069b63c603df5d4b44353f8080762" },
+  { name = "vocab.json", size = 395, sha256 = "524a5d60a4693e729066be591a6c982dc016f41641c1dbdaff7642bb0393b154" },
+]
+
+[[lang]]
+code = "eu"
+id = "eus"
+names = "basque|euskara"
+script = "Latin"
+revision = "031d54fa0fef486e2fcd7437c1dca21dc6ce633f"
+words_per_s = 1.65
+sample = "Gizon-emakume guztiak aske jaiotzen dira, duintasun eta eskubide berberak dituztela; eta ezaguera eta kontzientzia dutenez gero, elkarren artean senide legez jokatu beharra dute."
+sample_source = "UDHR article 1 (udhr_eus)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "115859400c1653733334b764d5a8eb58428531105a901b17369baa970f248760" },
+  { name = "model.safetensors", size = 145218296, sha256 = "38a8d5269a529c578cd11ddf0bbc717a7602dcbc66ab5709c8c67a6bf05b3e4a" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "f1cf76e0626ffc53112f965e8ade476093729431a27a4e8eda37e883ce670694" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "b0c924c7b80710812c51c67e150e1b0239c4828280bfa052ea68a48ffa207050" },
+  { name = "vocab.json", size = 281, sha256 = "23162373219ca43137e4a7e033f20a91dbb568f4bc55fe2087aa6f39c0c2e52a" },
+]
+
+[[lang]]
+code = "fo"
+id = "fao"
+names = "faroese|føroyskt"
+script = "Latin"
+revision = "739aff4c736a1a15fa8768a6b2dc1375cb333830"
+words_per_s = 2.11
+sample = "Øll menniskju eru fødd fræls og jøvn til virðingar og mannarættindi. Tey hava skil og samvitsku og eiga at fara hvørt um annað í bróðuranda."
+sample_source = "UDHR article 1 (udhr_fao)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "a839ed88c844508ef86d4eb46265ee3bc446fbddae7a9db5371b77a56f67dea9" },
+  { name = "model.safetensors", size = 145226744, sha256 = "604e57c8461a362bcbcbbe539aa59b3694df5628eceea2264f3926e2b9e44ca8" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "7a1cc941d7ea26ad0a9f78e166a97a76b21de2f09e320e3b564bf2e22c5d85c4" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "38681dd118a1fe2a6598951a1a9b020a9147981cfe246dbab65611114abab67e" },
+  { name = "vocab.json", size = 410, sha256 = "6d55310fbf7d47d20ad91db18ace16a25199bf28a6c8474423094ab325c0e0f5" },
+]
+
+[[lang]]
+code = "la"
+id = "lat"
+names = "latin|latina"
+script = "Latin"
+revision = "a19c0ca7d0d3950bc504e9278847d43d52c52ef6"
+words_per_s = 1.57
+sample = "Omnes homines dignitate et iure liberi et pares nascuntur, rationis et conscientiae participes sunt, quibus inter se concordiae studio est agendum."
+sample_source = "UDHR article 1 (udhr_lat)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "d568b958d22fe39d7b83754e1687c2ce193c07fc404451282cf1560ae62c199f" },
+  { name = "model.safetensors", size = 145220600, sha256 = "2098050c36eefa2fd5e0ddc49c5bb57fa33db2d103b1609b6aff48eff8d17354" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "40088e72eb9b8813b0f1a9024122e605c131e561e3c7011760a23a3ab67e9b4f" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "4d738d01610edaaa329df47f92082a23055fa200a2f2f18a391f72393a22f33a" },
+  { name = "vocab.json", size = 316, sha256 = "3743e42c27ff5ba3b62df9f6ff8885f98ff7558f1065e2602791ddc7f538bb41" },
+]
+
+[[lang]]
+code = "kab"
+id = "kab"
+names = "kabyle|taqbaylit"
+script = "Latin"
+revision = "3383f668a1fb3078e572305d7d075926b476e301"
+words_per_s = 2.1
+sample = "Yal tadwilt tettak-d daɣen asmagel n yedlisen ilaq ad qelben warrac ma ruḥen ɣer temkarḍit-nsen."
+sample_source = "FLORES-200 dev line 40 (kab_Latn)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "c2a93c1dfbf33b640163f2ade16345b9a5194fa54de9a04a04272b76a97fe171" },
+  { name = "model.safetensors", size = 145227512, sha256 = "d87cb9154a5db9ce12a77254293c59cff4e04110ce9048610b41edc57dfeb808" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "572aa6f047a15a2954e194f4995cf492d52b21a0cde98553bc4ae7dec4199884" },
+  { name = "vocab.json", size = 429, sha256 = "8dfc2d3e0d294bd656a434521c0787104108cd6648936bbf8e20bcd967e7bd27" },
+]
+
+[[lang]]
+code = "min"
+id = "min"
+names = "minangkabau|baso minang"
+script = "Latin"
+revision = "d903e742b9edfa1ad54f8c69b658b3ba46b05fa1"
+words_per_s = 1.72
+sample = "Sadonyo manusia dilahiakan mardeka dan punyo martabat sarato hak-hak nan samo. Mareka dikaruniai aka jo hati nurani, supayo satu samo lain bagaul sarupo urang badunsanak."
+sample_source = "UDHR article 1 (udhr_min)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "23b29969579a64c6eba5872fbec17e0d7aabe759466cb9256351c9d1cced15f5" },
+  { name = "model.safetensors", size = 145225208, sha256 = "1be932f51bd651e08405d941138c1c67cc017a635fa6a41c58844ed8654e96cc" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "26ff6550693eac9d05171f7e1c990702dc92de476904ec80b516e97001a8a25e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "a7d464691edf89d7a98d8e4e37d0d7998abab04d38e606645c679b00691f5f7d" },
+  { name = "vocab.json", size = 380, sha256 = "e90b59d8c551dd57915fa2434cac2a5fdad9329040bb7cf05a94ad430fbfc9d4" },
+]
+
+[[lang]]
+code = "ace"
+id = "ace"
+names = "acehnese|bahsa acèh"
+script = "Latin"
+revision = "3c8409c17e57ef78d3898f36e9357d8cb1f35f1c"
+words_per_s = 1.98
+sample = "Bandum manusia lahee bebah merdeka deungon hak ngon martabat nyang sama. Ngon akai taseumikee, ngon atee tameurasa bandum geutanyoe lagee syedara."
+sample_source = "UDHR article 1 (udhr_ace)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "ecfc55bd209e4158bfb8b57cd7188371af484f3f5cdbb450250489dc5ccd6c49" },
+  { name = "model.safetensors", size = 145230584, sha256 = "0b38e260ea7019dc97a5d8ddf04c1bc40fbef804d82679aa6b66e8f3cc36b337" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "089e113841a0f65d6667ac123d7b8ab0773f168ba1e59405aca0e0e79747232c" },
+  { name = "vocab.json", size = 462, sha256 = "f5c8290d737e2332d2b237a1f536ea689560b1aa7d7bc46ee92da0e4578a2659" },
+]
+
+[[lang]]
+code = "ban"
+id = "ban"
+names = "balinese|basa bali"
+script = "Latin"
+revision = "0441ffadb0f2df9a4f769e2436bcd32b07694d63"
+words_per_s = 1.47
+sample = "Sami manusane sane nyruwadi wantah merdeka tur maduwe kautamaan lan hak-hak sane pateh. Sami kalugrain papineh lan idep tur mangdane pada masawitra melarapan semangat pakulawargaan."
+sample_source = "UDHR article 1 (udhr_ban)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "a5ac0adaa4610d1cd541a13c7f16d489e3b334046bc97b18668461ecdd764c88" },
+  { name = "model.safetensors", size = 145217528, sha256 = "9c3f3ab914fa0b1bdc16fb919861ee6cf31fd7e0bbe85abc88bebaa92c379eab" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "26ff6550693eac9d05171f7e1c990702dc92de476904ec80b516e97001a8a25e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "542139981331ee519e978d8a46a5411174ed44fc6e03bdfdac769cd300a2057a" },
+  { name = "vocab.json", size = 268, sha256 = "b8056f8a9d863361290dd83730ed251effefaef4ef0368486650074421f2f031" },
+]
+
+[[lang]]
+code = "mad"
+id = "mad"
+names = "madurese|basa madhura"
+script = "Latin"
+revision = "421fe637ae74bd8fc9010349ef68a55cb0a62375"
+words_per_s = 1.73
+sample = "Sadajana oreng lahir mardika e sarenge drajat klaban hak-hak se dha-padha. Sadajana eparenge akal sareng nurani ban kodu areng-sareng akanca kadi taretan."
+sample_source = "UDHR article 1 (udhr_mad)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "336d47b61b0b20c0a29bd76b7e25ac423b48bce4483c37f50308140df2626567" },
+  { name = "model.safetensors", size = 145224440, sha256 = "eba4843fe6294a57f06aecbbcb98d2c5018a48f3798be1ed62d46081265100dd" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "26ff6550693eac9d05171f7e1c990702dc92de476904ec80b516e97001a8a25e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "049a727abb85858ae7b6c90d925b8a79d9d4dc5c36e0872461610c22d2d493a9" },
+  { name = "vocab.json", size = 372, sha256 = "2108f52c1482a99802070d0cd3061432713c37e08b204efbdc83c430b2bb6347" },
+]
+
+[[lang]]
+code = "ff"
+id = "ful"
+names = "fula|fulfulde|pulaar"
+script = "Latin"
+revision = "3fad6a46405c074e35d0de5b246b5010cf116f7c"
+words_per_s = 1.93
+sample = "Innama aadeeji fof poti, ndimɗidi e jibinannde to bannge hakkeeji. Eɓe ngoodi miijo e hakkilantaagal ete eɓe poti huufo ndirde e nder ɓ iynguyummaagu."
+sample_source = "UDHR article 1 (udhr_fuv)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "e7dbd6e0ec39b90fd3b0a58e8d6604110efbaf189b84e876f9c86b124944fd69" },
+  { name = "model.safetensors", size = 145229816, sha256 = "ab724e06ef6c906211a6df91b71223348b0ec9f8840900b684100b8b3f86021c" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "bb27a52274cebb9dc0b8d34282945c19ed998b2958e9260db95fee0ebad534d2" },
+  { name = "vocab.json", size = 452, sha256 = "54bc0448f2ea01b143c6a7417e751bc43b6d5437e9e432e16e9ac148f360e548" },
+]
+
+[[lang]]
+code = "fon"
+id = "fon"
+names = "fon|fongbe"
+script = "Latin"
+revision = "b2ea765ae302ce62329221efe6e6dec928c60b97"
+words_per_s = 2.72
+sample = "Acɛ, susu kpo sisi ɖokpo ɔ kpo wɛ gbɛtɔ bi ɖo ɖò gbɛwiwa tɔn hwenu; ye ɖo linkpɔn bɔ ayi yetɔn mɛ kpe lo bɔ ye ɖo na do alɔ yeɖee ɖi nɔvinɔvi ɖɔhun."
+sample_source = "UDHR article 1 (udhr_fon)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "7f48636cf8956cfd398c8dda72d2e4fc23d43aa16f5acde2119c1e572b8a65e5" },
+  { name = "model.safetensors", size = 145233656, sha256 = "bf615b09d543b8b32f801307b03b199eacbcfc428e1f465ac6443e916efcd48e" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "d2afff23d31d33c355a10db09ac8d23d32e7c986873fd6cb1f99e2d9646fc02c" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "32fc9db1e0f2732367cd9f93183719c06cf7ea4a0f22cc52b99f565f50119d32" },
+  { name = "vocab.json", size = 517, sha256 = "0e6abf4070a78e4f8d315fb864fd1839ac9285efa461561e3f29efb18c16e61e" },
+]
+
+[[lang]]
+code = "tk"
+id = "tuk-script_latin"
+names = "turkmen|türkmençe"
+script = "Latin"
+revision = "7d1f63e960f29bdf53cdd76d08a2abc5ce66bf12"
+words_per_s = 1.44
+sample = "Adamlaryň hemmesi azat dogulýarlar we öz mertebesi hem‐de hukuklary boýunça ilkibaşdan deňdirler. Olara ozal‐başdan aň, ynsap berlendir we biri‐birine özara doganlyk ruhunda çemeleşmek olaryň ýaraşygydyr."
+sample_source = "UDHR article 1 (udhr_tuk_latn)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "e4eb7428ea793b5447f0a43714a89b4831d187f92e414bb1aac4acc369532671" },
+  { name = "model.safetensors", size = 145225976, sha256 = "a4d488fd541ae57671c94a5c014ef0ab22b10f778ec13a6bac849a018cca5ce9" },
+  { name = "special_tokens_map.json", size = 48, sha256 = "161d470d90eb47fdeb7c8b47278b87b64b1a9959a94b91deb078805844e50f5b" },
+  { name = "tokenizer_config.json", size = 301, sha256 = "a75ad34ab12706e266c1b2225b8a286ae31a98004c4b97af89f3f385f825bee4" },
+  { name = "vocab.json", size = 401, sha256 = "419bb94c7a45df51fd25079f4c0e9e198001149c1654e144b891e89e0d869d0a" },
+]
+
+[[lang]]
+code = "kmr"
+id = "kmr-script_latin"
+names = "kurmanji|kurdish|kurdî"
+script = "Latin"
+revision = "bfa3cfbe0f67328b138e438fb54f46892170b6a2"
+words_per_s = 2.14
+sample = "Hemû mirov azad û di weqar û mafan de wekhev tên dinyayê. Ew xwedî hiş û şuûr in û divê li hember hev bi zihniyeteke bratiyê bilivin."
+sample_source = "UDHR article 1 (udhr_kmr)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "23b29969579a64c6eba5872fbec17e0d7aabe759466cb9256351c9d1cced15f5" },
+  { name = "model.safetensors", size = 145225208, sha256 = "464a8d24be3280f544d0cd6ca8ccbe758cd1d171d7203a56879f3d99d7b0551f" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "e10cb13bcceaab35aefb4ba70886dc20f0a587eef62ba7b826002cc19539d9dc" },
+  { name = "tokenizer_config.json", size = 300, sha256 = "038ac45a6ed8aa505f0b3c94dc6e65de9108d6dafcfcac53b5b1319b7bc42334" },
+  { name = "vocab.json", size = 383, sha256 = "bd4d330d5ae75fe9b7f82bb47dad3a5392be0cb9672164669280d1cf4d0db1b5" },
+]
+
+[[lang]]
+code = "pap"
+id = "pap"
+names = "papiamento|papiamentu"
+script = "Latin"
+revision = "b0ad3a7bc7204d70da4f9e38fd896eff72b778d0"
+words_per_s = 2.6
+sample = "Tur ser humano ta nace liber y igual den dignidad y den derecho. Nan ta dota cu rason y cu consenshi y nan mester comporta nan den spirito di fraternidad pa cu otro."
+sample_source = "UDHR article 1 (udhr_pap)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "2819b9bd6c999e3d8a22b96ef384f1f51d608d212209154ae074e0df5b120cba" },
+  { name = "model.safetensors", size = 145237496, sha256 = "dd4a6c5e3a3e8ee028b060462654d04143e67b3ba886dd91c67ecd98207632d4" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "dd389d3715325ffeb776dbf14e42a38cfe0506dabb7b1f3c5de45de76d9ce407" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "b62e9be3fdf727fa1d250f9174a7b5285ab67ddeeece629030572d1c21ed585a" },
+  { name = "vocab.json", size = 566, sha256 = "9d18cbeb2361e51578ce64f4b0886cd9da190f57e4d7336d640c790330b935cc" },
+]
+
+[[lang]]
+code = "tpi"
+id = "tpi"
+names = "tok pisin"
+script = "Latin"
+revision = "c3dc8583a93ef46dd5a897d809c22e8e91c94428"
+words_per_s = 2.42
+sample = "Yumi olgeta mama karim umi long stap fri na wankain long wei yumi lukim i gutpela na strepela tru. Uumi olgeta igat ting ting bilong wanem samting I rait na rong na mipela olgeta I mas mekim gutpela pasin long ol narapela long tingting bilong brata susa."
+sample_source = "UDHR article 1 (udhr_tpi)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "a839ed88c844508ef86d4eb46265ee3bc446fbddae7a9db5371b77a56f67dea9" },
+  { name = "model.safetensors", size = 145226744, sha256 = "a6456f1161ee5e157f07ba0e29eec03987e8977419e957ae07c37ebf961148d3" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "7537103960690fa7b742bbdc31b7df3fdf9ab7dfd0e150690b7883abd039161d" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "ac61bfb0545bfe97d21b0bc940645293da44ca6819810f1176577e9454fd5783" },
+  { name = "vocab.json", size = 400, sha256 = "838c184092cfb6d26c634aa82252a47f61293f8cb45e68f93f0e30dcbde43bd5" },
+]
+
+[[lang]]
+code = "crs"
+id = "crs"
+names = "seychellois creole|seselwa"
+script = "Latin"
+revision = "620024d7587aa738994f353be412951f1ad55e0c"
+words_per_s = 2.13
+sample = "Nou tou imen nou’n ne dan laliberte ek legalite, dan nou dignite ek nou bann drwa. Nou tou nou annan kapasite pou rezonnen, e fodre nou azir anver lezot avek en lespri fraternel."
+sample_source = "UDHR article 1 (udhr_crs)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "e4eb7428ea793b5447f0a43714a89b4831d187f92e414bb1aac4acc369532671" },
+  { name = "model.safetensors", size = 145225976, sha256 = "485d17415a0f393144f7d995046c5a8db25e2296f690ba85b43ee4a7fa224eae" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "1c2b22d2f9a2714610df33f7db6d3d0235ae2c0161b8ddc53c2753c2efc825eb" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "6acce14ffe8f83b3df7abe7d350717415b7ae88f3e5250dffb2b9d0c0ea54e6e" },
+  { name = "vocab.json", size = 389, sha256 = "70d05c9fa905e58c6da269388e0e02ec6daa7a631556a9ef49d1e0a6dde00a6a" },
+]
+
+[[lang]]
+code = "bis"
+id = "bis"
+names = "bislama"
+script = "Latin"
+revision = "8ba0598ca9b970e85c9f9b64c3881033715f49e9"
+words_per_s = 2.58
+sample = "Evri man mo woman i bon fri mo ikwol long respek mo ol raet. Oli gat risen mo tingting mo oli mas tritim wanwan long olgeta olsem ol brata mo sista."
+sample_source = "UDHR article 1 (udhr_bis)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "dea2b227ff3c02a13b4f75dc25d3d693c7d047beb77f7b17bdeb6234ddcf9123" },
+  { name = "model.safetensors", size = 145219064, sha256 = "af46a0a2c757ab740836d0943c16cf4019fa811cfa16001cfe6549308c26268c" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "1f360e7698cb28e6d3158a990d47c38f728c17c653a1b03c909b0a5d669ed76d" },
+  { name = "vocab.json", size = 290, sha256 = "c59367e742efef81f34e8cfb029f028e3bb590d9a38ab05c78330e447ee6aaeb" },
+]
+
+[[lang]]
+code = "bem"
+id = "bem"
+names = "bemba|ichibemba"
+script = "Latin"
+revision = "e448272a129239a734cb1ca9057fd5dda1b007b9"
+words_per_s = 1.11
+sample = "Abantu bonse bafyalwa abalubuka nokulingana mu mucinshi nensambu. Balikwata amano nokutontonkanya, eico bafwile ukulacita ifintu ku banabo mu mutima wa bwananyina."
+sample_source = "UDHR article 1 (udhr_bem)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "4e3a23d341661741470558cfb428a36a1b0524659cb7f2f0314e1af9f61e613d" },
+  { name = "model.safetensors", size = 145223672, sha256 = "ee4e26375c662a427fe09a0d85ffa27ffd894a7831f11fd130f8e15d609c2802" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "b5ad22271fad22a9050d7b69a030b88631d223f445c7eb9c1ae5c6a9f0cb1296" },
+  { name = "vocab.json", size = 364, sha256 = "2d0e5472ff7e5c31ffccf088695823db28d1d1cb5a47e2806601e116d77b87fa" },
+]
+
+[[lang]]
+code = "nyn"
+id = "nyn"
+names = "runyankole|nyankore"
+script = "Latin"
+revision = "0194917183886e0ef017d74d9355a248b2a6a6cc"
+words_per_s = 1.67
+sample = "Abantu nibazaarwa baine obugabe nobushoborozi ebiri kwingana nibahangwa baine obwengye kandi barikubasa kwahura ekirungi nekibi, nahabwekyo abantu bashemereire kutuura kumwe nkabanya Uganda."
+sample_source = "UDHR article 1 (udhr_nyn)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "cf0952ec63a9038e85fed0a0126fd9a1c5309abc9d39760442400d50a3768d25" },
+  { name = "model.safetensors", size = 145219832, sha256 = "c0b1b3a636262ba77b49147e9baef8f195e27f3ea894d73c9b5035b7ef4e38aa" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "26ff6550693eac9d05171f7e1c990702dc92de476904ec80b516e97001a8a25e" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "99095e721b7aa71b9184707657baad9cc0ca23d1323d38b72694dbc6fd7969c6" },
+  { name = "vocab.json", size = 301, sha256 = "49545c29b7f3e8a5c5046f3768cf006b20ee8ed9d56c328b74b790afb671edb3" },
+]
+
+[[lang]]
+code = "sg"
+id = "sag"
+names = "sango|sängö"
+script = "Latin"
+revision = "9d358a2beea981ba75845bbe6a7205fa3aab63be"
+words_per_s = 2.75
+sample = "Adü âzo kûê yamba, ngâ âla lîngbi terê na lêgë tî nëngö-terê na tî ângangü. Ala kûê awara ndarä na börö-li sï âla lîngbi tî dutï na âmbâ tî âla gï na lêngö söngö."
+sample_source = "UDHR article 1 (udhr_sag)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "0c5642af8e32b6e7f2a67404440b7ed768ca695e070a404d4e8e58aeb514ae8c" },
+  { name = "model.safetensors", size = 145229048, sha256 = "a145acd49ed5560f05304ea74e18b9ee2dbd1a27b99eb4555d67d93fc1fa3339" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "4d29231d7902ecd5dfc3a9cd73593fa486e200a3bfcfc4af586a917a162f0a22" },
+  { name = "vocab.json", size = 444, sha256 = "32029d81a395bfad32fa883c2d1222a8a3990b5d0d99be33cb8a0f6a5706cf2b" },
+]
+
+[[lang]]
+code = "tg"
+id = "tgk"
+names = "tajik|тоҷикӣ"
+script = "Cyrillic"
+revision = "df7cb4bd7ab732587045120cb502d5bda8d8c68c"
+words_per_s = 1.99
+sample = "Тамоми одамон озод ва аз лиҳози шарафу ҳуқуқ ба ҳам баробар ба дунё меоянд. Онҳо соҳиби ақлу виҷдонанд ва бояд бо якдигар муносибати бародарона дошта бошанд."
+sample_source = "UDHR article 1 (udhr_tgk)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "e7dbd6e0ec39b90fd3b0a58e8d6604110efbaf189b84e876f9c86b124944fd69" },
+  { name = "model.safetensors", size = 145229816, sha256 = "81bd5918d71f6f85274721ff5e1c83013a2a5d94ce97d69732eef7c7d03f870e" },
+  { name = "special_tokens_map.json", size = 48, sha256 = "301e43461fce1a38a2243b0b68373f0a5a8c60155ca5892d11ddc3d80bdb11ba" },
+  { name = "tokenizer_config.json", size = 288, sha256 = "08a567437a6cd19dcef3d45831e394e78447c8595ff204a3e9a6d20c3bcf71ef" },
+  { name = "vocab.json", size = 485, sha256 = "ea9e3de9089fc2a1f705763d652b2aea7c1c53bff9fbda80a48bb7149e281695" },
+]
+
+[[lang]]
+code = "ky"
+id = "kir"
+names = "kyrgyz|kirghiz|кыргызча"
+script = "Cyrillic"
+revision = "45e0601dac6b3375b5229ea637e2b7b9a09f1057"
+words_per_s = 1.35
+sample = "Бардык адамдар өз беделинде жана укуктарында эркин жана тең укуктуу болуп жаралат. Алардын аң‐сезими менен абийири бар жана бири‐бирине бир туугандык мамилекылууга тийиш."
+sample_source = "UDHR article 1 (udhr_kir)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "c2a93c1dfbf33b640163f2ade16345b9a5194fa54de9a04a04272b76a97fe171" },
+  { name = "model.safetensors", size = 145227512, sha256 = "ad9b843956e470e6dafc13387361de0f4fb3061a1d084d6ef90e103aad853f73" },
+  { name = "special_tokens_map.json", size = 48, sha256 = "c10109cb93b1536a3e91ff5ebd7e7befdae17590d170b67b974beee5593d3e59" },
+  { name = "tokenizer_config.json", size = 288, sha256 = "e89a8625075b2c6f5ca2d177b6d6ea48897e789a4ff204aac84f3adc0d4ae3bf" },
+  { name = "vocab.json", size = 447, sha256 = "209d4892d47829329d4394f76e61ab2305772f18ca7e00290a222e1058544dca" },
+]
+
+[[lang]]
+code = "ba"
+id = "bak"
+names = "bashkir|башҡортса"
+script = "Cyrillic"
+revision = "8d884ec1641d4a47c891544caf3a1a8a82e20a85"
+words_per_s = 1.85
+sample = "Шулай уҡ һәр шоуҙа китаптар тәҡдим ителә, уларҙы балалар үҙҙәренең китапханаларында эҙләргә тейеш."
+sample_source = "FLORES-200 dev line 40 (bak_Cyrl)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "817fbd3a1d877da45d363db88f4412cbb5afdc2d17b5870b2067d6b66e16f13c" },
+  { name = "model.safetensors", size = 145234424, sha256 = "b4e5dce1ff0a37cc43dac8c6f584d769cc5497409a9554cfbd4d6a5374a3c039" },
+  { name = "special_tokens_map.json", size = 48, sha256 = "cbd146bb914affbe1522883cf007db3f7598f18947fb046d59250f72ec31a8e2" },
+  { name = "tokenizer_config.json", size = 288, sha256 = "494227b4fdec1694c62d08b7bbf3ded82d084317792c605bbcf8d191c1bb7fce" },
+  { name = "vocab.json", size = 552, sha256 = "528bd77deb876077d40f61c9d87703bb409b99db28adbccd37d2471af37dd795" },
+]
+
+[[lang]]
+code = "cv"
+id = "chv"
+names = "chuvash|чӑвашла"
+script = "Cyrillic"
+revision = "0f0b3060bfd5d341265b4aaec6d75689ccbcf509"
+words_per_s = 1.77
+sample = "Пур халӑх та уйрӑм пурӑнма пӗр тан праваллӑ. Ҫак правапа усӑ курса вӗсем хӑйсен политика статусне ирӗклӗн туса хураҫҫӗ, экономика, общество тата культура енӗпе ирӗклӗн аталанаҫҫӗ. Патшалӑхсен ҫак правӑна хисеплемелле, территори пӗр пӗтӗмлӗхӗн принципӗ унпа усӑ курма пӗр енлӗн чарса тӑракан чӑрмав пулмалла мар."
+sample_source = "UDHR article 1 (udhr_chv)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "8695749d49be938a0d4cd233a9a22f554064de7cae6c41cf48f0317bd4b86686" },
+  { name = "model.safetensors", size = 145228280, sha256 = "949a41fd8377f7fe499b50581d8cd0bf34de94df3589aac79f80042a26fdb049" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "1eeb0a4274d22f8f590b71ce8fabc086ab1f37baa0d87de82f9a965c93e58526" },
+  { name = "vocab.json", size = 459, sha256 = "c88b905a6be6dd68fd1d00a8781e286d3488bf29d5d8c755dda311c968b44c3c" },
+]
+
+[[lang]]
+code = "sah"
+id = "sah"
+names = "yakut|sakha|саха тыла"
+script = "Cyrillic"
+revision = "948d50c64dbddb4db388a14229c62f29e61c5f16"
+words_per_s = 1.66
+sample = "Дьон барыта бэйэ суолтатыгар уонна быраабыгар тэҥ буолан төрүүллэр. Кинилэр бары өркөн өйдөөх, суобастаах буолан төрүүллэр, уонна бэйэ бэйэлэригэр тылга кииринигэс быһыылара доҕордоһуу тыыннаах буолуохтаах."
+sample_source = "UDHR article 1 (udhr_sah)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "d76f3cad35e24a6d10f9d65d833555b7ab8020d8fa8d30eb5d70070ef15ae315" },
+  { name = "model.safetensors", size = 145232120, sha256 = "756997293ef2149746fff978ea4155757c503f03c12c590eff5b69a83ec96aac" },
+  { name = "special_tokens_map.json", size = 48, sha256 = "aa1238905a776cbeaa1158a0561ce0eb0f5a476e248b8c998143899d838b262e" },
+  { name = "tokenizer_config.json", size = 288, sha256 = "2ee43dd6c7e40c3759e2e83d879408547a6254bfb2a24eb8b8b5f21449cd139e" },
+  { name = "vocab.json", size = 514, sha256 = "76c7ec17b4abb257a0cb593a47ccf98635834c34cdaab237ecbbae3359ca636e" },
+]
+
+[[lang]]
+code = "os"
+id = "oss"
+names = "ossetian|ирон"
+script = "Cyrillic"
+revision = "2de3279cd5f8c3a87fd51c26419bfbefc1c75a06"
+words_per_s = 2.17
+sample = "Адӕймӕгтӕ се 'ппӕт дӕр райгуырынц сӕрибарӕй ӕмӕ ӕмхуызонӕй сӕ барты. Уыдон ӕххӕст сты зонд ӕмӕ намысӕй, ӕмӕ кӕрӕдзийӕн хъуамӕ уой ӕфсымӕрты хуызӕн."
+sample_source = "UDHR article 1 (udhr_oss)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "336d47b61b0b20c0a29bd76b7e25ac423b48bce4483c37f50308140df2626567" },
+  { name = "model.safetensors", size = 145224440, sha256 = "7ef571991bbb18d01d62a259636c272e39c461daea55a6c4833ed6dd76fef76e" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "32375527e8e6cf0bac4c4bd0ae0c80dae7507ac3705aa13fe63344d0fe4aa3bc" },
+  { name = "vocab.json", size = 398, sha256 = "277a502074bcb989e8abfb90c862180c9688aa2c865183b5eaa5daebf0657be6" },
+]
+
+[[lang]]
+code = "alt"
+id = "alt"
+names = "southern altai|altai|алтай"
+script = "Cyrillic"
+revision = "6445acc9757871c11f6cab3cb92ffc022dabef56"
+words_per_s = 2.05
+sample = "Ончо улус ак‐јарыкка јайым ла теҥ‐тай тап‐эриктӱ туулат. Олор санааукаалу ла чек кӱӱн‐тапту болуп бӱткен ле бой‐бойын карындаш кирези кӧрӧр лӧ јӱрер учурлу."
+sample_source = "UDHR article 1 (udhr_alt)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "7f48636cf8956cfd398c8dda72d2e4fc23d43aa16f5acde2119c1e572b8a65e5" },
+  { name = "model.safetensors", size = 145233656, sha256 = "53dc1f5b512cdbf96278878545d79f36758f7b8d59175d9dd969bb9661323cbf" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "132854615b6c91f5830f6970872ef1e85dd1927258f5ac8e60fb8db484296279" },
+  { name = "vocab.json", size = 536, sha256 = "b24ce07a8c0edab95f7e8b681cdab48ab945a2b4b2b9fbc3c7d695b02e11cd2a" },
+]
+
+[[lang]]
+code = "kjh"
+id = "kjh"
+names = "khakas|хакас"
+script = "Cyrillic"
+revision = "1cd75e3c3e14332d25dc9ec92e0c2c13de098934"
+words_per_s = 1.78
+sample = "Полған на кізі пос паза тиң тӧріпче паза тиң постың синін пілінгенін паза тӧрелерініңде полча. Олардың сағынғаны паза арығ сағыс пар паза харындастар чіли тудынарға киректер."
+sample_source = "UDHR article 1 (udhr_kjh)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "7f48636cf8956cfd398c8dda72d2e4fc23d43aa16f5acde2119c1e572b8a65e5" },
+  { name = "model.safetensors", size = 145233656, sha256 = "83a4c8b6af4053e49bdd3c7e16b2357e9cb8d15e9d9e11a4cf89a34174d55b11" },
+  { name = "special_tokens_map.json", size = 48, sha256 = "7807cfe333571a07dbcf74a5ad1e9755da2ff17a43f8fae808a76f48508d621b" },
+  { name = "tokenizer_config.json", size = 288, sha256 = "cbd8e40fea27e93ffa20fd6e4a2cacabd3303683323bbda6b8bac460c405f883" },
+  { name = "vocab.json", size = 538, sha256 = "2f5a2b983a6bbaf8ec2eaa8997f19620d15f3628a3e8d200a1c859e36f375ce7" },
+]
+
+[[lang]]
+code = "ug"
+id = "uig-script_arabic"
+names = "uyghur|ئۇيغۇرچە"
+script = "Arabic"
+revision = "841e7f1ecaf58844f45c9025ba0e05c241781923"
+words_per_s = 1.28
+sample = "ھەممە ئادەم زانىدىنلا ئەركىن، ئىززەت-ھۆرمەت ۋە ھوقۇقتا باپباراۋەر بولۇپ تۇغۇلغان. ئۇلار ئەقىلغە ۋە ۋىجدانغا ئىگە ھەمدە بىر-بىرىگە قېرىنداشلىق مۇناسىۋىتىگە خاس روھ بىلەن موئامىلە قىلىشى كېرەك."
+sample_source = "UDHR article 1 (udhr_uig_arab)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "e7dbd6e0ec39b90fd3b0a58e8d6604110efbaf189b84e876f9c86b124944fd69" },
+  { name = "model.safetensors", size = 145229816, sha256 = "60e5a59c178fa010860ec48c46ee843153ed9f9ea1bf09fb506986b844bb8e28" },
+  { name = "special_tokens_map.json", size = 48, sha256 = "f92ea9306cfd4e78fb484e06b1ca9fff9818fb5e7b66c87a441e9af14ed3289b" },
+  { name = "tokenizer_config.json", size = 302, sha256 = "a94c75de9ae421ea8110cc17766e940dc23d60bd96120d351eb7f2879ca9b200" },
+  { name = "vocab.json", size = 476, sha256 = "9841286a37eeb98ef323aab2a188fbe09bef91ff9897556e9c90805ee83455bb" },
+]
+
+[[lang]]
+code = "azb"
+id = "azb"
+names = "south azerbaijani|تۆرکجه"
+script = "Arabic"
+revision = "4ced51a3d78b1c72078af51f8bc2c777a3662078"
+words_per_s = 1.61
+sample = "هر برنامه ده نچه کتاب پیشنهاد الور کی اوشاخلار کتابخانیه گدنده اولاری اخدارسنار."
+sample_source = "FLORES-200 dev line 40 (azb_Arab)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "8695749d49be938a0d4cd233a9a22f554064de7cae6c41cf48f0317bd4b86686" },
+  { name = "model.safetensors", size = 145228280, sha256 = "e73c7a57b308c2f12cc9b2523071c4bc1818c2776c152515c2582cc486036dab" },
+  { name = "special_tokens_map.json", size = 48, sha256 = "0ca66b5ffd0213bc6ab77a0f46aad23f3711dcf136e0a1354918eea98d636808" },
+  { name = "tokenizer_config.json", size = 288, sha256 = "30f77577b1357bfae1a4b11161754c1c840fe345482ae440cdfc8e414c5c1126" },
+  { name = "vocab.json", size = 458, sha256 = "016045697746b3aa80d54de955ca08eb3415aebadc04fb1fedd16f84920dca76" },
+]
+
+[[lang]]
+code = "ti"
+id = "tir"
+names = "tigrinya|ትግርኛ"
+script = "Ethiopic"
+revision = "cd216946d4d313dc9083f492d9e7dba151dbd90e"
+words_per_s = 1.57
+sample = "ብመንፅር ክብርን መሰልን ኩሎም ሰባት እንትውለዱ ነፃን ማዕሪን እዮም፡፡ ምስትውዓልን ሕልናን ዝተዓደሎም ብምዃኖም ንሕድሕዶም ብሕውነታዊ መንፈስ ክተሓላለዩ ኦለዎም፡፡"
+sample_source = "UDHR article 1 (udhr_tir)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "dea2b227ff3c02a13b4f75dc25d3d693c7d047beb77f7b17bdeb6234ddcf9123" },
+  { name = "model.safetensors", size = 145219064, sha256 = "19a3dd1a9d2f40028d99cd3742d766a0924ee208dad309de4d2ca3eb6361be6f" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "7a1cc941d7ea26ad0a9f78e166a97a76b21de2f09e320e3b564bf2e22c5d85c4" },
+  { name = "tokenizer_config.json", size = 286, sha256 = "cf6fdbc91183488ecd6189e2820580af1753954f40d0966a9582337bb365a20a" },
+  { name = "vocab.json", size = 290, sha256 = "a07287509379fb6a2337f2342f4abd9602c42fa42ead319d2fedf748ce162504" },
+]
+
+[[lang]]
+code = "mai"
+id = "mai"
+names = "maithili|मैथिली"
+script = "Devanagari"
+revision = "8607c3059206ed4c1991521e80c2b1df07b7c80e"
+words_per_s = 1.6
+sample = "सभ मानव जन्मतः स्वतन्त्र अछि तथा गरिमा आʼ अधिकारमे समान अछि। सभकेँ अपन–अपन बुद्धि आʼ विवेक छैक आओर सभकेँ एक दोसराक प्रति सौहार्दपूर्ण व्यवहार करबाक चाही।"
+sample_source = "UDHR article 1 (udhr_mai)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "b9c234cee6a668db5c83a7358f40e9fa1a2d4ad7d6a5a904f0d6531d3e658bf1" },
+  { name = "model.safetensors", size = 145249016, sha256 = "af00259d232e39186086b4bc8c4b61384560def7db5ba196aae7d96410d05304" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "c6528b929a1fc29f1b1cbef46937e64a7d6b638508a55037a6c97ed2b551f225" },
+  { name = "vocab.json", size = 843, sha256 = "415d9e1e801c3f277dfbd1393fbd681244cc70047f9cb2c22fc4ad5cbe544d2d" },
+]
+
+[[lang]]
+code = "mag"
+id = "mag"
+names = "magahi|मगही"
+script = "Devanagari"
+revision = "b4abc9a4e61e38070539dbe543fab06c9db5dad4"
+words_per_s = 2.05
+sample = "सब लोग आजादे जन्म लेब हई तथा सब के बराबरे सम्मान और अधिकार हइ। हुनखो के पास समझ-बूझ और अंत:करण के आवाज होब हई। और हुनका दोसरो के साथ भाईचारा के व्यवहार करे पड़ हई।"
+sample_source = "UDHR article 1 (udhr_mag)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "c7d8d9374be90e2e01211e07cf73f8c333a89b4c4b8c81c2f97ebdb7876921f1" },
+  { name = "model.safetensors", size = 145251320, sha256 = "1bd7810b2a67681171158ddaaece5b70c7f98888bc697889ba2ae85671b1301d" },
+  { name = "special_tokens_map.json", size = 49, sha256 = "42f47dcbc9101cb419923ba1fc5a2fd84be197d8be77113198d72ffcf584cf5a" },
+  { name = "tokenizer_config.json", size = 289, sha256 = "a1a99f8f5e0319ab71bcc7b3461472f589ed81cc875796ba0357d6a3b3808692" },
+  { name = "vocab.json", size = 878, sha256 = "371dab6fea39d2f1983f497faacb2fd819e41b7a20d0e9c94c55f363992a88fd" },
+]
+
+[[lang]]
+code = "awa"
+id = "awa"
+names = "awadhi|अवधी"
+script = "Devanagari"
+revision = "24a704285298309022861b4a17a66901283aa877"
+words_per_s = 2.21
+sample = "हर कार्यक्रमवा किताब का बारे मा सुझाव भी देई हइस जब लरिकन अपन लाइब्रेरी जांय तब लरिकन का वोका खोजै का चाही।"
+sample_source = "FLORES-200 dev line 40 (awa_Deva)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "37c1cb9d4ff7a81dbe7126f9209a8f42c3a76170dc7ff251cebfc99ec3290773" },
+  { name = "model.safetensors", size = 145258232, sha256 = "1d134fead14e59878a90f00e731f0fcbbed48147467c2ef6e83451e3690051cf" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "c159092edaf11e58f021073631eaf14d5d82b476b7a8a77f11a1aaf5d06eef74" },
+  { name = "vocab.json", size = 979, sha256 = "9a6019fd9b56c0775b285f692f8e7848ac7f3c95f3388086fb2c21113d1d21a8" },
+]
+
+[[lang]]
+code = "as"
+id = "asm"
+names = "assamese|অসমীয়া"
+script = "Bengali"
+revision = "c9472cc5e1ea965e4b57c147426ed826197d3ae2"
+words_per_s = 1.98
+sample = "প্ৰত্যেক শ্ব'য়ে কিতাপসমূহৰ বাবে পৰামৰ্শসমূহৰ যোগান ধৰিব যি শিশুসকলে চাব লাগিব যেতিয়া তেওঁলোকে তেওঁলোকৰ পুথিভঁৰাললৈ যাব৷"
+sample_source = "FLORES-200 dev line 40 (asm_Beng)"
+files = [
+  { name = "config.json", size = 1641, sha256 = "b9c234cee6a668db5c83a7358f40e9fa1a2d4ad7d6a5a904f0d6531d3e658bf1" },
+  { name = "model.safetensors", size = 145249016, sha256 = "f6b652b61d6dbd338ad4c2b4662e3f92b070a303d81a257607adb0103091f0a8" },
+  { name = "special_tokens_map.json", size = 47, sha256 = "845f635933c404f060a1d7a2f4c4494bf4a91f8ebec99a41108778d026426dfc" },
+  { name = "tokenizer_config.json", size = 287, sha256 = "696699ade174c461f0b1effc0a50278ee2e286e90e6d54b935c5853632e7b5d7" },
+  { name = "vocab.json", size = 839, sha256 = "10eff2c2120047752c07921cd42cc789c83cea8242f1906931f3ce3ed3d56c4c" },
+]

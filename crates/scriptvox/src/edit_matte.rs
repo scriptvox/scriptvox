@@ -199,6 +199,11 @@ fn ask_row(
         max_spend: a.max_spend,
         plan_only: a.plan,
         idempotency_key: None,
+        song: None,
+        generated: false,
+        own: false,
+        consent: None,
+        test_pattern: false,
         seed: None,
     });
     if a.plan || !got.ok {

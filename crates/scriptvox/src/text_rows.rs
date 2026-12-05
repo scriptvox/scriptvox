@@ -19,6 +19,14 @@ pub struct TextRow {
     pub usd_per_1m_in: f64,
     #[serde(default)]
     pub usd_per_1m_out: f64,
+    /// `false`: ask the server to skip the model's thinking part (`chat_template_kwargs.enable_thinking`, as vLLM and
+    /// SGLang take it). A thinking model can spend minutes and all its tokens before it answers.
+    #[serde(default = "yes")]
+    pub think: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn none() -> String {
@@ -207,6 +215,32 @@ pub fn plan(
     max_spend: Option<f64>,
     plan_only: bool,
 ) -> Result<Budget, Box<Envelope>> {
+    plan_with(
+        command,
+        row,
+        inputs,
+        max_calls,
+        in_chars,
+        max_tokens,
+        max_spend,
+        plan_only,
+        crate::plan::approved(),
+    )
+}
+
+/// `plan` with the approval given, not this process's `--approve`: `serve` answers many requests in one process.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_with(
+    command: &str,
+    row: TextRow,
+    inputs: Value,
+    max_calls: u32,
+    in_chars: usize,
+    max_tokens: u32,
+    max_spend: Option<f64>,
+    plan_only: bool,
+    approved: Option<&str>,
+) -> Result<Budget, Box<Envelope>> {
     let cost = row.worst(in_chars, max_tokens) * max_calls as f64;
     let id = crate::plan::plan_id(&json!({
         "command": command, "row": row.name, "base": row.base, "model": row.model,
@@ -237,7 +271,7 @@ pub fn plan(
     }
     // A row on a network service with no price: the cost is not known, so the person decides each time. Without
     // this, a second row at the same service with the price left out would run with no approval.
-    if !row.paid() && !row.local() && crate::plan::approved() != Some(id.as_str()) {
+    if !row.paid() && !row.local() && approved != Some(id.as_str()) {
         return Err(Box::new(crate::plan::approval_fail(
             command,
             format!(
@@ -250,7 +284,7 @@ pub fn plan(
     if let Some(env) = crate::plan::over_cap(command, &id, cost, max_spend, vec![]) {
         return Err(Box::new(env));
     }
-    if crate::plan::needs_approval(&id, cost, crate::plan::approved()).is_some() {
+    if crate::plan::needs_approval(&id, cost, approved).is_some() {
         let mut env = crate::plan::approval_fail(
             command,
             format!(
@@ -271,6 +305,16 @@ pub fn plan(
     })
 }
 
+/// The characters of the messages' contents.
+pub fn chars_of(messages: &Value) -> usize {
+    messages
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| m["content"].as_str().map_or(0, str::len))
+        .sum()
+}
+
 /// Why a call failed: (exit, message, fix). The message holds the host and the HTTP code, never a key or a body.
 pub type ChatErr = (Exit, String, String);
 
@@ -280,26 +324,47 @@ impl Budget {
         self.spent + self.row.worst(in_chars, max_tokens) <= self.cap + 1e-9
     }
 
-    /// One chat call. The answer text, or the failure.
+    /// One chat call. The answer text, or the failure. An answer that the service cut at `max_tokens`
+    /// (`finish_reason: length`) is asked one more time with 4 times the room, when the approved cost has room for it:
+    /// a thinking model spends its room on reasoning first (real run 2 Dec 2026: Qwen3.8-27B used all 3000 tokens of an
+    /// episode to count words, and the answer was empty or cut inside its JSON).
     pub fn chat(&mut self, system: &str, user: &str, max_tokens: u32) -> Result<String, ChatErr> {
+        let messages =
+            json!([{"role": "system", "content": system}, {"role": "user", "content": user}]);
+        self.chat_messages(&messages, max_tokens)
+    }
+
+    /// `chat` with a whole list of chat messages (`{"role", "content"}`), for a conversation with roles.
+    pub fn chat_messages(&mut self, messages: &Value, max_tokens: u32) -> Result<String, ChatErr> {
+        let (answer, cut) = self.chat_once(messages, max_tokens)?;
+        let more = max_tokens.saturating_mul(4);
+        if cut && self.can_call(chars_of(messages), more) {
+            return Ok(self.chat_once(messages, more)?.0);
+        }
+        Ok(answer)
+    }
+
+    /// One request: the answer text and whether the service cut it at `max_tokens`.
+    fn chat_once(&mut self, messages: &Value, max_tokens: u32) -> Result<(String, bool), ChatErr> {
         let row = &self.row;
         let retry =
             "Start the server or check the row, then run the same command again.".to_string();
         let agent = crate::http_rows::agent_ca(180, None)
             .map_err(|e| (Exit::Error, e, "Check the CA file.".to_string()))?;
-        let messages =
-            json!([{"role": "system", "content": system}, {"role": "user", "content": user}]);
         // Two request shapes. Older servers (and most local ones) take `max_tokens` and `temperature`. Newer hosted
         // models refuse both and take `max_completion_tokens`. A refused request (HTTP 400 that names the field) costs
         // nothing, so the second shape is tried one time, and the command keeps it for its later calls.
         let mut newer = self.newer;
         let mut resp = loop {
-            let body = if newer {
+            let mut body = if newer {
                 json!({"model": row.model, "max_completion_tokens": max_tokens, "stream": false, "messages": messages})
             } else {
                 json!({"model": row.model, "temperature": 0, "max_tokens": max_tokens, "stream": false, "messages": messages})
+            };
+            if !row.think {
+                body["chat_template_kwargs"] = json!({"enable_thinking": false});
             }
-            .to_string();
+            let body = body.to_string();
             let mut req = agent
                 .post(&format!(
                     "{}/v1/chat/completions",
@@ -373,12 +438,19 @@ impl Budget {
                 fix,
             ));
         }
-        let v: Value = resp
-            .body_mut()
-            .read_to_string()
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+        let raw = resp.body_mut().read_to_string().unwrap_or_default();
+        // `SCRIPTVOX_TEXT_DEBUG=<folder>`: each call's messages and the raw answer, one file per call. Off by default;
+        // the key is a header and is never written.
+        if let Some(dir) = std::env::var_os("SCRIPTVOX_TEXT_DEBUG") {
+            let dir = std::path::PathBuf::from(dir);
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(
+                dir.join(format!("call-{:02}.json", self.calls)),
+                json!({"model": row.model, "max_tokens": max_tokens, "messages": messages, "answer": raw})
+                    .to_string(),
+            );
+        }
+        let v: Value = serde_json::from_str(&raw).unwrap_or_default();
         let content = v["choices"][0]["message"]["content"]
             .as_str()
             .unwrap_or("")
@@ -387,10 +459,10 @@ impl Budget {
         let tokens =
             |field: &str, chars: usize| v["usage"][field].as_f64().unwrap_or(chars as f64 / 2.0);
         self.spent += row.cost(
-            tokens("prompt_tokens", system.len() + user.len()),
+            tokens("prompt_tokens", chars_of(messages)),
             tokens("completion_tokens", content.len()),
         );
-        Ok(content)
+        Ok((content, v["choices"][0]["finish_reason"] == "length"))
     }
 }
 
@@ -449,6 +521,7 @@ pub fn connect(
         key: a.key_name.clone().unwrap_or_else(none),
         usd_per_1m_in: a.usd_in.unwrap_or(0.0),
         usd_per_1m_out: a.usd_out.unwrap_or(0.0),
+        think: !a.no_think,
     };
     // On a dry run a new key name is not declared yet: that is not a fault of the row.
     if let Some(e) = row
@@ -480,13 +553,14 @@ pub fn connect(
         ));
     }
     let block = format!(
-        "[[text]]\nname = {}\nbase = {}\nmodel = {}\nkey = {}\nusd_per_1m_in = {}\nusd_per_1m_out = {}\n",
+        "[[text]]\nname = {}\nbase = {}\nmodel = {}\nkey = {}\nusd_per_1m_in = {}\nusd_per_1m_out = {}\n{}",
         q(&row.name),
         q(&row.base),
         q(&row.model),
         q(&row.key),
         row.usd_per_1m_in,
-        row.usd_per_1m_out
+        row.usd_per_1m_out,
+        if row.think { "" } else { "think = false\n" }
     );
     let file = crate::keys::overlay_file();
     let shape = json!({"name": row.name, "base": row.base, "model": row.model, "key": row.key, "paid": row.paid()});
@@ -544,6 +618,7 @@ mod tests {
             key: "none".into(),
             usd_per_1m_in: 0.0,
             usd_per_1m_out: 0.0,
+            think: true,
         };
         let plan = |base: &str| {
             super::plan(

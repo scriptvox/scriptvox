@@ -173,7 +173,7 @@ pub fn render(ff: &Ffmpeg, run_dir: &Path, chunk_dir: &Path, job: &Job) -> Resul
             run_dir,
             &a,
             Some(job.fontconfig),
-            crate::engine_ffmpeg::watchdog(),
+            crate::engine_ffmpeg::watchdog(frames as f64 / f64::from(job.fps)),
         )?;
         if fault.is_some_and(|n| n < n_chunks) {
             return Err(RunError::Failed(format!(

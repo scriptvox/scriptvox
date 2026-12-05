@@ -1069,6 +1069,70 @@ fn dub_of_a_scriptvox_video_warns_about_its_burned_captions() {
     );
 }
 
+/// `dub --voice-sample`: the sample takes the open voice (`--tts selfhost`), and nothing goes out before it is ready.
+#[test]
+fn dub_with_a_voice_sample_stops_for_consent_first() {
+    let Some(ff) = common::ready() else { return };
+    let e = common::Env::new(&ff);
+    let p = e.dir.path();
+    let st = std::process::Command::new(&ff)
+        .current_dir(p)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=30:d=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=500:d=4",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            "-y",
+            "src.mp4",
+        ])
+        .status()
+        .unwrap();
+    assert!(st.success());
+    std::fs::write(
+        p.join("l.json"),
+        r#"{"lines": [{"start": 0.5, "end": 3.5, "text": "A new line."}]}"#,
+    )
+    .unwrap();
+    std::fs::copy(p.join("voice.mp3"), p.join("me.mp3")).unwrap();
+    let o = e
+        .cmd("ok")
+        .args([
+            "dub",
+            "src.mp4",
+            "--lines",
+            "l.json",
+            "--lang",
+            "en",
+            "--voice-sample",
+            "me.mp3",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    // This home has no service of its own: the stop names it, so the sample chose the open voice. With a service,
+    // the next stop is the consent record (`make` test `a_voice_sample_needs_the_open_voice_and_a_consent_record`).
+    assert_eq!(o.status.code(), Some(10), "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("your own GPU service"),
+        "{v}"
+    );
+}
+
 #[test]
 fn dub_runs_lines_as_one_make_and_keeps_the_source_size() {
     let Some(ff) = common::ready() else { return };

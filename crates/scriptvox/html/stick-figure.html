@@ -1,0 +1,26 @@
+svg{position:absolute;left:0;bottom:30vh;width:100vw;height:40vh;overflow:visible}
+.s{stroke:#fff;stroke-width:6;stroke-linecap:round;fill:none}
+.q{fill:var(--accent,#ffd23f);stroke:none;font:700 90px sans-serif;opacity:0}
+.bub{position:absolute;max-width:56vw;top:24vh;background:#fff;color:#111;border-radius:3vmin;padding:2.4vmin 3.2vmin;font-weight:700;font-size:4.6vmin;opacity:0}
+</style></head><body><svg viewBox="0 0 1000 500" preserveAspectRatio="xMidYMax meet"><g id="fig" class="s"><circle cx="0" cy="-330" r="38"/><line x1="0" y1="-292" x2="0" y2="-150"/><line id="la" x1="0" y1="-260" x2="-60" y2="-190"/><line id="ra" x1="0" y1="-260" x2="60" y2="-190"/><line id="ll" x1="0" y1="-150" x2="-40" y2="0"/><line id="rl" x1="0" y1="-150" x2="40" y2="0"/><text id="q" class="q" x="40" y="-390">?</text></g></svg><div class="bub" id="b"></div><script>
+/*BOOT*/
+// Poses: wave (walk in, then wave), run (run in fast, then run on the spot), jump (walk in, then jump with arms up),
+// think (walk in, then a hand to the head and a question mark). Any other value is wave.
+const pose = ["run", "jump", "think"].includes(D.pose) ? D.pose : "wave";
+document.getElementById("b").textContent = D.text || "";
+const walk = Number(D.walk ?? (pose === "run" ? 1.0 : 2.0)), setp = (id, x2, y2) => { const e = document.getElementById(id); e.setAttribute("x2", x2); e.setAttribute("y2", y2); };
+onFrame((t) => {
+  const k = ease(t / walk), x = RTL ? 1100 - 600 * k : -100 + 600 * k, after = t > walk, d = t - walk;
+  // Legs: a stride while it moves (twice as fast when it runs, and on the spot after), still after.
+  const fast = pose === "run", step = !after || fast ? Math.sin(t * (fast ? 16 : 9)) : 0;
+  const hop = pose === "jump" && after ? Math.abs(Math.sin(d * 5)) * 90 : 0, lean = fast ? (RTL ? -12 : 12) : 0;
+  document.getElementById("fig").setAttribute("transform", `translate(${x},${480 - hop}) rotate(${lean})`);
+  setp("ll", -40 * step - (step === 0 ? 30 : 0), 0); setp("rl", 40 * step + (step === 0 ? 30 : 0), 0);
+  if (pose === "wave") { const w = after ? Math.sin(d * 10) : 0; setp("ra", 55 + 15 * w, after ? -330 : -190); setp("la", -60, -190); }
+  else if (pose === "run") { setp("ra", 60 * step, -200); setp("la", -60 * step, -200); }
+  else if (pose === "jump") { setp("ra", after ? 70 : 60, after ? -360 : -190); setp("la", after ? -70 : -60, after ? -360 : -190); }
+  else { setp("ra", after ? 30 : 60, after ? -345 : -190); setp("la", -60, -190); }
+  document.getElementById("q").style.opacity = pose === "think" ? ease((d - 0.2) / 0.4) : 0;
+  const b = document.getElementById("b"), kb = D.text ? ease((d - 0.2) / 0.4) : 0; b.style.opacity = kb; b.style[RTL ? "right" : "left"] = "46vw"; b.style.transform = `scale(${0.8 + 0.2 * kb})`;
+});
+</script></body></html>

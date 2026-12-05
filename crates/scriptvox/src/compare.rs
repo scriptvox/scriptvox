@@ -6,7 +6,6 @@ use crate::envelope::Envelope;
 use crate::exit::Exit;
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::process::Command;
 
 pub struct Args {
     pub a: PathBuf,
@@ -94,7 +93,8 @@ pub fn run(a: Args) -> Envelope {
         "[0:v]fps={fps},setpts=PTS-STARTPTS[x];[1:v]scale={}:{},fps={fps},setpts=PTS-STARTPTS[y];[x][y]ssim=stats_file=-:shortest=1",
         ra.width, ra.height
     );
-    let done = Command::new(&ff.ffmpeg)
+    let done = ff
+        .command()
         .args(["-hide_banner", "-nostdin", "-loglevel", "error"])
         // Both were read by `readback` above, which refuses a file that is not plain media.
         .args(crate::media_gate::input(&a.a).unwrap_or_default())

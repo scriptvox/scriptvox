@@ -1,0 +1,11 @@
+.c{position:absolute;inset:0;display:flex;flex-wrap:wrap;align-content:center;justify-content:center;gap:0 2.2vmin;padding:0 8vw;font-weight:800;font-size:9vmin;line-height:1.3;text-align:center}
+.c span{display:inline-block}
+.c .m{background-image:linear-gradient(color-mix(in srgb,var(--accent) 70%,transparent),color-mix(in srgb,var(--accent) 70%,transparent));background-repeat:no-repeat;background-position:0 88%;background-size:0 45%;padding:0 .8vmin}
+</style></head><body><div class="c sh" id="c"></div><script>
+/*BOOT*/
+// `mark`: the index of one word, or [first, last] word indexes, under the marker. It sweeps in the reading direction.
+const M = Array.isArray(D.mark) ? D.mark.map(Number) : [Number(D.mark ?? -1), Number(D.mark ?? -1)];
+const marked = [];
+String(D.text || "").split(/\s+/).filter(Boolean).forEach((w, i) => { const s = el("span", i >= M[0] && i <= M[1] ? "m" : "", w); if (s.className) { if (RTL) s.style.backgroundPosition = "100% 88%"; marked.push(s); } document.getElementById("c").append(s); });
+onFrame((t) => { document.getElementById("c").style.opacity = ease(t / 0.3); marked.forEach((s, i) => { s.style.backgroundSize = `${ease((t - 0.4 - i * 0.25) / 0.4) * 100}% 45%`; }); });
+</script></body></html>

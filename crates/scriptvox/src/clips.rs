@@ -20,6 +20,9 @@ pub struct Args {
     pub caption_style: crate::caption_style::Style,
     pub lang: Option<String>,
     pub plan: bool,
+    /// `--by vision`: the vision service scores the shots by what they show; no speech is read
+    /// (`docs/specs/clips-vision.md`).
+    pub vision: bool,
     pub terms: Option<crate::say::Terms>,
     pub use_system: bool,
 }
@@ -265,62 +268,16 @@ fn run_sdr(a: Args) -> Envelope {
             "Lower --min, or use `scriptvox edit` on this video.",
         );
     }
-    // Before the transcript: without this service the talk's sound would leave for nothing.
-    if let Err((exit, e)) = judge::need_vision() {
-        return fail(exit, e, "Set a vision service, or pick parts yourself.");
-    }
-    let (doc, _) = match crate::analyze::transcribe_terms(
-        &ff,
-        &a.input,
-        a.lang.as_deref(),
-        total,
-        a.terms.as_ref(),
-    ) {
-        Ok(d) => d,
-        Err(mut env) => {
-            env.command = "clips".into();
-            return *env;
-        }
+    let (spans, texts, picks, doc_file, units) = match if a.vision {
+        vision_picks(&a, &ff, total)
+    } else {
+        talk_picks(&a, &ff, total)
+    } {
+        Ok(x) => x,
+        Err(env) => return *env,
     };
-    let sentences: Vec<Value> = doc["sentences"].as_array().cloned().unwrap_or_default();
-    let spans: Vec<Span> = sentences
-        .iter()
-        .map(|s| {
-            (
-                s["start"].as_f64().unwrap_or(0.0),
-                s["end"].as_f64().unwrap_or(0.0),
-            )
-        })
-        .collect();
-    // A long talk goes in pieces of about 20 minutes that overlap by a clip, so no list is too long for the model. Each
-    // piece gives its best, and the scores decide.
-    let mut all = Vec::new();
-    for (lo, hi) in pick_chunks(&spans, PICK_CHUNK_S, a.max) {
-        let reply =
-            match ask_picks(&sentences[lo..hi], a.count, a.min, a.max) {
-                Ok(r) => r,
-                Err((exit, e)) => return fail(
-                    exit,
-                    e,
-                    "Run it again, or pick parts yourself from `scriptvox analyze --transcript`.",
-                ),
-            };
-        all.extend(shift_picks(&reply, lo));
-    }
-    let reply = json!({"clips": all}).to_string();
-    let picks = valid_picks(&reply, &spans, a.min, a.max, a.count);
-    if picks.is_empty() {
-        return fail(
-            Exit::GateFailed,
-            format!(
-                "no part of {:.0} to {:.0} s stands alone in {} sentences",
-                a.min,
-                a.max,
-                sentences.len()
-            ),
-            "Widen --min and --max, or pick parts yourself from `scriptvox analyze --transcript`.",
-        );
-    }
+    // A little air around the first and last word, as the edit skill says; a shot is cut on its own cuts.
+    let (before, after) = if a.vision { (0.0, 0.0) } else { (0.15, 0.2) };
     let stem = a
         .input
         .file_stem()
@@ -328,9 +285,8 @@ fn run_sdr(a: Args) -> Envelope {
     let mut clips = Vec::new();
     let mut failed = None;
     for (n, p) in picks.iter().enumerate() {
-        // A little air around the first and last word, as the edit skill says.
-        let from = (spans[p.first].0 - 0.15).max(0.0);
-        let to = (spans[p.last].1 + 0.2).min(total);
+        let from = (spans[p.first].0 - before).max(0.0);
+        let to = (spans[p.last].1 + after).min(total);
         // Never over an earlier short: another talk or another run may have the same name.
         let out = (0..)
             .map(|k| match k {
@@ -340,10 +296,7 @@ fn run_sdr(a: Args) -> Envelope {
             .map(|name| PathBuf::from("scriptvox-out").join(name))
             .find(|p| !p.exists())
             .unwrap();
-        let text: Vec<&str> = sentences[p.first..=p.last]
-            .iter()
-            .filter_map(|s| s["text"].as_str())
-            .collect();
+        let text: Vec<&str> = texts[p.first..=p.last].iter().map(String::as_str).collect();
         let mut row = json!({
             "rank": n + 1, "score": p.score, "hook": p.hook, "why": p.why,
             "from": (from * 100.0).round() / 100.0, "to": (to * 100.0).round() / 100.0,
@@ -383,9 +336,10 @@ fn run_sdr(a: Args) -> Envelope {
                 blur: vec![],
                 from: Some(from),
                 to: Some(to),
-                captions: Some(a.captions.clone()),
+                // By vision no speech was read: no captions.
+                captions: (!a.vision).then(|| a.captions.clone()),
                 // The talk was heard once above: each clip takes its words from there, so a paid row is not paid twice.
-                captions_file: doc["file"].as_str().map(PathBuf::from),
+                captions_file: doc_file.clone(),
                 captions_second: None,
                 lang: a.lang.clone(),
                 // A hook the fonts cannot draw (an emoji from the model) is left out: the short still works.
@@ -398,6 +352,10 @@ fn run_sdr(a: Args) -> Envelope {
                 sfx_level: None,
                 speed_ranges: None,
                 small: Default::default(),
+                layout: None,
+                with: None,
+                speakers: None,
+                swap_speakers: false,
                 caption_style: a.caption_style.clone(),
                 music_cut: (None, None),
                 background: None,
@@ -424,8 +382,10 @@ fn run_sdr(a: Args) -> Envelope {
         None => Envelope::ok("clips"),
     };
     env.metrics.insert("clips".into(), json!(clips.len()));
-    env.metrics
-        .insert("sentences".into(), json!(sentences.len()));
+    env.metrics.insert(
+        if a.vision { "shots" } else { "sentences" }.into(),
+        json!(units),
+    );
     if !a.plan {
         env.artifacts
             .insert("video".into(), clips[0]["video"].clone());
@@ -445,6 +405,248 @@ fn run_sdr(a: Args) -> Envelope {
         };
     }
     env.with("clips", json!(clips))
+}
+
+/// The sentences (times and text), the picks and the transcript file of a talk.
+type Picked = (Vec<Span>, Vec<String>, Vec<Pick>, Option<PathBuf>, usize);
+
+fn talk_picks(a: &Args, ff: &Ffmpeg, total: f64) -> Result<Picked, Box<Envelope>> {
+    // Before the transcript: without this service the talk's sound would leave for nothing.
+    if let Err((exit, e)) = judge::need_vision() {
+        return Err(Box::new(fail(
+            exit,
+            e,
+            "Set a vision service, or pick parts yourself.",
+        )));
+    }
+    let (doc, _) = match crate::analyze::transcribe_terms(
+        ff,
+        &a.input,
+        a.lang.as_deref(),
+        total,
+        a.terms.as_ref(),
+    ) {
+        Ok(d) => d,
+        Err(mut env) => {
+            env.command = "clips".into();
+            return Err(env);
+        }
+    };
+    let sentences: Vec<Value> = doc["sentences"].as_array().cloned().unwrap_or_default();
+    let spans: Vec<Span> = sentences
+        .iter()
+        .map(|s| {
+            (
+                s["start"].as_f64().unwrap_or(0.0),
+                s["end"].as_f64().unwrap_or(0.0),
+            )
+        })
+        .collect();
+    // A long talk goes in pieces of about 20 minutes that overlap by a clip, so no list is too long for the model. Each
+    // piece gives its best, and the scores decide.
+    let mut all = Vec::new();
+    for (lo, hi) in pick_chunks(&spans, PICK_CHUNK_S, a.max) {
+        let reply =
+            match ask_picks(&sentences[lo..hi], a.count, a.min, a.max) {
+                Ok(r) => r,
+                Err((exit, e)) => return Err(Box::new(fail(
+                    exit,
+                    e,
+                    "Run it again, or pick parts yourself from `scriptvox analyze --transcript`.",
+                ))),
+            };
+        all.extend(shift_picks(&reply, lo));
+    }
+    let reply = json!({"clips": all}).to_string();
+    let picks = valid_picks(&reply, &spans, a.min, a.max, a.count);
+    if picks.is_empty() {
+        return Err(Box::new(fail(
+            Exit::GateFailed,
+            format!(
+                "no part of {:.0} to {:.0} s stands alone in {} sentences",
+                a.min,
+                a.max,
+                sentences.len()
+            ),
+            "Widen --min and --max, or pick parts yourself from `scriptvox analyze --transcript`.",
+        )));
+    }
+    let texts = sentences
+        .iter()
+        .map(|s| s["text"].as_str().unwrap_or("").to_string())
+        .collect();
+    let file = doc["file"].as_str().map(PathBuf::from);
+    Ok((spans, texts, picks, file, sentences.len()))
+}
+
+/// The shots of a video (a shot longer than `max` is split in equal pieces), at most this many scored.
+const MAX_SHOTS: usize = crate::shots::MAX_CALLS * crate::shots::BATCH;
+
+/// Shots from the cuts; a shot longer than `max` becomes equal pieces of at most `max`, so a long take can be a part.
+fn shot_spans(shots: &[Span], max: f64) -> Vec<Span> {
+    shots
+        .iter()
+        .flat_map(|&(s, e)| {
+            let n = ((e - s) / max).ceil().max(1.0) as usize;
+            let step = (e - s) / n as f64;
+            (0..n).map(move |i| (s + step * i as f64, s + step * (i + 1) as f64))
+        })
+        .collect()
+}
+
+/// One vision request for a batch of shots: (start, end, measured change, key frame JPEG).
+fn score_request(model: &str, batch: &[(f64, f64, f64, Vec<u8>)]) -> Value {
+    use base64::Engine as _;
+    let mut content = vec![];
+    for (i, (s, e, change, jpg)) in batch.iter().enumerate() {
+        content.push(json!({"type": "text", "text": format!(
+            "Shot {}: {s:.1} to {e:.1} s, measured picture change {change:.2} (0 still, 0.1 and more: much motion).", i + 1)}));
+        content.push(json!({"type": "image_url", "image_url": {"url": format!(
+            "data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg))}}));
+    }
+    content.push(json!({"type": "text", "text": format!(
+        "These {} frames are the key frames of shots of one video, in time order. For each shot reply with: `score`: 1 to \
+         10, how much a viewer wants to see this shot in a highlight reel (action, faces and emotion, a change or a \
+         surprise score high; an empty, flat or static frame scores low; be strict). `what`: what is in the shot, at \
+         most 15 words. `hook`: a headline of at most 6 words. `why`: the reason for the score, at most 12 words. \
+         Describe only what the frame shows; name no real person, brand or place. Reply with JSON only.",
+        batch.len()
+    )}));
+    let item = json!({"type": "object", "properties": {
+        "score": {"type": "integer"}, "what": {"type": "string"}, "hook": {"type": "string"}, "why": {"type": "string"}},
+        "required": ["score", "what", "hook", "why"]});
+    json!({
+        "model": model,
+        "temperature": 0,
+        "max_tokens": 200 + 120 * batch.len(),
+        "messages": [{"role": "user", "content": content}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "highlights", "schema": {
+            "type": "object",
+            "properties": {"shots": {"type": "array", "items": item, "minItems": batch.len(), "maxItems": batch.len()}},
+            "required": ["shots"]
+        }}},
+        "chat_template_kwargs": {"enable_thinking": false}
+    })
+}
+
+/// The scores of `n` shots: one entry per shot, a score of 1 to 10. Text around the JSON (a thinking part) is allowed.
+fn parse_scores(text: &str, n: usize) -> Result<Vec<Value>, String> {
+    let v = crate::text_rows::first_json(text).ok_or("the reply holds no JSON object")?;
+    let list = v["shots"]
+        .as_array()
+        .ok_or("the reply has no `shots` list")?;
+    if list.len() != n {
+        return Err(format!("the reply has {} shots, not {n}", list.len()));
+    }
+    let cut = |x: &Value, max: usize| {
+        x.as_str()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(max)
+            .collect::<String>()
+    };
+    list.iter()
+        .enumerate()
+        .map(|(i, s)| match s["score"].as_u64() {
+            Some(score @ 1..=10) => Ok(json!({"score": score, "what": cut(&s["what"], 120),
+                "hook": cut(&s["hook"], 60), "why": cut(&s["why"], 120)})),
+            _ => Err(format!("shot {}: `score` must be 1 to 10", i + 1)),
+        })
+        .collect()
+}
+
+/// The shots scored by the vision service, and the picks: the best shots, each grown by whole shots to `--min`.
+fn vision_picks(a: &Args, ff: &Ffmpeg, total: f64) -> Result<Picked, Box<Envelope>> {
+    let url = judge::need_vision().map_err(|(exit, e)| {
+        Box::new(fail(
+            exit,
+            e,
+            "Set a vision service, or pick parts yourself with `scriptvox analyze --shots`.",
+        ))
+    })?;
+    let cuts = crate::analyze::picture_cuts(ff, &a.input, 0.25).map_err(|e| {
+        Box::new(fail(
+            Exit::Error,
+            e,
+            "Check the video with `scriptvox check`.",
+        ))
+    })?;
+    let mut spans = shot_spans(&crate::analyze::shot_stats(&cuts, total).0, a.max);
+    spans.truncate(MAX_SHOTS);
+    let grey = crate::shots::grey_frames(ff, &a.input).unwrap_or_default();
+    let stem = a
+        .input
+        .file_stem()
+        .map_or("video".into(), |s| s.to_string_lossy().into_owned());
+    let dir = PathBuf::from("scriptvox-out").join(format!("{stem}.highlights"));
+    let _ = std::fs::create_dir_all(&dir);
+    let model = judge::vision_model();
+    let mut seen: Vec<Value> = Vec::new();
+    for (c, idx) in (0..spans.len())
+        .collect::<Vec<_>>()
+        .chunks(crate::shots::BATCH)
+        .enumerate()
+    {
+        let mut batch = Vec::new();
+        for &i in idx {
+            let (s, e) = spans[i];
+            let f = dir.join(format!("shot{:02}.jpg", i + 1));
+            let jpg = judge::grab(ff, &a.input, s + (e - s) / 3.0, 512, &f).map_err(|e| {
+                Box::new(fail(
+                    Exit::Error,
+                    format!("shot {}: no key frame: {e}", i + 1),
+                    "Check the video with `scriptvox check`.",
+                ))
+            })?;
+            let change = crate::shots::motion(&grey, s, e)["change"]
+                .as_f64()
+                .unwrap_or(0.0);
+            batch.push((s, e, change, jpg));
+        }
+        let body = score_request(&model, &batch);
+        // A reply that fails or cannot be read is asked once more.
+        let once = || {
+            judge::ask(&url, &body)
+                .and_then(|t| parse_scores(&t, batch.len()).map_err(|e| (Exit::Error, e)))
+        };
+        let got = once().or_else(|_| once()).map_err(|(exit, e)| {
+            Box::new(fail(exit, format!("request {}: the vision service gave no usable scores, asked twice: {e}", c + 1),
+                "Run it again, or set SCRIPTVOX_VISION_MODEL to a model that reads several pictures."))
+        })?;
+        seen.extend(got);
+    }
+    // Each shot is one candidate; `valid_picks` grows it by whole shots to --min, keeps it under --max, best first.
+    let clips: Vec<Value> = seen
+        .iter()
+        .enumerate()
+        .map(|(i, s)| json!({"first": i, "last": i, "score": s["score"], "hook": s["hook"], "why": s["why"]}))
+        .collect();
+    let picks = valid_picks(
+        &json!({"clips": clips}).to_string(),
+        &spans,
+        a.min,
+        a.max,
+        a.count,
+    );
+    if picks.is_empty() {
+        return Err(Box::new(fail(
+            Exit::GateFailed,
+            format!(
+                "no run of shots of {:.0} to {:.0} s in {} shots",
+                a.min,
+                a.max,
+                spans.len()
+            ),
+            "Widen --min and --max.",
+        )));
+    }
+    let texts = seen
+        .iter()
+        .map(|s| s["what"].as_str().unwrap_or("").to_string())
+        .collect();
+    let n = spans.len();
+    Ok((spans, texts, picks, None, n))
 }
 
 #[cfg(test)]
@@ -500,6 +702,18 @@ mod tests {
         // "overlap" 1-2 is 19.5 s, stretched to 1-3. "long" 2-9 is cut to 2-5, which overlaps, so it goes. "short" 0-0
         // stretches into 1-3, so it goes too. "past the end" is held at the last sentence.
         assert_eq!(got, vec![(1, 3, "overlap"), (7, 9, "past the end")]);
+    }
+
+    #[test]
+    fn a_long_take_is_split_and_scores_are_read_past_a_thinking_part() {
+        let s = shot_spans(&[(0.0, 4.0), (4.0, 16.0)], 5.0);
+        assert_eq!(s, [(0.0, 4.0), (4.0, 8.0), (8.0, 12.0), (12.0, 16.0)]);
+        let r = r#"I think {a lot}. {"shots":[{"score":8,"what":"a dog runs","hook":"Run","why":"motion"}]}"#;
+        assert_eq!(parse_scores(r, 1).unwrap()[0]["score"], 8);
+        assert!(parse_scores(r, 2).unwrap_err().contains("not 2"));
+        assert!(parse_scores(r#"{"shots":[{"score":0}]}"#, 1)
+            .unwrap_err()
+            .contains("1 to 10"));
     }
 
     #[test]

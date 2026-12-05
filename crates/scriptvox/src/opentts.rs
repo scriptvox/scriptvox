@@ -158,13 +158,19 @@ pub(crate) fn stt_price(g: &Generator, wav: &Path) -> (f64, f64) {
     )
 }
 
-/// A paid row hears this WAV only when `--approve` names its plan: the row, the audio's hash and the price.
-pub(crate) fn stt_gate(g: &Generator, wav: &Path) -> Result<(), String> {
+/// The plan of one speech to text job: its id (the row, the audio's hash and the price), seconds and price.
+pub(crate) fn stt_plan(g: &Generator, wav: &Path) -> (String, f64, f64) {
     let (secs, cost) = stt_price(g, wav);
     let audio = crate::store::hash_file(wav).unwrap_or_default();
     let id = crate::plan::plan_id(
         &serde_json::json!({"command": "stt", "row": g.name, "audio": audio, "usd_per_s": g.usd_per_s}),
     );
+    (id, secs, cost)
+}
+
+/// A paid row hears this WAV only when `--approve` names its plan: the row, the audio's hash and the price.
+pub(crate) fn stt_gate(g: &Generator, wav: &Path) -> Result<(), String> {
+    let (id, secs, cost) = stt_plan(g, wav);
     match crate::plan::needs_approval(&id, cost, crate::plan::approved()) {
         None => Ok(()),
         Some(_) => Err(format!(

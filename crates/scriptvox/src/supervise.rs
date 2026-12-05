@@ -309,13 +309,16 @@ pub fn wait(project: &Path, id: &str, timeout: Duration) -> Envelope {
 }
 
 pub fn cancel(project: &Path, id: &str) -> Envelope {
-    if read_result(project, id).is_some() {
-        return Envelope::fail(
+    let finished = || {
+        Envelope::fail(
             "cancel",
             Exit::Usage,
             format!("{id} has already finished"),
             Some(format!("Run `scriptvox wait {id}` to read its result.")),
-        );
+        )
+    };
+    if read_result(project, id).is_some() {
+        return finished();
     }
     let Some((_, pid)) = row(project, id) else {
         return Envelope::fail(
@@ -367,6 +370,11 @@ pub fn cancel(project: &Path, id: &str) -> Envelope {
                 );
             }
         }
+    }
+    // The run can finish between the first look and the stop. Its own result wins: a finished run is never written
+    // over as cancelled (the supervisor writes no result on TERM, so a result here came before the stop).
+    if read_result(project, id).is_some() {
+        return finished();
     }
     let mut env = Envelope::fail(
         "cancel",

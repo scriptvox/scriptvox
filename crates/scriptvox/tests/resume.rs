@@ -130,14 +130,12 @@ fn a_bad_kept_chunk_fails_the_readback_with_a_fix_that_works() {
     assert_eq!(v["metrics"]["resumed_from_chunk"], 0, "{v}");
 }
 
-#[test]
-fn watchdog_kills_a_stalled_render_with_exit_7() {
-    let Some(ff) = ready() else { return };
-    let e = Env::new(&ff);
-    // A fake ffmpeg: the render pass (the only one with -progress) hangs.
+/// A fake ffmpeg in `fakebin/`: the render pass (the only one with -progress) runs `render`, a shell body that ends
+/// by itself in at most 60 s; every other call is the real FFmpeg.
+fn fake_ffmpeg(e: &Env, ff: &str, render: &str) -> std::path::PathBuf {
     let fake = e.dir.path().join("fakebin");
     std::fs::create_dir_all(&fake).unwrap();
-    let script = format!("#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = \"-progress\" ] && exec sleep 60; done\nexec '{ff}' \"$@\"\n");
+    let script = format!("#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = \"-progress\" ] && {{ {render}\n exit 0; }}; done\nexec '{ff}' \"$@\"\n");
     std::fs::write(fake.join("ffmpeg"), script).unwrap();
     std::os::unix::fs::symlink(
         Path::new(&ff).with_file_name("ffprobe"),
@@ -147,21 +145,155 @@ fn watchdog_kills_a_stalled_render_with_exit_7() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(fake.join("ffmpeg"), std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(e.dir.path().join("s.txt"), "Hello there.").unwrap();
+    fake.join("ffmpeg")
+}
+
+/// `make` with a fake ffmpeg and the watchdog limits `stall` (s) and `wall_x`: exit 7, the message, and the time it took.
+fn watched(render: &str, stall: &str, wall_x: &str, says: &str) {
+    let Some(ff) = ready() else { return };
+    let e = Env::new(&ff);
+    let fake = fake_ffmpeg(&e, &ff, render);
     let t0 = std::time::Instant::now();
     let out = e
         .cmd("ok")
-        .env("SCRIPTVOX_FFMPEG", fake.join("ffmpeg"))
-        .env("SCRIPTVOX_WATCHDOG_S", "2")
+        .env("SCRIPTVOX_FFMPEG", fake)
+        .env("SCRIPTVOX_WATCHDOG_S", stall)
+        .env("SCRIPTVOX_WALL_X", wall_x)
         .args(["make", "--script", "s.txt", "--json"])
         .output()
         .unwrap();
     let v = json(&out);
     assert_eq!(out.status.code(), Some(7), "{v}");
+    assert!(
+        v["error"]["message"].as_str().unwrap().contains(says),
+        "{v}"
+    );
     assert!(v["error"]["fix"].as_str().unwrap().contains("resumes"));
     assert!(
-        t0.elapsed().as_secs() < 30,
-        "the watchdog acted, not the 60 s sleep"
+        t0.elapsed().as_secs() < 55,
+        "the watchdog acted, not the fake's 60 s"
     );
+}
+
+#[test]
+fn watchdog_kills_a_stalled_render_with_exit_7() {
+    // Silent: no progress block at all.
+    watched("sleep 60", "2", "60", "no progress for 2 s");
+}
+
+/// The orphan FFmpeg of a `make` render (ran for days): FFmpeg 9.0.1 prints a progress block every half second even
+/// when no frame moves.
+#[test]
+fn watchdog_kills_a_render_whose_progress_blocks_do_not_move() {
+    watched(
+        "i=0; while [ $i -lt 300 ]; do i=$((i+1)); printf 'frame=10\\nout_time_us=333333\\nprogress=continue\\n'; sleep 0.2; done",
+        "2",
+        "60",
+        "no progress for 2 s",
+    );
+}
+
+/// Frames move, but far slower than the length allows: the wall limit (10 s + 0.5 x the length) stops it. A stall
+/// limit of 10 s keeps a slow beat on a busy machine from firing first.
+#[test]
+fn watchdog_kills_a_render_over_its_wall_time() {
+    watched(
+        "i=0; while [ $i -lt 300 ]; do i=$((i+1)); printf 'frame=%d\\nprogress=continue\\n' $i; sleep 0.2; done",
+        "10",
+        "0.5",
+        "longer than the limit",
+    );
+}
+
+/// A `scriptvox` killed with SIGKILL during the render leaves no FFmpeg behind (Linux: PR_SET_PDEATHSIG).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_killed_parent_leaves_no_ffmpeg() {
+    use std::time::{Duration, Instant};
+    let Some(ff) = ready() else { return };
+    let e = Env::new(&ff);
+    let pid_file = e.dir.path().join("ff.pid");
+    let fake = fake_ffmpeg(
+        &e,
+        &ff,
+        &format!("echo $$ > '{}'; exec sleep 60", pid_file.display()),
+    );
+    let mut c = common::std_bin();
+    c.args(["make", "--script", "s.txt", "--json"])
+        .current_dir(e.dir.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    for (k, v) in e.cmd("ok").get_envs() {
+        if let Some(v) = v {
+            c.env(k, v);
+        }
+    }
+    c.env("SCRIPTVOX_FFMPEG", fake);
+    let mut child = c.spawn().unwrap();
+    let t0 = Instant::now();
+    let pid = loop {
+        if let Some(p) = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+        {
+            break p;
+        }
+        if t0.elapsed() > Duration::from_secs(60) {
+            let _ = child.kill();
+            panic!("the render pass never started");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let proc = Path::new("/proc").join(pid.to_string());
+    assert!(proc.exists(), "the fake ffmpeg runs");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let t0 = Instant::now();
+    // A zombie waits for init to reap it: gone or zombie both mean the process ended.
+    let ended = || {
+        std::fs::read_to_string(proc.join("stat")).map_or(true, |s| {
+            s.rsplit(')')
+                .next()
+                .is_some_and(|r| r.trim_start().starts_with('Z'))
+        })
+    };
+    while !ended() {
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "ffmpeg {pid} still runs after its parent was killed"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Many looped stills, one per scene, in the chunked render: every input has its length, and the render ends.
+#[test]
+fn many_looped_stills_render_and_end() {
+    let Some(ff) = ready() else { return };
+    let e = Env::new(&ff);
+    let media = e.dir.path().join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let still = root().join("fixtures/media/04-cells.jpg");
+    for i in 0..12 {
+        std::fs::copy(&still, media.join(format!("p{i:02}.jpg"))).unwrap();
+    }
+    let script: String = (1..=12)
+        .map(|i| format!("Shot number {i} here. "))
+        .collect();
+    std::fs::write(e.dir.path().join("s.txt"), script).unwrap();
+    let t0 = std::time::Instant::now();
+    let out = e
+        .cmd("ok")
+        .env("SCRIPTVOX_CHUNK_S", "1")
+        .env("SCRIPTVOX_WATCHDOG_S", "30")
+        .args(["make", "--script", "s.txt", "--media", "media", "--json"])
+        .timeout(std::time::Duration::from_secs(300))
+        .output()
+        .unwrap();
+    let v = json(&out);
+    assert_eq!(out.status.code(), Some(0), "{v}");
+    assert!(v["metrics"]["chunks"].as_u64().unwrap() > 1, "{v}");
+    assert!(t0.elapsed().as_secs() < 300);
 }
 
 #[test]
@@ -225,6 +357,28 @@ fn only_scene_cuts_one_scene_from_the_cache_with_no_new_run() {
         dur(&clip)
     );
     assert!(dur(&clip) < dur(p.join("a.mp4").to_str().unwrap()) - 1.0);
+    // --range: any stretch in seconds, the same path. Frame-exact: re-encoded, so the length is the asked one.
+    let before_range = runs();
+    let out = e
+        .cmd("ok")
+        .args(["resume", &run, "--range", "0.5:2.25", "--json"])
+        .output()
+        .unwrap();
+    let v = json(&out);
+    assert_eq!(out.status.code(), Some(0), "{v}");
+    assert_eq!(v["metrics"]["cost_usd"], 0.0, "{v}");
+    assert_eq!(runs(), before_range, "no new run");
+    let part = v["artifacts"]["video"].as_str().unwrap().to_string();
+    assert!(part.ends_with("a.range0.5-2.25.mp4"), "{v}");
+    assert!((dur(&part) - 1.75).abs() < 0.1, "{}", dur(&part));
+    for bad in ["5:2", "0:999", "x:2", "-1:2"] {
+        let out = e
+            .cmd("ok")
+            .args(["resume", &run, "--range", bad, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{bad} {}", json(&out));
+    }
     // Out of range and a run with no scenes say so.
     let out = e
         .cmd("ok")
@@ -262,6 +416,18 @@ fn only_scene_cuts_one_scene_from_the_cache_with_no_new_run() {
         std::path::Path::new(v["artifacts"]["scene_video"].as_str().unwrap()).is_file(),
         "{v}"
     );
+    // --range with a change follows the same path: a new run, then the cut from it.
+    let out = e
+        .cmd("ok")
+        .args([
+            "resume", &run, "--range", "0.5:1.5", "--patch", "p.json", "--json",
+        ])
+        .output()
+        .unwrap();
+    let v = json(&out);
+    assert_eq!(out.status.code(), Some(0), "{v}");
+    let part = v["artifacts"]["scene_video"].as_str().unwrap().to_string();
+    assert!((dur(&part) - 1.0).abs() < 0.1, "{v}");
     // `--plan` shows the plan of the child and starts no run (skills test, 11 Nov 2026: it started one).
     let now = runs();
     let out = e
@@ -497,6 +663,17 @@ fn a_change_in_one_scene_voices_that_scene_alone_and_keeps_the_pace() {
         explain.contains("voiced again: scene 2; voice kept: scene 1, 3"),
         "{plan}"
     );
+    // The kept pace may miss `duration`: a `fit` warn with its fix, and the fix command in `next`.
+    let fix = format!("scriptvox resume {run} --patch p.json --duration 9");
+    let fit = plan["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["gate"] == "fit")
+        .unwrap_or_else(|| panic!("no fit finding: {plan}"));
+    assert_eq!(fit["status"], "warn", "{plan}");
+    assert!(fit["fix"].as_str().unwrap().contains(&fix), "{plan}");
+    assert_eq!(plan["next"][0], fix.as_str(), "{plan}");
     let child = json(
         &e.cmd("ok")
             .args(["resume", &run, "--patch", "p.json", "--wait", "--json"])
@@ -545,4 +722,150 @@ fn a_change_in_one_scene_voices_that_scene_alone_and_keeps_the_pace() {
             "{child}"
         );
     }
+}
+
+/// 2 Dec 2026 eval: a `timeline --text` edit with more words kept the parent's pace and ignored `duration`, so a 20 s
+/// video came out 22 s. New words of another word count are fitted to the request's `duration` again (all scenes
+/// voiced again), as `resume --duration`; `--keep-pace` keeps the old way.
+#[test]
+fn a_timeline_text_edit_with_more_words_fits_the_duration_again() {
+    let Some(ff) = ready() else { return };
+    let e = Env::new(&ff);
+    let p = e.dir.path();
+    let brief = serde_json::json!({"aspect": "9:16", "duration": 9, "scenes": [
+        {"script": "One short scene to start with here."},
+        {"script": "A second scene that the agent fixes now."},
+        {"script": "And a third one to end the short video."}]});
+    std::fs::write(p.join("b.json"), brief.to_string()).unwrap();
+    let parent = json(
+        &e.cmd("ok")
+            .args(["make", "--brief", "b.json", "--out", "a.mp4", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(parent["status"], "ok", "{parent}");
+    let run = parent["run_id"].as_str().unwrap().to_string();
+    // Agent-first eval 3 Dec night: `next` offers edits that fit this run (3 scenes, no clip to trim).
+    let shown = json(
+        &e.cmd("ok")
+            .args(["timeline", &run, "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        shown["next"],
+        serde_json::json!([
+            format!("scriptvox timeline {run} --order 3,1,2 --json"),
+            format!("scriptvox timeline {run} --text 1=\"New words\" --json")
+        ]),
+        "{shown}"
+    );
+    let edit = |extra: &[&str]| {
+        let mut c = e.cmd("ok");
+        c.args([
+            "timeline",
+            &run,
+            "--text",
+            "2=Many more new words for the scene in the middle of this video.",
+            "--wait",
+            "--json",
+        ])
+        .args(extra);
+        json(&c.output().unwrap())
+    };
+    let req = |child: &Value| -> Value {
+        let id = child["run_id"].as_str().unwrap();
+        serde_json::from_str(
+            &std::fs::read_to_string(p.join(".scriptvox/runs").join(id).join("request.json"))
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let seg = |child: &Value, part: &str| {
+        p.join(".scriptvox/runs")
+            .join(child["run_id"].as_str().unwrap())
+            .join(part)
+            .join("rate.txt")
+            .exists()
+    };
+    // `--keep-pace --plan`: the length may miss 9 s, a `fit` warn whose fix carries the edited brief, first in `next`.
+    let plan = json(
+        &e.cmd("ok")
+            .args([
+                "timeline",
+                &run,
+                "--text",
+                "2=Many more new words for the scene in the middle of this video.",
+                "--keep-pace",
+                "--plan",
+                "--json",
+            ])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(plan["command"], "timeline", "{plan}");
+    let fix = format!("scriptvox resume {run} --brief ./scriptvox-edit.json --duration 9");
+    let fit = plan["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["gate"] == "fit" && f["status"] == "warn")
+        .unwrap_or_else(|| panic!("no fit warn: {plan}"));
+    assert!(fit["fix"].as_str().unwrap().contains(&fix), "{plan}");
+    assert_eq!(plan["next"][0], fix.as_str(), "{plan}");
+    // Default: the child's request asks for 9 s again, with no kept pace, and the video is 9 s.
+    let fit = edit(&[]);
+    assert_eq!(fit["status"], "ok", "{fit}");
+    assert_eq!(req(&fit)["duration"], 9.0, "{fit}");
+    assert!(req(&fit)["pace"].is_null(), "{fit}");
+    assert!(
+        (fit["metrics"]["duration_s"].as_f64().unwrap() - 9.0).abs() < 0.2,
+        "{fit}"
+    );
+    // --keep-pace: the parent's pace, so the length follows the words (9.6 s here), with the `fit` warn.
+    let kept = edit(&["--keep-pace"]);
+    assert_eq!(kept["status"], "ok", "{kept}");
+    assert!(!req(&kept)["pace"].is_null(), "{kept}");
+    assert!(
+        kept["metrics"]["duration_s"].as_f64().unwrap() > 9.3,
+        "{kept}"
+    );
+    assert!(!seg(&kept, "seg_00"), "{kept}");
+}
+
+/// 2 Dec 2026 eval: `make` runs in the foreground unless `--detach`; `resume` and `timeline` in the background unless
+/// `--wait`. Every start in the background says so the same way: `status: "running"` and `next` that starts with
+/// `scriptvox wait <run>`.
+#[test]
+fn every_background_start_says_running_and_wait_first() {
+    let Some(ff) = ready() else { return };
+    let e = Env::new(&ff);
+    let p = e.dir.path();
+    let brief = serde_json::json!({"aspect": "9:16", "scenes": [
+        {"script": "One short scene to start with here."},
+        {"script": "And a second one to end the short video."}]});
+    std::fs::write(p.join("b.json"), brief.to_string()).unwrap();
+    let started = |args: &[&str]| -> String {
+        let v = json(&e.cmd("ok").args(args).output().unwrap());
+        assert_eq!(v["status"], "running", "{args:?}: {v}");
+        let id = v["run_id"].as_str().unwrap().to_string();
+        assert!(
+            v["next"][0]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with(&format!("scriptvox wait {id}")),
+            "{args:?}: {v}"
+        );
+        let done = json(
+            &e.cmd("ok")
+                .args(["wait", &id, "--timeout", "120", "--json"])
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(done["status"], "ok", "{done}");
+        id
+    };
+    let run = started(&["make", "--brief", "b.json", "--detach", "--json"]);
+    started(&["resume", &run, "--brief", "b.json", "--json"]);
+    started(&["timeline", &run, "--order", "2,1", "--json"]);
 }

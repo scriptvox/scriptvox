@@ -26,6 +26,8 @@ fn without_voice(mut b: Value) -> Value {
     b.as_object_mut().unwrap().remove("duration");
     for s in b["scenes"].as_array_mut().unwrap() {
         s.as_object_mut().unwrap().remove("voice");
+        // A presenter speaks the made voice: with none, the scene keeps only its words.
+        s.as_object_mut().unwrap().remove("presenter");
     }
     b
 }
@@ -33,7 +35,13 @@ fn without_voice(mut b: Value) -> Value {
 #[test]
 fn every_recipe_loads_and_plans_local_only_with_no_warning() {
     let d = tempfile::tempdir().unwrap();
-    assert_eq!(ALL.len(), 12);
+    assert_eq!(ALL.len(), 14);
+    // The talking-head recipe speaks from the user's picture, `face.jpg` beside the brief.
+    std::fs::copy(
+        common::root().join("fixtures/photos/forest-trail.jpg"),
+        d.path().join("face.jpg"),
+    )
+    .unwrap();
     for r in &ALL {
         let p = d.path().join(format!("{}.json", r.name));
         std::fs::write(&p, r.brief).unwrap();
@@ -69,7 +77,7 @@ fn the_list_and_show_give_the_brief_and_the_notes() {
     let (code, v) = run(d.path(), &["recipes"]);
     assert_eq!(code, 0);
     let rows = v["recipes"].as_array().unwrap();
-    assert_eq!(rows.len(), 12);
+    assert_eq!(rows.len(), 14);
     for row in rows {
         for k in [
             "name", "kind", "seconds", "aspect", "lang", "voice", "scenes", "use_for", "command",
@@ -190,4 +198,17 @@ fn the_genres_skill_names_every_recipe_and_is_installed() {
         .join(".claude/skills/scriptvox-genres/SKILL.md")
         .is_file());
     assert_eq!(paths.len(), scriptvox::skill::all().len());
+}
+
+/// `recipes --motion` names where a recipe goes in the brief, not the `command` of a starter brief (eval 3 Dec).
+#[test]
+fn the_motion_list_says_which_field_takes_a_recipe() {
+    let d = tempfile::tempdir().unwrap();
+    let (code, v) = run(d.path(), &["recipes", "--motion"]);
+    assert_eq!(code, 0, "{v}");
+    let next = v["next"].to_string();
+    assert!(
+        next.contains("`field`") && !next.contains("`command`"),
+        "{v}"
+    );
 }

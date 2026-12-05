@@ -1,0 +1,13 @@
+#a{position:absolute;inset:0}
+</style></head><body><div id="a"></div><script>/*LOTTIE*/</script><script>
+/*BOOT*/
+let anim = null;
+// The plugin waits for this before the first frame: the animation file is a file of the project.
+window.scriptvoxReady = fetch("/" + String(D.file || "").replace(/^\/+/, ""))
+  .then((r) => { if (!r.ok) throw new Error("no animation file"); return r.json(); })
+  .then((data) => {
+    anim = lottie.loadAnimation({ container: document.getElementById("a"), renderer: "svg", loop: false, autoplay: false, animationData: data,
+      rendererSettings: { preserveAspectRatio: D.fit === "cover" ? "xMidYMid slice" : "xMidYMid meet" } });
+  });
+onFrame((t) => { if (!anim) return; const total = anim.getDuration(true); const f = t * anim.frameRate * Number(D.speed || 1); anim.goToAndStop(D.loop ? f % total : Math.min(f, total - 1), true); });
+</script></body></html>

@@ -323,6 +323,8 @@ fn marker() -> PathBuf {
 
 /// The fix line when a site asks this network to sign in. The second route always works, and it is the only one that
 /// ScriptVox offers: no sign-in, no cookies of a browser, no way around the check of the site.
+#[cfg(feature = "fetch-youtube")]
+#[cfg_attr(not(feature = "fetch-youtube"), allow(dead_code))]
 pub(crate) const SIGN_IN_FIX: &str = "Try again later or from another network. Or save the file yourself (a way that the site allows) and give the local file: `scriptvox analyze <file>`, `scriptvox make --music <file>` or `--media <folder>`.";
 
 /// How long a plan says that a site asked this network to sign in.
@@ -598,7 +600,15 @@ use crate::fetch_helper::{layers, source};
 pub fn run(a: Args) -> Envelope {
     let checked = match check(&a) {
         Ok(c) => c,
-        Err(f) => return f.envelope(),
+        Err(f) => {
+            let setup = f.code == "SVX_FETCH_SETUP";
+            let mut env = f.envelope();
+            // The notice first, by dry run, as `browse` gives it (agent-first eval 5 Dec: `next` was empty).
+            if setup {
+                env.next.push("scriptvox setup fetch --dry-run".into());
+            }
+            return env;
+        }
     };
     let ff = match Ffmpeg::locate(a.use_system, true) {
         Ok(f) => f,

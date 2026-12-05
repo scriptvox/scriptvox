@@ -153,6 +153,12 @@ impl Ffmpeg {
         Ok(Self { ffmpeg, ffprobe })
     }
 
+    /// A command for this FFmpeg that dies with the process that started it (docs/specs/ffmpeg-watchdog.md).
+    /// Every FFmpeg run of ScriptVox is made here (not the ffprobe calls and not the version probe in `provision`).
+    pub fn command(&self) -> Command {
+        die_with_parent(Command::new(&self.ffmpeg))
+    }
+
     /// Runs FFmpeg in `cwd`. On failure the error holds the last stderr lines.
     pub fn run(
         &self,
@@ -161,7 +167,7 @@ impl Ffmpeg {
         fontconfig: Option<&Path>,
     ) -> Result<(), String> {
         let args = crate::media_gate::guard(cwd, args)?;
-        let mut cmd = Command::new(&self.ffmpeg);
+        let mut cmd = self.command();
         cmd.current_dir(cwd)
             .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y"])
             .args(args);
@@ -178,18 +184,19 @@ impl Ffmpeg {
         Err(failed(out.status, &err))
     }
 
-    /// Runs FFmpeg with a watchdog: `-progress` lines are the heartbeat, and
-    /// no line for `stall` kills the process (exit 7 for the run).
+    /// Runs FFmpeg with a watchdog. The heartbeat is an advance of `frame` or `out_time_us` in the `-progress`
+    /// blocks, not a block: a stuck FFmpeg prints the same block every half second. No advance for `watch.stall`,
+    /// or a run longer than `watch.wall`, kills the process (exit 7 for the run).
     pub fn run_watched(
         &self,
         cwd: &Path,
         args: &[String],
         fontconfig: Option<&Path>,
-        stall: Duration,
+        watch: Watch,
     ) -> Result<(), RunError> {
         use std::io::{BufRead, BufReader, Read};
         let args = crate::media_gate::guard(cwd, args).map_err(RunError::Failed)?;
-        let mut cmd = Command::new(&self.ffmpeg);
+        let mut cmd = self.command();
         cmd.current_dir(cwd)
             .args([
                 "-hide_banner",
@@ -219,8 +226,20 @@ impl Ffmpeg {
         let (tx, rx) = std::sync::mpsc::channel();
         let stdout = child.stdout.take().unwrap();
         std::thread::spawn(move || {
-            for _ in BufReader::new(stdout).lines() {
-                if tx.send(()).is_err() {
+            let (mut frame, mut time) = (String::new(), String::new());
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let moved = match line.split_once('=') {
+                    Some(("frame", v)) if v != frame => {
+                        frame = v.to_string();
+                        true
+                    }
+                    Some(("out_time_us", v)) if v != time => {
+                        time = v.to_string();
+                        true
+                    }
+                    _ => false,
+                };
+                if moved && tx.send(()).is_err() {
                     break;
                 }
             }
@@ -231,14 +250,20 @@ impl Ffmpeg {
             let _ = stderr.read_to_string(&mut s);
             s
         });
+        let end = std::time::Instant::now() + watch.wall;
         loop {
-            match rx.recv_timeout(stall) {
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(watch.stall.min(left)) {
                 Ok(()) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(RunError::Stalled(stall.as_secs()));
+                    return Err(if left < watch.stall {
+                        RunError::Overtime(watch.wall.as_secs())
+                    } else {
+                        RunError::Stalled(watch.stall.as_secs())
+                    });
                 }
             }
         }
@@ -546,7 +571,8 @@ impl Ffmpeg {
     /// True when `encoder` writes one test frame. Catches missing encoders and
     /// hardware encoders without a usable device, before a real render.
     pub fn probe_encoder(&self, encoder: &str) -> Result<(), String> {
-        let out = Command::new(&self.ffmpeg)
+        let out = self
+            .command()
             .args([
                 "-hide_banner",
                 "-nostdin",
@@ -584,10 +610,7 @@ impl Ffmpeg {
 
     /// The needed filters this FFmpeg does not have. Empty when the listing cannot be read: then nothing is claimed.
     pub fn missing_filters(&self) -> Vec<&'static str> {
-        let Ok(o) = Command::new(&self.ffmpeg)
-            .args(["-hide_banner", "-filters"])
-            .output()
-        else {
+        let Ok(o) = self.command().args(["-hide_banner", "-filters"]).output() else {
             return vec![];
         };
         let text = String::from_utf8_lossy(&o.stdout);
@@ -737,17 +760,78 @@ pub enum RunError {
     Failed(String),
     /// No progress for this many seconds: the watchdog killed FFmpeg.
     Stalled(u64),
+    /// Still running after this many seconds, the limit for its length: the watchdog killed FFmpeg.
+    Overtime(u64),
 }
 
-/// Seconds without FFmpeg progress before the watchdog kills it
-/// (`SCRIPTVOX_WATCHDOG_S`, default 120).
-pub fn watchdog() -> Duration {
-    Duration::from_secs(
-        std::env::var("SCRIPTVOX_WATCHDOG_S")
+impl RunError {
+    /// The message for the envelope.
+    pub fn watchdog_message(&self) -> Option<String> {
+        match self {
+            RunError::Stalled(s) => {
+                Some(format!("FFmpeg made no progress for {s} s and was stopped"))
+            }
+            RunError::Overtime(s) => Some(format!(
+                "FFmpeg ran for {s} s, longer than the limit for this length, and was stopped"
+            )),
+            RunError::Failed(_) => None,
+        }
+    }
+}
+
+/// The limits of the watchdog on one FFmpeg run.
+#[derive(Debug, Clone, Copy)]
+pub struct Watch {
+    /// No advance of the frame count or the output time for this long.
+    pub stall: Duration,
+    /// The whole run.
+    pub wall: Duration,
+}
+
+/// The watchdog for a run that writes `secs` seconds of video. Stall: `SCRIPTVOX_WATCHDOG_S`, default 120 s. Wall:
+/// the stall time plus `SCRIPTVOX_WALL_X` (default 60) times the length, so a render at 1/60 of real time still ends.
+// ponytail: 60x is a margin, not a measure: the slowest render in docs/specs/output-size.md is 5040x2160 at about 2.9x the
+// length. Raise SCRIPTVOX_WALL_X if a slow box hits it.
+pub fn watchdog(secs: f64) -> Watch {
+    let env = |k: &str, d: f64| {
+        std::env::var(k)
             .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(120),
-    )
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| *v > 0.0)
+            .unwrap_or(d)
+    };
+    let stall = env("SCRIPTVOX_WATCHDOG_S", 120.0);
+    Watch {
+        stall: Duration::from_secs_f64(stall),
+        wall: Duration::from_secs_f64(stall + env("SCRIPTVOX_WALL_X", 60.0) * secs.max(0.0)),
+    }
+}
+
+/// On Linux the child gets SIGKILL when the thread that started it ends (a parent that dies, a kill -9, Ctrl-C).
+/// Callers wait for the child on that same thread. macOS and Windows: no such signal; the watchdog still bounds a run
+/// while ScriptVox lives (docs/specs/ffmpeg-watchdog.md).
+pub fn die_with_parent(cmd: Command) -> Command {
+    #[cfg(target_os = "linux")]
+    let cmd = {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = cmd;
+        let parent = std::process::id() as libc::pid_t;
+        // SAFETY: between fork and exec only async-signal-safe calls (prctl, getppid) and no allocation.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // The parent died before prctl: no signal will come, so do not start (no allocation here).
+                if libc::getppid() != parent {
+                    return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+                }
+                Ok(())
+            });
+        }
+        cmd
+    };
+    cmd
 }
 /// A clip whose nominal rate and real average differ by more than 1 percent has no fixed frame grid.
 pub fn variable_rate(nominal: f64, avg: f64) -> bool {

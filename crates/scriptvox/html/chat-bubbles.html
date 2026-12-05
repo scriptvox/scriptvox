@@ -1,0 +1,15 @@
+.ch{position:absolute;inset-inline:6vw;bottom:36vh;display:flex;flex-direction:column;gap:2vmin}
+.b{max-width:70%;font-weight:600;font-size:4.6vmin;line-height:1.25;padding:2vmin 3vmin;border-radius:3.4vmin;opacity:0}
+.b.them{align-self:flex-start;background:#f2f2f5;color:#111;border-end-start-radius:.8vmin}.b.me{align-self:flex-end;background:var(--accent);color:#111;border-end-end-radius:.8vmin}
+.n{font-weight:700;font-size:3.4vmin;opacity:.75;margin-bottom:.6vmin}
+</style></head><body><div class="ch" id="ch"></div><script>
+/*BOOT*/
+// A chat: up to 6 `messages` ({from, text}; from "me" sits on the far side in the accent colour, any other name on
+// the near side with that name over it), each popping in after the one before, `each` seconds apart.
+const ch = document.getElementById("ch"), each = Number(D.each ?? 0.7);
+const bs = (D.messages || []).slice(0, 6).map((m) => { const me = m && m.from === "me", b = el("div", "b " + (me ? "me" : "them"));
+  if (!me && m && m.from) b.append(el("div", "n", m.from)); b.append(el("div", "", (m && m.text) ?? m ?? "")); ch.append(b); return b; });
+onFrame((t) => bs.forEach((b, i) => { const k = ease((t - 0.2 - i * each) / 0.3), visible = t >= 0.2 + i * each;
+  b.style.display = visible ? "" : "none"; b.style.opacity = k; b.style.transform = `scale(${0.7 + 0.3 * k})`;
+  b.style.transformOrigin = b.classList.contains("me") ? "100% 100%" : "0 100%"; }));
+</script></body></html>

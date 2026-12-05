@@ -28,6 +28,10 @@ pub struct Platform {
     pub source: String,
     pub url: String,
     pub note: String,
+    /// Longest title and description in characters (`write --posts`), from `text_url`. None: not on record.
+    pub title_max: Option<usize>,
+    pub description_max: Option<usize>,
+    pub text_url: Option<String>,
 }
 
 #[derive(Deserialize)]

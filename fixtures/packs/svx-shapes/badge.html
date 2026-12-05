@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;background:transparent;width:100vw;height:100vh;overflow:hidden;font-family:'Noto Sans',sans-serif}
+.b{position:absolute;left:50%;top:38%;width:56vmin;height:56vmin;margin:-28vmin 0 0 -28vmin;border-radius:50%;
+background:var(--accent,#2bb3a3);display:flex;align-items:center;justify-content:center;box-shadow:0 2vmin 6vmin rgba(0,0,0,.4)}
+.t{color:#fff;font-weight:800;font-size:9vmin;text-align:center;max-width:44vmin}
+.r{position:absolute;inset:-3vmin;border:1.4vmin dashed #fff;border-radius:50%}
+</style></head><body><div class="b" id="b"><div class="r" id="r"></div><div class="t" id="t"></div></div><script>
+/*BOOT*/
+document.getElementById("t").textContent = D.text || "";
+onFrame((t) => {
+  const s = ease(t / 0.6);
+  document.getElementById("b").style.transform = "scale(" + s + ")";
+  document.getElementById("r").style.transform = "rotate(" + (t * 60) + "deg)";
+});
+</script></body></html>

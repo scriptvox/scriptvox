@@ -81,7 +81,17 @@ fn voices_filter_by_language() {
     assert!(list
         .iter()
         .all(|x| x["lang"].as_str().unwrap().split(',').any(|l| l == "ar")));
-    insta::assert_json_snapshot!("voices_ar", v["voices"]);
+    // `ready` and `setup` depend on what this machine has installed: checked here, kept out of the snapshot.
+    let mut rows = v["voices"].clone();
+    for r in rows.as_array_mut().unwrap() {
+        assert!(r["ready"].is_boolean(), "{r}");
+        // A setup line only on a row that is not ready.
+        assert!(r["setup"].is_null() || r["ready"] == false, "{r}");
+        let o = r.as_object_mut().unwrap();
+        o.remove("ready");
+        o.remove("setup");
+    }
+    insta::assert_json_snapshot!("voices_ar", rows);
 }
 
 #[test]

@@ -176,6 +176,8 @@ terms = { commercial = true, attribution_required = false, redistribution = true
 name = "whisper-large-v3-self"
 gateway = "selfhost"
 kind = "stt"
+# Languages the words gate may fail a video in (docs/specs/languages-more.md): Whisper large-v3 FLEURS, not measured here.
+reads_well = ["en", "ar", "es", "fr", "de", "pt", "id", "zh", "ja", "ko", "vi", "el", "it", "ru", "tr", "hi", "nl", "pl", "sv", "ca", "ms", "uk", "cs", "ro", "hu", "fi", "da", "nb", "he", "fa", "gl", "hr", "sk", "sl", "bg", "mk", "sr", "bs", "af"]
 key = "selfhost"
 base = "https://gen.example.invalid/scriptvox-audio"
 t2v = "whisper-large-v3/stt"
@@ -318,6 +320,47 @@ output = "video.url"
 hosts = ["gen.example.invalid"]
 terms = { commercial = false, attribution_required = false, redistribution = false, note = "LatentSync 1.6 (ByteDance): code Apache-2.0, weights OpenRAIL++ with use limits (model card read 5 Nov 2026); InsightFace buffalo_l face models non-commercial research only (InsightFace README read 5 Nov 2026). A separate part: its licences stay with their owners." }
 
+# Self-hosted character swap (services/gen, animate image, engines_animate.py): `generate --model wan22-animate-14b-self
+# --video <clip> --image <character>`. DRAFT: no image built, no run (docs/specs/wan-animate-replace.md).
+[[generator]]
+name = "wan22-animate-14b-self"
+gateway = "selfhost"
+kind = "swap"
+key = "selfhost"
+base = "https://gen.example.invalid/scriptvox-animate"
+t2v = "wan22-animate-14b/replace"
+durations = []
+aspects = []
+usd_per_s = 0.0
+unverified = true
+price = "exact"
+price_source = "https://huggingface.co/Wan-AI/Wan2.2-Animate-14B"
+price_checked = "2026-12-04"
+output = "video.url"
+hosts = ["gen.example.invalid"]
+terms = { commercial = true, attribution_required = false, redistribution = true, note = "Wan2.2-Animate-14B (Wan-AI): weights and code Apache-2.0 (model page and API tag read 4 Dec 2026). Its preprocess runs YOLOv10m (THU-MIG, AGPL-3.0, read 4 Dec 2026), ViTPose-H wholebody (ViTAE-Transformer, Apache-2.0) and SAM2 large (Meta, Apache-2.0), all read 4 Dec 2026, in the same separate part. Licences stay with their owners." }
+
+# Self-hosted motion control, the animate mode of the same model and service: `generate --model
+# wan22-animate-14b-motion-self --video <reference clip> --image <character>`. The character moves like the person in
+# the clip, in the picture's own scene. DRAFT: no run (docs/specs/wan-animate-replace.md).
+[[generator]]
+name = "wan22-animate-14b-motion-self"
+gateway = "selfhost"
+kind = "motion"
+key = "selfhost"
+base = "https://gen.example.invalid/scriptvox-animate"
+t2v = "wan22-animate-14b/animate"
+durations = []
+aspects = []
+usd_per_s = 0.0
+unverified = true
+price = "exact"
+price_source = "https://huggingface.co/Wan-AI/Wan2.2-Animate-14B"
+price_checked = "2026-12-04"
+output = "video.url"
+hosts = ["gen.example.invalid"]
+terms = { commercial = true, attribution_required = false, redistribution = true, note = "Wan2.2-Animate-14B (Wan-AI): weights and code Apache-2.0 (model page and API tag read 4 Dec 2026). Its preprocess runs YOLOv10m (THU-MIG, AGPL-3.0, read 4 Dec 2026) and ViTPose-H wholebody (ViTAE-Transformer, Apache-2.0), all read 4 Dec 2026, in the same separate part. Licences stay with their owners." }
+
 # Paid rows through fal, for a user with no GPU service. Read from the provider's own pages; no call made yet.
 [[generator]]
 name = "flux-pro-ultra-fal"
@@ -342,6 +385,8 @@ terms = { attribution_required = false, redistribution = false, note = "FLUX1.1 
 name = "scribe-fal"
 gateway = "fal"
 kind = "stt"
+# Languages the words gate may fail a video in: the Whisper large-v3 list, not measured on this row.
+reads_well = ["en", "ar", "es", "fr", "de", "pt", "id", "zh", "ja", "ko", "vi", "el", "it", "ru", "tr", "hi", "nl", "pl", "sv", "ca", "ms", "uk", "cs", "ro", "hu", "fi", "da", "nb", "he", "fa", "gl", "hr", "sk", "sl", "bg", "mk", "sr", "bs", "af"]
 key = "fal"
 t2v = "fal-ai/elevenlabs/speech-to-text"
 durations = []
@@ -469,3 +514,45 @@ output = "video.url"
 hosts = ["fal.media"]
 extra = { resolution = "720p" }
 terms = { attribution_required = false, redistribution = false, note = "Gemini Omni Flash 1.2 through fal, a closed model, at 720p. Native sound is in the price and scriptvox adds its own voice. Not confirmed for business use: the fal listing tags it for commercial use, and Google's terms (https://aistudio.google.com/docs/terms, effective 23 Mar 2026) claim no ownership and have no clause on commercial use. Read 9 Nov 2026." }
+
+# Melody first (`docs/specs/melody-first.md`): ACE-Step v1.5 XL SFT sings the lyrics on a guide tune (`--audio`,
+# `--strength`). The SFT model follows the guide's phrasing; the turbo model ignores it (21 Nov 2026). Free, slower.
+[[generator]]
+name = "acestep-xl-sft-self"
+takes_seed = true
+takes_guide = true
+gateway = "selfhost"
+kind = "music.gen"
+key = "selfhost"
+base = "https://gen.example.invalid/scriptvox-gen"
+# The ACE-Step 1.5 handler (`acestep-sft/music`), the code the guide was measured on. The diffusers engine
+# `acestep-xl-sft/music` stays as an option; its LoRA names differ (to_q, not q_proj).
+t2v = "acestep-sft/music"
+durations = [15, 30, 60, 120]
+aspects = []
+usd_per_s = 0.0
+price = "exact"
+price_source = "https://huggingface.co/ACE-Step/acestep-v15-xl-sft-diffusers"
+price_checked = "2026-11-21"
+output = "audio.url"
+hosts = ["gen.example.invalid"]
+terms = { commercial = true, attribution_required = false, redistribution = true, note = "ACE-Step v1.5 XL SFT, MIT (model card read 21 Nov 2026). 40 steps, guidance 5. With --audio: a cover of the guide tune." }
+
+# Song master: Demucs v4 splits vocals, drums, bass and other; vocal +3 dB, other (the oud) +1.5 dB, then one bus
+# (presence, 2:1 compressor, limiter, -14 LUFS). Free.
+[[generator]]
+name = "demucs-master-self"
+gateway = "selfhost"
+kind = "master"
+key = "selfhost"
+base = "https://gen.example.invalid/scriptvox-audio"
+t2v = "demucs-htdemucs/master"
+durations = []
+aspects = []
+usd_per_s = 0.0
+price = "exact"
+price_source = "https://github.com/facebookresearch/demucs"
+price_checked = "2026-11-21"
+output = "audio.url"
+hosts = ["gen.example.invalid"]
+terms = { commercial = true, attribution_required = false, redistribution = true, note = "Demucs v4 (Meta, MIT code and weights), htdemucs 955717e8, and FFmpeg filters. Output: the mastered song." }

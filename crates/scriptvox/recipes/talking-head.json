@@ -1,0 +1,20 @@
+{
+  "lang": "en",
+  "tts": "kokoro-rust",
+  "voice": "af_heart",
+  "aspect": "9:16",
+  "size": 720,
+  "music": "calm",
+  "music_level": "quiet",
+  "background": "night",
+  "transition": "fade",
+  "captions": "karaoke",
+  "scenes": [
+    {"script": "Most people think a smile lives in the mouth. It does not.",
+     "presenter": {"picture": "face.jpg", "consent": "own"}},
+    {"script": "Watch the eyes. A real smile lifts the cheeks and narrows them.",
+     "card": {"kind": "title", "text": "Watch the eyes"}},
+    {"script": "So next time, smile with your eyes first.",
+     "presenter": {"picture": "face.jpg", "consent": "own"}}
+  ]
+}

@@ -1,0 +1,17 @@
+.c{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:0 6vw;text-align:center}
+.w{position:relative;font-weight:900;font-size:12vmin;line-height:1.05}
+.w .r,.w .g{position:absolute;inset:0}.r{color:#ff2a6d}.g{color:#05d9e8}.m{position:relative}
+</style></head><body><div class="c sh"><div class="w" id="w"><div class="r" id="r"></div><div class="g" id="g"></div><div class="m" id="m"></div></div></div><script>
+/*BOOT*/
+for (const id of ["r", "g", "m"]) document.getElementById(id).textContent = D.text || "";
+// The same glitch on every render: a hash of the frame number, no random numbers.
+const rnd = (n) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };
+const dur = Number(D.seconds ?? 0.9);
+onFrame((t) => { const f = Math.floor(t * 30), on = t < dur && rnd(f) > 0.25 ? 1 : 0, a = on * (1 - t / dur) * 2.2;
+  document.getElementById("r").style.transform = `translate(${(rnd(f + 1) - 0.5) * 2 * a}vmin, ${(rnd(f + 2) - 0.5) * a}vmin)`;
+  document.getElementById("g").style.transform = `translate(${(rnd(f + 3) - 0.5) * 2 * a}vmin, ${(rnd(f + 4) - 0.5) * a}vmin)`;
+  for (const id of ["r", "g"]) document.getElementById(id).style.opacity = t < dur ? 0.85 : 0;
+  const y = rnd(f + 5) * 90, hgt = 8 + rnd(f + 6) * 18, cut = `polygon(0 0,100% 0,100% ${y}%,0 ${y}%,0 ${y + hgt}%,100% ${y + hgt}%,100% 100%,0 100%)`;
+  document.getElementById("m").style.clipPath = a > 0.3 ? cut : "none";
+  document.getElementById("w").style.opacity = Math.min(1, t / 0.1); });
+</script></body></html>

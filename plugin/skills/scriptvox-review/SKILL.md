@@ -163,8 +163,8 @@ scriptvox export <run_id> --cover-prompt "a wooden dhow leaving a harbour at sun
   text and row again makes no call. The row counts in `commercial_ok`. Open the cover before you offer it.
 
 Other copies for the hand-over: `--max-mb 16` (a copy under a chat or mail limit), `--gif` (`preview.gif`, the first
-6 s), `--soft-subs en,ar=ar.srt` (caption tracks a player can switch), `--timeline fcpxml` or `otio` (an editor's
-timeline), `--stems` (see `scriptvox-sound`), and `--title` and `--tags` for the texts in `metadata.json`.
+6 s), `--soft-subs en,ar=ar.srt` (caption tracks a player can switch), `--timeline fcpxml`, `otio`, `edl` or `capcut` (an editor's
+timeline; capcut is a CapCut draft folder), `--stems` (see `scriptvox-sound`), and `--title` and `--tags` for the texts in `metadata.json`.
 
 ## 7. Report
 

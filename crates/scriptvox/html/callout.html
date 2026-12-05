@@ -1,0 +1,17 @@
+.dot,.ring{position:absolute;width:3vmin;height:3vmin;margin:-1.5vmin 0 0 -1.5vmin;border-radius:50%}
+.dot{background:var(--accent)}.ring{border:.5vmin solid var(--accent);box-sizing:border-box}
+.ln{position:absolute;height:.6vmin;margin-top:-.3vmin;background:#fff;transform-origin:0 50%;border-radius:.3vmin}
+.lb{position:absolute;font-weight:800;font-size:5vmin;background:rgba(0,0,0,.7);padding:1.2vmin 2.4vmin;border-radius:1.6vmin;border-inline-start:1vmin solid var(--accent);max-width:56vw;opacity:0}
+</style></head><body><div class="ring" id="ring"></div><div class="dot" id="dot"></div><div class="ln" id="ln"></div><div class="lb sh" id="lb"></div><script>
+/*BOOT*/
+// Points to `x`, `y` (fractions of the frame): a dot with a pulse, then a line to the `text`, which sits toward the middle and above.
+const px = Number(D.x ?? 0.6), py = Number(D.y ?? 0.45);
+document.getElementById("lb").textContent = D.text || "";
+onFrame((t) => { const W = innerWidth, H = innerHeight, x = px * W, y = py * H, left = px > 0.5;
+  const lx = x + (left ? -1 : 1) * W * 0.22, ly = y - H * 0.12, len = Math.hypot(lx - x, ly - y), ang = Math.atan2(ly - y, lx - x);
+  for (const id of ["dot", "ring"]) Object.assign(document.getElementById(id).style, { left: `${x}px`, top: `${y}px` });
+  document.getElementById("dot").style.transform = `scale(${ease(t / 0.3)})`;
+  const p = (t % 1.2) / 1.2; Object.assign(document.getElementById("ring").style, { transform: `scale(${1 + p * 3})`, opacity: t > 0.3 ? 1 - p : 0 });
+  Object.assign(document.getElementById("ln").style, { left: `${x}px`, top: `${y}px`, width: `${len * ease((t - 0.25) / 0.4)}px`, transform: `rotate(${ang}rad)` });
+  Object.assign(document.getElementById("lb").style, { left: left ? "auto" : `${lx}px`, right: left ? `${W - lx}px` : "auto", top: `${ly}px`, transform: "translateY(-100%)", opacity: ease((t - 0.6) / 0.35) }); });
+</script></body></html>

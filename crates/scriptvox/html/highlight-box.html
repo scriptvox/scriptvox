@@ -1,0 +1,12 @@
+.bx{position:absolute;border:.7vmin solid var(--accent);border-radius:1.2vmin}
+.lb{position:absolute;font-weight:800;font-size:5vmin;background:var(--accent);color:#111;padding:.8vmin 2vmin;border-radius:1vmin;opacity:0;white-space:nowrap}
+</style></head><body><div class="bx" id="bx"></div><div class="lb" id="lb"></div><script>
+/*BOOT*/
+// A box round `box` [x, y, w, h] (fractions of the frame) closes in; the rest of the frame dims by `dim`; the `label` sits on the box.
+const B = Array.isArray(D.box) && D.box.length === 4 ? D.box.map(Number) : [0.3, 0.3, 0.4, 0.2], dim = Number(D.dim ?? 0.5);
+document.getElementById("lb").textContent = D.label || ""; if (!D.label) document.getElementById("lb").style.display = "none";
+onFrame((t) => { const W = innerWidth, H = innerHeight, k = ease(t / 0.5), s = 1.4 - 0.4 * k;
+  const cx = (B[0] + B[2] / 2) * W, cy = (B[1] + B[3] / 2) * H, w = B[2] * W * s, h = B[3] * H * s;
+  Object.assign(document.getElementById("bx").style, { left: `${cx - w / 2}px`, top: `${cy - h / 2}px`, width: `${w}px`, height: `${h}px`, opacity: k, boxShadow: `0 0 0 200vmax rgba(0,0,0,${dim * k})` });
+  Object.assign(document.getElementById("lb").style, { left: `${B[0] * W}px`, top: `${B[1] * H}px`, transform: "translateY(calc(-100% - 1.4vmin))", opacity: ease((t - 0.45) / 0.3) }); });
+</script></body></html>

@@ -177,9 +177,13 @@ pub fn scenes_voiced_again(
     old: &[crate::brief::Scene],
     new: &[crate::brief::Scene],
 ) -> (Vec<usize>, Vec<usize>) {
+    // The saved request holds Chinese and Japanese spaced (`cjk_space`), the new brief does not.
     let key = |s: &crate::brief::Scene| {
         (
-            s.script.split_whitespace().collect::<Vec<_>>().join(" "),
+            crate::captions::cjk_space(&s.script)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
             s.voice.clone(),
         )
     };
@@ -266,17 +270,41 @@ pub struct Args {
     /// A waveform of the video's sound over the plain background (G107). Old requests have none.
     #[serde(default)]
     pub waveform: bool,
+    /// Motion blur on the picture, under the captions. Old requests have none.
+    #[serde(default)]
+    pub motion_blur: bool,
+    /// `band`: only the voice band of the bed goes down under the voice. Old requests have none.
+    #[serde(default)]
+    pub duck: Option<String>,
     /// A look added to every generate prompt.
     #[serde(default)]
     pub style: Option<String>,
     /// A seed for generated stills and clips, on rows that take one (G075). Old requests have none.
     #[serde(default)]
     pub seed: Option<u64>,
+    /// Brief `prefer`: price (default), speed or quality decides the video row (`row_score`). Old requests have none.
+    #[serde(default)]
+    pub prefer: Option<String>,
+    /// Brief `takes` (G065): 0 or 1 is one take. Old requests have none.
+    #[serde(default)]
+    pub takes: u32,
+    /// Brief `judge_takes`: the vision service picks each scene's take. Old requests have none.
+    #[serde(default)]
+    pub judge_takes: bool,
+    /// Brief `parallel`: clip jobs at once, 1 to 32; 0 is the default (`at_once`). Old requests have none.
+    #[serde(default)]
+    pub parallel: u32,
     /// The brand's font file.
     #[serde(default)]
     pub font: Option<PathBuf>,
     /// A recorded narration file instead of a voice.
     pub narration: Option<PathBuf>,
+    /// Brief `voice_sample`: the open voice clones it. Old requests have none.
+    #[serde(default)]
+    pub voice_sample: Option<PathBuf>,
+    /// Brief `captions_file`: the caption cues to burn instead of the ones made from the voice (`captions <run>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captions_file: Option<PathBuf>,
     /// Where captions sit: bottom, middle or top.
     #[serde(default)]
     pub caption_at: Option<String>,
@@ -294,6 +322,9 @@ pub struct Args {
     pub caption_outline: Option<f64>,
     #[serde(default)]
     pub caption_box: Option<f64>,
+    /// Brief `caption_case`: upper, lower or mixed (as written).
+    #[serde(default)]
+    pub caption_case: Option<String>,
     /// Brief `loop`: asks for the gate `loop_seam`.
     #[serde(default, rename = "loop")]
     pub loop_seam: bool,
@@ -449,8 +480,230 @@ const FPS: u32 = 30;
 const TAIL_S: f64 = 0.6;
 /// How long the hook headline stays on screen; a scene-one card waits for it.
 const HOOK_S: f64 = 1.6;
+/// Clip jobs on network rows sent at once by default (G201); brief `parallel` sets 1 to `MOST_AT_ONCE`.
+const AT_ONCE: usize = 4;
+const MOST_AT_ONCE: usize = 32;
+
+/// Jobs kept going at once: brief `parallel`, or by default 4, or one per server when a row has more (32 at most).
+fn at_once(parallel: u32, servers: usize) -> usize {
+    match parallel {
+        0 => AT_ONCE.max(servers).min(MOST_AT_ONCE),
+        n => n as usize,
+    }
+}
+
+/// A scene's clip job that goes out with the others at once (G201): no still, no first frame, no character, not made
+/// already, not judged, and not a row on this machine (one card or CPU is not shared).
+fn plain_shot(g: &GenShot) -> bool {
+    !g.still
+        && !g.made
+        && g.judge.is_none()
+        && g.frame.is_none()
+        && g.cast.is_empty()
+        // A chain's segments wait for each other: it runs in the loop, out of the pool.
+        && g.chain.is_none()
+        && g.row.gateway != "local"
+}
+
+/// The plan's count of clip jobs at once: the plain clip scenes, up to `at_once` over the most servers of their rows.
+/// The run may give fewer when a server does not answer.
+fn planned_at_once(a: &Args, gen: &[Option<GenShot>]) -> usize {
+    // A judged scene's takes go out in their own group before the plain clips.
+    let plain: Vec<&GenShot> = gen
+        .iter()
+        .flatten()
+        .filter(|g| plain_shot(g) && !(a.judge_takes && !g.extra.is_empty()))
+        .collect();
+    let servers = plain.iter().map(|g| g.row.bases().len()).max().unwrap_or(0);
+    match plain.len() {
+        0 | 1 => plain.len(),
+        n => at_once(a.parallel, servers).min(n),
+    }
+}
+
+/// Runs `f` on each job, up to `n` at a time: the next job starts when one ends. The answers in job order; `None` for
+/// a job that panicked.
+fn pool<J: Sync, R: Send>(n: usize, jobs: &[J], f: impl Fn(&J) -> R + Sync) -> Vec<Option<R>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let out: Vec<std::sync::Mutex<Option<R>>> =
+        jobs.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..n.clamp(1, jobs.len().max(1)) {
+            s.spawn(|| loop {
+                let k = next.fetch_add(1, Ordering::SeqCst);
+                let Some(j) = jobs.get(k) else { break };
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(j))).ok();
+                if let Ok(mut o) = out[k].lock() {
+                    *o = r;
+                }
+            });
+        }
+    });
+    out.into_iter()
+        .map(|m| m.into_inner().ok().flatten())
+        .collect()
+}
+
+/// The servers of rows with several (`bases`): each job to the next one that answers (round robin). A server that
+/// does not answer is skipped with a note; when none answers, all are kept and the job says why.
+// ponytail: round robin, not least busy; a slower card gets as many jobs as a fast one. Upgrade: send each job to the
+// server with the fewest open jobs.
+// ponytail: "answers" is one TCP connect per host and port, so two servers behind one proxy (`/gpu0`, `/gpu1`) both
+// answer while the proxy does; a dead one behind it fails its job. Upgrade: ask each server's `/healthz`.
+#[derive(Default)]
+struct Spread {
+    rows: std::collections::HashMap<String, (Vec<(usize, String)>, usize)>,
+    /// (row, detail) for each row with a server that does not answer.
+    notes: Vec<(String, String)>,
+}
+
+impl Spread {
+    /// The server for the next job of `row`: its number from 1 and its base. None for a row with one server.
+    fn pick(&mut self, row: &crate::generators::Generator) -> Option<(usize, String)> {
+        let notes = &mut self.notes;
+        let (up, next) = self.rows.entry(row.name.clone()).or_insert_with(|| {
+            let all: Vec<(usize, String)> = row
+                .bases()
+                .into_iter()
+                .enumerate()
+                .map(|(n, b)| (n + 1, b))
+                .collect();
+            if all.len() < 2 {
+                return (vec![], 0);
+            }
+            let (up, down): (Vec<_>, Vec<_>) = all
+                .iter()
+                .cloned()
+                .partition(|(_, b)| crate::generators::base_answers(b) != Some(false));
+            if up.is_empty() || down.is_empty() {
+                return (all, 0);
+            }
+            let names: Vec<String> = down
+                .iter()
+                .map(|(n, b)| format!("server {n} ({b})"))
+                .collect();
+            notes.push((
+                row.name.clone(),
+                format!(
+                    "{}: {} does not answer, so its jobs go to the other servers",
+                    row.name,
+                    names.join(", ")
+                ),
+            ));
+            (up, 0)
+        });
+        if up.is_empty() {
+            return None;
+        }
+        let p = up[*next % up.len()].clone();
+        *next += 1;
+        Some(p)
+    }
+
+    /// The most servers that answer on one row.
+    fn servers(&self) -> usize {
+        self.rows
+            .values()
+            .map(|(up, _)| up.len())
+            .max()
+            .unwrap_or(0)
+    }
+}
 /// How long `make` waits for one generated clip; past it the job stays on record and a rerun resumes it.
 const GEN_WAIT_S: u64 = 900;
+
+/// One generate job's times, so a run proves its jobs ran together (G201): when it went out and when its answer came
+/// back, by the wall clock of this machine.
+struct GenTime {
+    scene: usize,
+    model: String,
+    at: std::time::SystemTime,
+    done: std::time::SystemTime,
+    /// The server of a row with several (`bases`): its number from 1 and its base.
+    server: Option<(usize, String)>,
+}
+
+impl GenTime {
+    fn span(&self) -> (f64, f64) {
+        let s = |t: std::time::SystemTime| {
+            t.duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs_f64()
+        };
+        (s(self.at), s(self.done))
+    }
+    fn json(&self) -> Value {
+        let (a, b) = self.span();
+        let mut v = json!({"scene": self.scene, "model": self.model,
+            "submitted_at": crate::run::utc_ms(self.at), "done_at": crate::run::utc_ms(self.done),
+            "seconds": ((b - a) * 1000.0).round() / 1000.0});
+        if let Some((n, base)) = &self.server {
+            v["server"] = json!(n);
+            v["base"] = json!(base);
+        }
+        v
+    }
+    fn line(&self) -> String {
+        let (a, b) = self.span();
+        format!(
+            "scene {} with {}{}: sent {}, back {}, {:.2} s",
+            self.scene,
+            self.model,
+            self.server
+                .as_ref()
+                .map_or(String::new(), |(n, b)| format!(" on server {n} ({b})")),
+            crate::run::utc_ms(self.at),
+            crate::run::utc_ms(self.done),
+            b - a
+        )
+    }
+}
+
+/// Now, or None when the shot's file is already in the run folder: a rerun takes it and no job runs.
+fn job_start(
+    dir: &Path,
+    shot: &str,
+    row: &crate::generators::Generator,
+) -> Option<std::time::SystemTime> {
+    let had = crate::genjob::shot_files(dir, shot, row.ext())
+        .video
+        .is_file();
+    (!had).then(std::time::SystemTime::now)
+}
+
+/// The server of a row with several that holds the shot's job, read from its job record (a resume polls the server
+/// that took the job, whichever was picked this time). None when the record is gone or names no server of the row.
+fn job_server(
+    dir: &Path,
+    shot: &str,
+    row: &crate::generators::Generator,
+) -> Option<(usize, String)> {
+    let f = crate::genjob::shot_files(dir, shot, row.ext()).job;
+    let job: crate::genjob::Job = serde_json::from_str(&std::fs::read_to_string(f).ok()?).ok()?;
+    row.bases()
+        .into_iter()
+        .enumerate()
+        .find(|(_, b)| job.status_url.starts_with(&format!("{b}/")))
+        .map(|(n, b)| (n + 1, b))
+}
+
+/// Seconds in which 2 or more of the spans ran at once.
+fn overlap_s(spans: &[(f64, f64)]) -> f64 {
+    let mut ev: Vec<(f64, i32)> = spans.iter().flat_map(|&(a, b)| [(a, 1), (b, -1)]).collect();
+    // At the same time an end comes before a start: spans that only touch do not overlap.
+    ev.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+    let (mut n, mut last, mut sum) = (0, 0.0, 0.0);
+    for (t, d) in ev {
+        if n >= 2 {
+            sum += t - last;
+        }
+        n += d;
+        last = t;
+    }
+    sum
+}
+
 // Edge RPC error codes (python/scriptvox_worker/tts_edge.py).
 pub(crate) const PROVIDER_REFUSED: i64 = -32010;
 pub(crate) const PROVIDER_RETRYABLE: i64 = -32011;
@@ -507,8 +760,9 @@ pub fn foreign_script(text: &str) -> Option<&'static str> {
         (
             "Italian",
             &[
-                "il", "lo", "gli", "di", "che", "e", "una", "per", "con", "non", "della", "sono",
-                "del", "è", "nel", "alla", "dei", "delle", "più", "la", "un", "le",
+                // No word that is also English ("per", "non", "con"): since 2 Dec 2026 a hit picks the Italian voice.
+                "il", "gli", "di", "che", "una", "della", "sono", "del", "è", "nel", "alla", "dei",
+                "delle", "più", "questo", "anche", "molto",
             ],
             "",
         ),
@@ -562,15 +816,99 @@ pub fn detect_lang(text: &str) -> &'static str {
         .iter()
         .filter(|c| ('\u{0600}'..='\u{06FF}').contains(c))
         .count();
+    // Scripts with letters of their own: the language is the script (docs/specs/languages-cjk.md). Kana before Han:
+    // Japanese writes both.
+    let share =
+        |f: fn(&char) -> bool| letters.iter().filter(|c| f(c)).count() * 10 > letters.len() * 3;
+    // Letters one language of a script has and the others do not (docs/specs/languages-more.md).
+    let lower: String = letters.iter().flat_map(|c| c.to_lowercase()).collect();
+    let has = |set: &str| lower.chars().any(|c| set.contains(c));
+    let count = |set: &str| lower.chars().filter(|c| set.contains(*c)).count();
     if !letters.is_empty() && arabic * 10 > letters.len() * 3 {
-        "ar"
+        if has("ٹڈڑںےۓ") {
+            "ur"
+        } else if has("ټډړږښځڅڼ") {
+            "ps"
+        } else if count("یک") > count("يك") {
+            // Persian writes its own yeh and keheh; Arabic, also Gulf Arabic with چ and گ, does not.
+            "fa"
+        } else {
+            "ar"
+        }
+    } else if share(|c| matches!(c, '\u{3040}'..='\u{30FF}')) {
+        "ja"
+    } else if share(|c| matches!(c, '\u{AC00}'..='\u{D7AF}' | '\u{1100}'..='\u{11FF}')) {
+        "ko"
+    } else if share(|c| crate::captions::cjk(*c)) {
+        if letters.iter().any(|c| matches!(c, '\u{3040}'..='\u{30FF}')) {
+            "ja"
+        } else {
+            "zh"
+        }
+    } else if share(|c| matches!(c, '\u{0400}'..='\u{04FF}')) {
+        if has("ѓќѕ") {
+            "mk"
+        } else if has("ђћјљњџ") {
+            "sr"
+        } else if has("әғқңұһ") {
+            "kk"
+        } else if has("їєґі") {
+            "uk"
+        } else if has("өү") {
+            "mn"
+        } else if count("ъ") >= 2 && !has("ыэё") {
+            // Bulgarian writes ъ as a vowel, often; Russian has it seldom and has ы, э or ё in most lines.
+            "bg"
+        } else {
+            "ru"
+        }
+    } else if share(|c| matches!(c, '\u{0900}'..='\u{097F}')) {
+        "hi"
+    } else if let Some(&(_, code)) = SCRIPTS.iter().find(|(r, _)| share_in(&letters, r)) {
+        code
+    } else if vietnamese(&lower) * 20 > letters.len() {
+        "vi"
     } else {
         foreign_script(text).and_then(latin_code).unwrap_or("en")
     }
 }
 
+/// Scripts of one voiced language each (docs/specs/languages-more.md): (Unicode block, language).
+const SCRIPTS: &[((char, char), &str)] = &[
+    (('\u{0370}', '\u{03FF}'), "el"),
+    (('\u{0590}', '\u{05FF}'), "he"),
+    (('\u{0980}', '\u{09FF}'), "bn"),
+    (('\u{0A80}', '\u{0AFF}'), "gu"),
+    (('\u{0B80}', '\u{0BFF}'), "ta"),
+    (('\u{0C00}', '\u{0C7F}'), "te"),
+    (('\u{0C80}', '\u{0CFF}'), "kn"),
+    (('\u{0D00}', '\u{0D7F}'), "ml"),
+    (('\u{0D80}', '\u{0DFF}'), "si"),
+    (('\u{10A0}', '\u{10FF}'), "ka"),
+    (('\u{1200}', '\u{139F}'), "am"),
+];
+
+/// Letters only Vietnamese writes (`ơ`, `ư` and the stacked tone marks such as `ớ`, `ậ`), not the `ă` of Romanian or
+/// the `đ` of Croatian. Two at least.
+fn vietnamese(lower: &str) -> usize {
+    let n = lower
+        .chars()
+        .filter(|c| matches!(c, 'ơ' | 'ư' | '\u{1EA0}'..='\u{1EF9}'))
+        .count();
+    if n >= 2 {
+        n
+    } else {
+        0
+    }
+}
+
+/// More than 30 percent of the letters are in this block.
+fn share_in(letters: &[char], (lo, hi): &(char, char)) -> bool {
+    letters.iter().filter(|c| (*lo..=*hi).contains(*c)).count() * 10 > letters.len() * 3
+}
+
 /// The code of a language [`foreign_script`] names, when the registry has a voice for it (docs/specs/latin-languages.md).
-/// Italian has no row: it stays `en` with the `lang` warning.
+/// Italian has its rows since 2 Dec 2026 (docs/specs/languages-cjk.md).
 fn latin_code(name: &str) -> Option<&'static str> {
     Some(match name {
         "Spanish" => "es",
@@ -578,6 +916,7 @@ fn latin_code(name: &str) -> Option<&'static str> {
         "German" => "de",
         "Portuguese" => "pt",
         "Indonesian" => "id",
+        "Italian" => "it",
         _ => return None,
     })
 }
@@ -729,7 +1068,13 @@ fn file_outside_project(a: &Args) -> Option<PathBuf> {
         .chain(a.font.iter())
         .chain(a.logo.iter().map(|l| &l.file))
         .chain(scenes.clone().filter_map(|s| s.overlay.as_ref()))
-        .chain(scenes.filter_map(|s| s.inset.as_ref().map(|i| &i.file)))
+        .chain(scenes.clone().filter_map(|s| s.html.as_ref()))
+        .chain(
+            scenes
+                .clone()
+                .filter_map(|s| s.inset.as_ref().map(|i| &i.file)),
+        )
+        .chain(scenes.filter_map(|s| s.presenter.as_ref().map(|p| &p.picture)))
         .filter_map(|p| p.canonicalize().ok())
         .find(|p| !p.starts_with(&root))
 }
@@ -752,6 +1097,7 @@ fn media_files(a: &Args) -> Vec<PathBuf> {
         .chain(scenes().filter_map(|s| s.media.as_ref()))
         .chain(scenes().filter_map(|s| s.overlay.as_ref()))
         .chain(scenes().filter_map(|s| s.inset.as_ref().map(|i| &i.file)))
+        .chain(scenes().filter_map(|s| s.presenter.as_ref().map(|p| &p.picture)))
         .chain(scenes().filter_map(|s| s.generate.as_ref()?.image.as_ref()))
         .chain(scenes().filter_map(|s| s.generate.as_ref()?.last_frame.as_ref()))
         .cloned()
@@ -776,7 +1122,7 @@ fn media_files(a: &Args) -> Vec<PathBuf> {
         p.canonicalize()
             .ok()
             .zip(root.as_ref())
-            .is_some_and(|(p, r)| p.starts_with(r))
+            .is_some_and(|(p, r)| p.starts_with(r) || crate::persona::is_stored(&p))
     });
     files
 }
@@ -982,6 +1328,15 @@ pub fn run(mut a: Args) -> Envelope {
         Ok(n) => n,
         Err(e) => return fail(Exit::Usage, e, Some(crate::cues::SSML_FIX)),
     };
+    // Chinese and Japanese write no spaces: one word per character from here on, for every count and caption page
+    // (docs/specs/languages-cjk.md). The voice gets the text back without them.
+    a.script = crate::captions::cjk_space(&a.script);
+    for sc in a.scenes.iter_mut().flatten() {
+        sc.script = crate::captions::cjk_space(&sc.script);
+    }
+    for l in a.lines.iter_mut() {
+        l.text = crate::captions::cjk_space(&l.text);
+    }
     // A video with no words (docs/specs/no-words.md): its length is the `seconds` of its scenes, or `duration`.
     if let Some((msg, fix)) = seconds_problem(&a) {
         return fail(Exit::Usage, msg, Some(&fix));
@@ -1059,10 +1414,36 @@ pub fn run(mut a: Args) -> Envelope {
     let voice = match voices::choose(&lang, a.tts.as_deref(), a.voice.as_deref(), a.local_only) {
         Ok(v) => voices::Voice {
             say: a.say.clone(),
+            sample: a.voice_sample.clone(),
             ..v
         },
         Err(ni) => return needs(ni),
     };
+    // A voice to clone: only the open voice takes a sample, and a person's voice needs a consent record (G036)
+    // before anything is sent.
+    if let Some(s) = &voice.sample {
+        if voice.engine != "selfhost" || !s.is_file() {
+            return fail(
+                Exit::Usage,
+                format!("`voice_sample` {} needs a file in the project and `tts: selfhost`", s.display()),
+                Some("Only the open voice on your own GPU service clones a sample. Set `tts` to selfhost, or drop `voice_sample`."),
+            );
+        }
+        if voices::consent_id(s).is_none() {
+            let action = format!(
+                "Your own voice: scriptvox voices add --sample {0} --own. Another person's voice: scriptvox voices add --sample {0} --consent <proof file>",
+                s.display()
+            );
+            let mut env = fail(
+                Exit::NeedsInput,
+                "`voice_sample` clones a voice, and this sample has no consent record".to_string(),
+                Some(&action),
+            );
+            env.needs_input =
+                vec![json!({"field": "consent", "kind": "consent", "human_action": action})];
+            return env;
+        }
+    }
     // Delivery cues and IPA: what this voice's row does not take leaves the script here, with one warning each.
     let cue_warnings = match crate::cues::for_run(&mut a, &voice, ssml_breaks) {
         Ok(w) => w,
@@ -1186,11 +1567,12 @@ pub fn run(mut a: Args) -> Envelope {
         .flat_map(crate::scene_cards::of)
         .flat_map(|c| c.texts())
         .collect();
-    let lint = textlint::check(&format!(
+    let screen_text = format!(
         "{} {spoken} {}",
         a.hook.as_deref().unwrap_or(""),
         card_text.join(" ")
-    ));
+    );
+    let lint = textlint::check(&screen_text);
     if let Some(bg) = &a.background {
         if let Err(e) = crate::template::set_background(bg) {
             return fail(Exit::Usage, e, Some("Fix `background` in the brief."));
@@ -1300,7 +1682,7 @@ pub fn run(mut a: Args) -> Envelope {
                 .iter()
                 .flatten()
                 .filter_map(|s| s.camera.as_deref())
-                .try_for_each(|c| media::camera(c, (1080, 1920), 1.0, fps).map(|_| ()))
+                .try_for_each(|c| media::camera(c, (1080, 1920), 1.0, fps, 0).map(|_| ()))
         });
     if let Err(e) = checked {
         let fix = if e.starts_with("the first scene") {
@@ -1309,6 +1691,166 @@ pub fn run(mut a: Args) -> Envelope {
             "Fix the name in the brief."
         };
         return fail(Exit::Usage, e, Some(fix));
+    }
+    // Scene `html` (MILESTONE-RIVALS M2): one layer per scene, and the browser part must be there.
+    if let Some(n) = a
+        .scenes
+        .iter()
+        .flatten()
+        .position(|s| s.html.is_some() && s.overlay.is_some())
+    {
+        return fail(
+            Exit::Usage,
+            format!(
+                "scene {}: `html` and `overlay` are both one full-frame layer",
+                n + 1
+            ),
+            Some("Keep one of the two."),
+        );
+    }
+    if let Some(n) = a.scenes.iter().flatten().position(|s| {
+        s.html
+            .as_ref()
+            .is_some_and(|h| match crate::browser::template_name(h) {
+                Some(t) => crate::browser::template(t).is_none(),
+                None => !h.is_file() && !h.to_string_lossy().starts_with("pack:"),
+            })
+    }) {
+        let names: Vec<&str> = crate::browser::TEMPLATES.iter().map(|t| t.0).collect();
+        return fail(
+            Exit::Usage,
+            format!("scene {}: the `html` file or template is not there", n + 1),
+            Some(&format!(
+                "Give an HTML file inside the project, relative to the brief, `pack:<pack>/<file>` (`scriptvox packs list`), or `template:<name>`: {}.",
+                names.join(", ")
+            )),
+        );
+    }
+    if let Some((n, e)) = a.scenes.iter().flatten().enumerate().find_map(|(n, s)| {
+        crate::packs::check(s.html.as_deref(), s.html_data.as_ref()).map(|e| (n, e))
+    }) {
+        return fail(
+            Exit::Usage,
+            format!("scene {}: {e}", n + 1),
+            Some("Run `scriptvox packs list` to see the packs and their files."),
+        );
+    }
+    if let Some(n) = a.scenes.iter().flatten().position(|s| {
+        s.look_area.is_some_and(|[x, y, w, h]| {
+            ![x, y, w, h].iter().all(|v| (0.0..=1.0).contains(v))
+                || w <= 0.0
+                || h <= 0.0
+                || x + w > 1.0
+                || y + h > 1.0
+        }) || (s.look_area.is_some() && s.look.is_none())
+    }) {
+        return fail(
+            Exit::Usage,
+            format!(
+                "scene {}: `look_area` is [x, y, w, h] inside the frame, with a scene `look`",
+                n + 1
+            ),
+            Some(
+                "For example \"look\": \"mono\", \"look_area\": [0, 0, 0.5, 1] for the left half.",
+            ),
+        );
+    }
+    // G065: 2 to 4 takes; a scene's `take` is one of them.
+    if a.takes > 4 {
+        return fail(
+            Exit::Usage,
+            format!("takes is {}: 2 to 4", a.takes),
+            Some("Each take costs as much as its scene: 2 to 4 is the range."),
+        );
+    }
+    if a.parallel as usize > MOST_AT_ONCE {
+        return fail(
+            Exit::Usage,
+            format!("parallel is {}: 1 to {MOST_AT_ONCE}", a.parallel),
+            Some("Set `parallel` to the clip jobs your servers take at once, 32 at most."),
+        );
+    }
+    // Brief `judge_takes`: takes to judge, and a vision service it may use, before any call.
+    if a.judge_takes {
+        if a.takes < 2 {
+            return fail(
+                Exit::Usage,
+                "judge_takes needs `takes` (2 to 4)".into(),
+                Some("Set `takes` in the brief, or drop `judge_takes`."),
+            );
+        }
+        if let Err((exit, msg)) = crate::judge::takes_vision() {
+            return fail(
+                exit,
+                msg,
+                Some("Set your vision service (SCRIPTVOX_VISION_URL), or drop `judge_takes` and pick with `resume <run> --take <scene>=<take>`."),
+            );
+        }
+    }
+    if let Some(n) = a.scenes.iter().flatten().position(|s| {
+        s.generate
+            .as_ref()
+            .and_then(|g| g.take)
+            .is_some_and(|t| t == 0 || t > a.takes.max(1))
+    }) {
+        return fail(
+            Exit::Usage,
+            format!("scene {}: `take` is 1 to the brief's `takes` ({})", n + 1, a.takes.max(1)),
+            Some("Set `takes` in the brief, or `resume <run> --take <scene>=<take>` with a take the run made."),
+        );
+    }
+    // Scene `presenter` (docs/specs/presenter.md): the scene's picture, its words, whose face, and the part.
+    for (n, s) in a.scenes.iter().flatten().enumerate() {
+        let Some(pr) = &s.presenter else { continue };
+        if s.media.is_some() || s.stock.is_some() || s.open_image.is_some() || s.generate.is_some()
+        {
+            return fail(
+                Exit::Usage,
+                format!("scene {}: `presenter` is the scene's picture; it does not go with media, stock, open_image or generate", n + 1),
+                Some("Keep one of them."),
+            );
+        }
+        if s.script.trim().is_empty() || a.narration.is_some() || voice.engine == "none" {
+            return fail(
+                Exit::Usage,
+                format!("scene {}: `presenter` speaks the scene's script in the made voice; there is none", n + 1),
+                Some("Give the scene a script and a voice (not `tts: none` or `narration`)."),
+            );
+        }
+        let (generated, own) = (pr.consent == "generated", pr.consent == "own");
+        let file = (!generated && !own).then(|| PathBuf::from(&pr.consent));
+        if let Err(env) = crate::faces::consent_of(
+            "make",
+            &format!("scene {} `presenter`", n + 1),
+            &pr.picture,
+            generated,
+            own,
+            file.as_deref(),
+        ) {
+            return *env;
+        }
+        if let Ok(ff) = Ffmpeg::locate(a.use_system, false) {
+            if let Err(e) = crate::presenter::check_picture(&ff, &pr.picture) {
+                return fail(
+                    Exit::Usage,
+                    format!("scene {}: {e}", n + 1),
+                    Some("Give a picture with one face, up to 2 megapixels."),
+                );
+            }
+        }
+        if !a.plan_only && !crate::presenter::ready() {
+            return crate::presenter::not_ready("make");
+        }
+    }
+    if a.scenes.iter().flatten().any(|s| s.html.is_some()) && !crate::browser::ready() {
+        return needs(voices::needs_input(
+            "setup.browser",
+            "dependency",
+            crate::browser::NOT_READY,
+            vec![
+                json!({"args": ["setup", "browser"], "cost_usd": 0, "note": "one time, on this machine"}),
+            ],
+        ));
     }
     // An overlay with no alpha would hide its scene: refused before any voice is made.
     if let Ok(ff) = Ffmpeg::locate(a.use_system, false) {
@@ -1328,6 +1870,13 @@ pub fn run(mut a: Args) -> Envelope {
     }
     // A voice or a recording speaks: the music goes under it. Else the music is the only sound.
     let has_sound_voice = voice.engine != "none" || a.narration.is_some();
+    if let Some(d) = a.duck.as_deref().filter(|d| !matches!(*d, "full" | "band")) {
+        return fail(
+            Exit::Usage,
+            format!("duck {d} is not a choice"),
+            Some("Use `full` (the default) or `band`."),
+        );
+    }
     // A waveform of silence is a flat line: refused here, before any work.
     let has_sound = voice.engine != "none"
         || a.narration.is_some()
@@ -1704,7 +2253,8 @@ pub fn run(mut a: Args) -> Envelope {
                         Some("Check the `media` path of that scene: it is relative to the brief."),
                     ),
                 };
-                if !real.starts_with(&root) {
+                // A saved persona's picture (`persona:<name>`) was checked when it was added and again when the brief loaded.
+                if !real.starts_with(&root) && !crate::persona::is_stored(&real) {
                     return Envelope::fail_code(
                         "make",
                         Exit::Error,
@@ -1796,7 +2346,7 @@ pub fn run(mut a: Args) -> Envelope {
             }
         },
     };
-    let gen = match plan_generated(&a, &lang) {
+    let mut gen = match plan_generated(&a, &lang) {
         Ok(g) => g,
         Err(env) => return *env,
     };
@@ -1904,7 +2454,7 @@ pub fn run(mut a: Args) -> Envelope {
                 p.rate_pct,
                 p.tempo,
                 p.duration
-                    .map(|d| format!(" and may not be {d} s: `resume --duration {d}` fits all scenes again"))
+                    .map(|d| format!(" and may not be {d} s (a `fit` warn gives the fix)"))
                     .unwrap_or_default()
             );
         }
@@ -2076,7 +2626,45 @@ pub fn run(mut a: Args) -> Envelope {
     let cast = cast_of(&a);
     for (c, who) in cast.iter().enumerate() {
         let shown = gen.iter().flatten().any(|g| !g.made && g.cast.contains(&c));
-        if who.file.is_some() || !shown {
+        if !shown {
+            continue;
+        }
+        // G207: each view is one call to the image row, from the reference picture (also from a `file`).
+        if let Some(row) = who.views.as_ref().and_then(|_| character_row(&a)) {
+            let angles = who.views.as_ref().map(|v| v.names()).unwrap_or_default();
+            for (k, angle) in angles.iter().enumerate() {
+                let made = Cas::open().has(&view_request(&a, who, &row, k).1);
+                let from = who
+                    .views
+                    .as_ref()
+                    .and_then(|v| v.parent(k))
+                    .map_or("the reference picture".to_string(), |p| {
+                        format!("the {} view", angles[p])
+                    });
+                stages.push(plan::Stage {
+                    stage: "character_view",
+                    tool: format!("image.gen.{}", row.name),
+                    cost_usd: if made { 0.0 } else { row.cost_for(1.0, 0.0, 1) },
+                    network: !made && row.gateway != "local",
+                    explain: format!(
+                        "{}, {}: {}",
+                        who.name.as_deref().unwrap_or("the character"),
+                        angle,
+                        if made {
+                            "already made, no call and no charge".to_string()
+                        } else {
+                            format!(
+                                "one still from {from} through {}, {}{}",
+                                row.name,
+                                row.cost_words(1.0),
+                                row.external_note()
+                            )
+                        }
+                    ),
+                });
+            }
+        }
+        if who.file.is_some() {
             continue;
         }
         // No row: the run says so with its fix line.
@@ -2126,10 +2714,20 @@ pub fn run(mut a: Args) -> Envelope {
             }
         }
         if let Some(g) = g {
+            // A chain is priced per segment: one line for segment 1, one `chain` line for each later one.
+            let segments = g.chain.as_ref().map_or(1, |c| c.segments);
+            let first_frame = g.frame.as_ref().map_or(0.0, |(fr, _)| {
+                if g.made {
+                    0.0
+                } else {
+                    fr.cost_for(1.0, 0.0, g.cast.len())
+                }
+            });
+            let each = (g.cost - first_frame) / segments as f64;
             stages.push(plan::Stage {
                 stage: "generate",
                 tool: format!("video.gen.{}", g.row.name),
-                cost_usd: g.cost,
+                cost_usd: g.cost - each * (segments - 1) as f64,
                 network: g.row.gateway != "local",
                 explain: if g.made {
                     format!(
@@ -2151,13 +2749,18 @@ pub fn run(mut a: Args) -> Envelope {
                             "; takes about {t:.0} s, measured"
                         )),
                         g.row.external_note() + answers_words(&a, &g.row),
-                        g.row.seed_note(a.seed)
+                        g.row.seed_note(a.seed) + &format!("; picked: {}", g.why)
                     )
                 } else {
                     format!(
-                        "scene {}: {} s through {} at ${}/s{} ({} price, read {}){}{}{}{}",
+                        "scene {}: {} through {} at ${}/s{} ({} price, read {}){}{}{}{}",
                         i + 1,
-                        g.seconds,
+                        g.chain
+                            .as_ref()
+                            .map_or(format!("{} s", g.seconds), |c| format!(
+                                "segment 1 of {} ({} s each, {} s in all)",
+                                c.segments, c.seg_s, c.total
+                            )),
                         g.row.gateway,
                         g.row.usd_per_s,
                         g.row.shape_words(),
@@ -2168,9 +2771,87 @@ pub fn run(mut a: Args) -> Envelope {
                             "; takes about {t:.0} s, measured"
                         )),
                         g.row.external_note() + answers_words(&a, &g.row),
-                        g.row.seed_note(a.seed)
+                        g.row.seed_note(a.seed) + &format!("; picked: {}", g.why)
                     )
                 },
+            });
+            for k in 2..=segments {
+                let s = g.chain.as_ref().map_or(0.0, |c| c.seg_s);
+                stages.push(plan::Stage {
+                    stage: "chain",
+                    tool: format!("video.gen.{}", g.row.name),
+                    cost_usd: each,
+                    network: !g.made && g.row.gateway != "local",
+                    explain: if g.made {
+                        format!("scene {}: segment {k} of {segments}, already made", i + 1)
+                    } else {
+                        format!(
+                            "scene {}: segment {k} of {segments}, {s} s by image to video from the last frame of segment {}, after it, not at once; {}",
+                            i + 1,
+                            k - 1,
+                            g.row.cost_words(s)
+                        )
+                    },
+                });
+            }
+            if !g.extra.is_empty() {
+                let new = g.extra.iter().filter(|t| !t.3).count();
+                stages.push(plan::Stage {
+                    stage: "takes",
+                    tool: format!("video.gen.{}", g.row.name),
+                    cost_usd: g.listed * new as f64,
+                    network: g.row.gateway != "local",
+                    explain: format!(
+                        "scene {}: {} more takes (this run uses take {}), {new} to make, {} made already; a contact sheet shows them",
+                        i + 1,
+                        g.extra.len(),
+                        g.take,
+                        g.extra.len() - new
+                    ),
+                });
+                if judged(&a, i) {
+                    let url = crate::judge::vision_url().unwrap_or_default();
+                    stages.push(plan::Stage {
+                        stage: "judge",
+                        tool: "vision".into(),
+                        cost_usd: 0.0,
+                        network: !crate::http_rows::local_host(&url),
+                        explain: format!(
+                            "scene {}: every take is made first, then the vision service at {url} scores each against the prompt and the words (0 to 10, one reason); the video uses the best",
+                            i + 1
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    for (i, sc) in a.scenes.iter().flatten().enumerate() {
+        if sc.presenter.is_some() {
+            // About 2.5 words a second: the voice is not made yet.
+            let said = sc.script.split_whitespace().count() as f64 / 2.5;
+            stages.push(plan::Stage {
+                stage: "presenter",
+                tool: "presenter".into(),
+                cost_usd: 0.0,
+                network: false,
+                explain: format!(
+                    "scene {}: a talking head from its picture on this machine's CPU, about {} min{}",
+                    i + 1,
+                    (crate::presenter::estimate_s(said) / 60.0).ceil(),
+                    if crate::presenter::ready() { "" } else { "; needs `scriptvox setup presenter` first" }
+                ),
+            });
+        }
+        if sc.html.is_some() {
+            stages.push(plan::Stage {
+                stage: "html",
+                tool: "browser".into(),
+                cost_usd: 0.0,
+                network: false,
+                explain: format!(
+                    "scene {}: its HTML page through the browser part, on this machine, with no network",
+                    i + 1
+                ),
             });
         }
     }
@@ -2278,7 +2959,14 @@ pub fn run(mut a: Args) -> Envelope {
         stages.retain(|s| s.stage == "voice");
     }
     let cost: f64 = stages.iter().map(|s| s.cost_usd).sum();
-    let pending = provision::pending(a.use_system, true);
+    let mut pending = provision::pending(a.use_system, true);
+    // The caption font of Chinese, Japanese, Korean or Hindi (a brief's own font draws them itself).
+    let font_pins = if a.font.is_none() {
+        crate::template::script_fonts_missing(&lang, &screen_text)
+    } else {
+        vec![]
+    };
+    pending.extend(font_pins.iter().cloned());
     // A LUT counts by its content, like the font and the logo.
     let look_id = a
         .look
@@ -2297,6 +2985,14 @@ pub fn run(mut a: Args) -> Envelope {
     });
     if !a.captions_second.is_empty() {
         id_input["captions_second"] = json!(a.captions_second);
+    }
+    // Only with a saved persona: a brief with none keeps its old id.
+    let personas: Vec<_> = cast_of(&a)
+        .iter()
+        .filter_map(|c| c.persona_sha256.clone())
+        .collect();
+    if !personas.is_empty() {
+        id_input["persona"] = json!(personas);
     }
     // Only when set: a brief with no `cut_on` keeps its old id.
     if let Some(c) = &a.cut_on {
@@ -2321,8 +3017,60 @@ pub fn run(mut a: Args) -> Envelope {
     if let Some(b) = a.caption_box {
         id_input["caption_box"] = json!(b);
     }
+    if a.judge_takes {
+        id_input["judge_takes"] = json!(true);
+    }
+    if let Some(c) = a.caption_case.as_deref().filter(|c| *c != "mixed") {
+        id_input["caption_case"] = json!(c);
+    }
     if a.waveform {
         id_input["waveform"] = json!(true);
+    }
+    if a.motion_blur {
+        id_input["motion_blur"] = json!(true);
+    }
+    // Edited caption cues (`captions <run>`) change the picture; an old plan with none keeps its id.
+    if let Some(f) = &a.captions_file {
+        id_input["captions_file"] = json!(crate::store::hash_file(f).ok());
+    }
+    if let Some(d) = a.duck.as_deref().filter(|d| *d != "full") {
+        id_input["duck"] = json!(d);
+    }
+    // An HTML scene counts by its content (and the browser build): an old brief without one keeps its id.
+    if a.scenes.iter().flatten().any(|s| s.html.is_some()) {
+        id_input["html"] = json!(a
+            .scenes
+            .iter()
+            .flatten()
+            .map(|s| {
+                s.html
+                    .as_ref()
+                    .and_then(|h| match crate::browser::template_name(h) {
+                        Some(t) => crate::browser::template(t).map(|p| {
+                            let data = s.html_data.clone().unwrap_or_default();
+                            // A pack file in the data adds its content; none adds nothing, so the old id stays.
+                            let packs = crate::packs::id_part(None, s.html_data.as_ref());
+                            blake3::hash(format!("{p}{data}{packs}").as_bytes())
+                                .to_hex()
+                                .to_string()
+                        }),
+                        None if h.to_string_lossy().starts_with("pack:") => {
+                            let data = s.html_data.clone().unwrap_or_default();
+                            let packs = crate::packs::id_part(Some(h), s.html_data.as_ref());
+                            Some(
+                                blake3::hash(format!("{packs}{data}").as_bytes())
+                                    .to_hex()
+                                    .to_string(),
+                            )
+                        }
+                        None => crate::store::hash_file(h).ok(),
+                    })
+            })
+            .collect::<Vec<_>>());
+        id_input["browser"] = json!(crate::browser::PINS
+            .iter()
+            .map(|n| provision::pin(n).map(|p| p.version))
+            .collect::<Vec<_>>());
     }
     // Its own plan and run: the whole video of the same brief is another id, so it never answers for this stop.
     if let Some(u) = &a.until {
@@ -2358,10 +3106,13 @@ pub fn run(mut a: Args) -> Envelope {
     if a.storyboard {
         return storyboard(&a, &gen, &plan);
     }
+    let plan_at_once = json!(planned_at_once(&a, &gen));
     if a.plan_only {
         if let Some(env) = plan::over_cap("plan", &plan.plan_id, plan.cost_usd, a.max_spend, vec![])
         {
-            return env.with("stages", json!(plan.stages));
+            return env
+                .with("stages", json!(plan.stages))
+                .with("generate_at_once", plan_at_once);
         }
     }
     if a.plan_only {
@@ -2369,8 +3120,84 @@ pub fn run(mut a: Args) -> Envelope {
         env.plan_id = Some(plan.plan_id.clone());
         env.findings.extend(crate::generators::plan_finding());
         env.findings.extend(not_answering_finding());
+        let (notes, chains) = chain_notes(&gen);
+        env.findings.extend(notes);
+        if !chains.is_empty() {
+            env = env.with("chains", json!(chains));
+        }
         env.findings
             .extend(crate::size::memory_warning((w, h), est_secs, est_scenes));
+        // Agent-first eval 3 Dec night: the plan was ok with no finding, then `make` stopped with exit 10.
+        if a.scenes.iter().flatten().any(|s| s.presenter.is_some()) && !crate::presenter::ready() {
+            env.findings.push(json!({"gate": "presenter", "status": "warn",
+                "detail": "a scene has `presenter` and the presenter part is not set up: `make` stops with exit 10",
+                "fix": "scriptvox setup presenter --dry-run, then after the person's yes on the size, scriptvox setup presenter"}));
+            env.next.push("scriptvox setup presenter --dry-run".into());
+            env.next
+                .push("Then make it: the same brief with `scriptvox make`.".into());
+        }
+        // Agent-first eval 3 Dec evening: a brief with only `character` made a video with no picture of them. A
+        // character is shown by a `generate` scene that starts from it, or by a scene picture of it (a persona's other
+        // pictures count).
+        for (c, who) in cast_of(&a).iter().enumerate() {
+            let made = gen.iter().flatten().any(|g| g.cast.contains(&c));
+            let shows = |f: &PathBuf| {
+                who.file.as_ref().is_some_and(|w| {
+                    f == w
+                        || matches!((f.canonicalize(), w.canonicalize()), (Ok(x), Ok(y)) if x == y)
+                        || (who.persona_sha256.is_some() && f.parent() == w.parent())
+                })
+            };
+            let shown = a.scenes.iter().flatten().any(|s| {
+                s.media.as_ref().is_some_and(shows)
+                    || s.presenter.as_ref().is_some_and(|p| shows(&p.picture))
+            });
+            if !made && !shown {
+                let name = who
+                    .name
+                    .as_deref()
+                    .or(who.persona.as_deref())
+                    .unwrap_or("the character");
+                env.findings.push(json!({"gate": "character", "status": "warn",
+                    "detail": format!("no scene shows or makes {name}: a character is used only by a `generate` scene or a scene picture of them"),
+                    "fix": "Give the scenes that show them `\"media\": \"persona:<name>\"` or their picture file, or a `generate` scene (it starts from the character)."}));
+            }
+        }
+        // Real runs 4 Dec (docs/specs/character.md): the local image row keeps the person only with the face toward
+        // the camera. ponytail: a fixed word list on the scene's own words, no parsing; it misses other words for a
+        // hidden face and can match inside a longer word.
+        const FACE_HIDDEN: [&str; 12] = [
+            "looking down",
+            "head down",
+            "looks down",
+            "from behind",
+            "back to the camera",
+            "head bowed",
+            "reading",
+            "reads",
+            "face hidden",
+            "hidden face",
+            "silhouette",
+            "turned away",
+        ];
+        for (i, g) in gen.iter().enumerate() {
+            let scene = a.scenes.as_ref().and_then(|s| s.get(i));
+            let Some(s) = g
+                .as_ref()
+                .filter(|g| !g.cast.is_empty())
+                .and(scene)
+                .and_then(|s| s.generate.as_ref())
+            else {
+                continue;
+            };
+            let words =
+                format!("{} {}", s.prompt, s.first_frame.as_deref().unwrap_or("")).to_lowercase();
+            if let Some(w) = FACE_HIDDEN.iter().find(|w| words.contains(*w)) {
+                env.findings.push(json!({"gate": "character_face", "status": "warn",
+                    "detail": format!("scene {}: \"{w}\" likely hides the character's face, so the shot may not look like the same person", i + 1),
+                    "fix": "Ask for the face toward the camera in this scene, for example \"medium shot, her face turned toward the camera\"."}));
+            }
+        }
         // A generated clip shorter than its scene holds its last frame, or slows down when it is close.
         let wps = fit::words_per_s(&lang, &voice.engine);
         for (i, g) in gen.iter().enumerate() {
@@ -2487,7 +3314,8 @@ pub fn run(mut a: Args) -> Envelope {
         }
         return env
             .with("stages", json!(plan.stages))
-            .with("downloads", json!(plan.downloads));
+            .with("downloads", json!(plan.downloads))
+            .with("generate_at_once", plan_at_once);
     }
     if let Some(env) = approval_stop(
         &plan.plan_id,
@@ -2496,7 +3324,7 @@ pub fn run(mut a: Args) -> Envelope {
         a.max_spend,
         json!(plan.stages),
     ) {
-        return env;
+        return env.with("generate_at_once", plan_at_once);
     }
     // Idempotency: the same plan and key is the same run.
     // A plan with generated scenes or paid music always gets a run id from the plan, so a rerun finds its provider jobs
@@ -2548,6 +3376,15 @@ pub fn run(mut a: Args) -> Envelope {
         Ok(f) => f,
         Err(e) => return crate::engine_ffmpeg::locate_failure("make", e),
     };
+    for p in &font_pins {
+        if let Err(e) = provision::install(p, &|m| eprintln!("scriptvox: {m}")) {
+            return fail(
+                Exit::ProviderRetryable,
+                format!("the caption font {} ({} MB) is not here and the download failed: {e}", p.name, p.size / 1_000_000),
+                Some("Run `scriptvox setup fonts` when the network works, then run the same command again."),
+            );
+        }
+    }
     let run = match &run_id {
         Some(id) if Path::new(".scriptvox/runs").join(id).is_dir() => {
             Run::attach(Path::new("."), id)
@@ -2573,6 +3410,24 @@ pub fn run(mut a: Args) -> Envelope {
     };
     // Every return below lands in result.json, events.jsonl and state.db.
     let env = (|| -> Envelope {
+        // The times of each generate job of this command (G201 proof), for `metrics.generate`.
+        let mut timed: Vec<GenTime> = Vec::new();
+        // Servers of a row with several that did not answer, said once as a finding.
+        let mut spread_notes: Vec<Value> = Vec::new();
+        // Clip jobs that went out at once (brief `parallel`), for `metrics.generate_at_once`.
+        let mut at_once_run = 0usize;
+        let mut time_job = |scene: usize, model: &str, at: Option<_>, done, server| {
+            let Some(at) = at else { return };
+            let t = GenTime {
+                scene,
+                model: model.to_string(),
+                at,
+                done,
+                server,
+            };
+            milestone(&format!("{id}: {}", t.line()));
+            timed.push(t);
+        };
         // A foreground run stops when the caller's shell stops it (an agent's shell limit). Say so in the first second.
         if a.run_id.is_none() {
             milestone(&format!("{id}: runs in this command. If your shell stops it: `scriptvox resume {id}`. For a long run add `--detach`, then `scriptvox wait <run_id>`"));
@@ -2874,13 +3729,28 @@ pub fn run(mut a: Args) -> Envelope {
 
         // Captions: script words on TTS times, broken by measured width.
         let words = align(&spoken, &events);
+        // Brief `caption_case`: the caption words only, before the lines are measured (capitals are wider).
+        let cased = crate::captions::cased(&words, a.caption_case.as_deref());
         let (family, font, size, mut pages, mut style) = caption_pages(
-            &words,
+            &cased,
             &lang,
             (w, h),
             a.captions.as_deref().unwrap_or("karaoke"),
             crate::captions::size_scale(a.caption_size.as_deref()).unwrap_or((1, 1)),
         );
+        // Brief `captions_file` (`captions <run>`): its cues are the caption pages, one page a cue, each line wrapped to
+        // the frame. The voice's `words` stay for everything else (scenes, cards, chapters, the listen).
+        let mut cap_note = None;
+        let cap = a.captions_file.as_ref().and_then(|f| {
+            crate::caption_edit::read_file(f, &words)
+                .map_err(|e| cap_note = Some(e))
+                .ok()
+        });
+        let cap = cap.map(|c| {
+            let m = Measurer::new(font.to_vec(), style.size as f32).expect("embedded font parses");
+            let max = (w as f32 * 0.83).min(w.min(h) as f32 * 1.04);
+            crate::caption_edit::pages(&c, |l| crate::captions::wrap(l, max, |x| m.width(x)))
+        });
         // The second line (brief `captions_second`): wrapped at its own size, under the main captions, which move up.
         let second = (!a.captions_second.is_empty()).then(|| {
             second_layout(
@@ -2942,13 +3812,14 @@ pub fn run(mut a: Args) -> Envelope {
         let mut scene_starts: Vec<f64> = Vec::new();
         // Title cards that stand behind the subject: their time windows, drawn from `behind.ass`.
         let mut behind: Vec<(f64, f64)> = Vec::new();
-        let (found, missing) = crate::captions::find_emphasis(&words, &a.emphasis);
+        let (found, missing) =
+            crate::captions::find_emphasis(cap.as_ref().map_or(&words, |c| &c.0), &a.emphasis);
         style.emphasis = found;
         // A dialogue: the words of every scene that is not the first voice.
         if let Some(sc) = a
             .scenes
             .as_ref()
-            .filter(|s| s.iter().any(|x| x.voice.is_some()))
+            .filter(|s| cap.is_none() && s.iter().any(|x| x.voice.is_some()))
         {
             let first = sc[0].voice.as_deref().unwrap_or(voice.id.as_str());
             let mut at = 0;
@@ -2967,12 +3838,14 @@ pub fn run(mut a: Args) -> Envelope {
             false => ass,
         };
         let written = (|| {
-            let ass = to_ass(&pages, &words, &style);
+            // The caption words and pages: the cue file's, else the voice's.
+            let (cw, cp) = cap.as_ref().map_or((&cased, &pages), |c| (&c.0, &c.1));
+            let ass = to_ass(cp, cw, &style);
             let ass = crate::caption_style::apply(&ass, a.caption_outline, a.caption_box, w.min(h));
             let ass = match &second {
                 Some((fam2, size2, lines)) => crate::captions::with_second(
                     &ass,
-                    &second_cues(&words, &pages, lines),
+                    &second_cues(cw, cp, lines),
                     fam2,
                     *size2,
                     base_margin,
@@ -3047,15 +3920,15 @@ pub fn run(mut a: Args) -> Envelope {
                                     std::io::Error::other(format!("scene {}: {e}", i + 1))
                                 })?;
                             ev.extend(marks);
-                            let mut row = json!({"scene": i + 1, "kind": c.kind, "start": from, "end": end,
+                            let mut row = json!({"scene": i + 1, "kind": c.kind, "start": from, "end": crate::cards::shown_until(c, from, end),
                             "landed": (crate::cards::landed_in(c, &ev, from, end) * 100.0).round() / 100.0});
                             if sc.cards.is_some() {
                                 row["card"] = json!(j + 1);
                             }
                             card_times.push(row);
                             if c.behind == Some(true) {
-                                // The title shows for at most 2.5 s (cards::events).
-                                behind.push((from, end.max(from + 0.5).min(from + 2.5)));
+                                // The title stays to its end (cards::events), so its cut-out does too.
+                                behind.push((from, crate::cards::shown_until(c, from, end)));
                                 behind_events.extend(ev);
                             } else {
                                 card_events.extend(ev);
@@ -3087,11 +3960,8 @@ pub fn run(mut a: Args) -> Envelope {
                 ass = ass.replace(crate::captions::ACCENT, &c);
             }
             std::fs::write(dir.join("captions.ass"), ass)?;
-            std::fs::write(dir.join("captions.srt"), to_srt(&pages, &words))?;
-            std::fs::write(
-                dir.join("captions.vtt"),
-                crate::captions::to_vtt(&pages, &words),
-            )?;
+            std::fs::write(dir.join("captions.srt"), to_srt(cp, cw))?;
+            std::fs::write(dir.join("captions.vtt"), crate::captions::to_vtt(cp, cw))?;
             // The final word times, after any fit: chapters read these (the voice's own file holds the times before the
             // tempo change: chapters came 1.07 s late, fresh-agent test 3).
             std::fs::write(
@@ -3342,6 +4212,8 @@ pub fn run(mut a: Args) -> Envelope {
         }
         // Sound made from each generated clip (brief `ambience`): (scene start, wav).
         let mut ambience: Vec<(f64, PathBuf)> = Vec::new();
+        // Brief `judge_takes`: a scene whose takes the vision service could not score.
+        let mut judge_warnings: Vec<gates::Finding> = Vec::new();
         // Each scene clip that keeps its own sound (scene `sound`), cut to its scene.
         let mut clip_sounds: Vec<audio::ClipSound> = Vec::new();
         // Scenes: cuts on scene boundaries; each scene shows its own visual.
@@ -3359,7 +4231,154 @@ pub fn run(mut a: Args) -> Envelope {
                 items.truncate(cuts.len());
                 // Each character's picture, made once when the first scene needs it.
                 let cast = cast_of(&a);
-                let mut pictures: Vec<Option<String>> = vec![None; cast.len()];
+                // The reference first, then its views (G207).
+                let mut pictures: Vec<Option<Vec<String>>> = vec![None; cast.len()];
+                // Brief `judge_takes`: each judged scene's takes are made and scored first, and the scene uses the
+                // best. The pick goes into the run's request, so a plain `resume` keeps it and asks nothing again.
+                let mut picked = Vec::new();
+                if a.judge_takes {
+                    if let Err(mut env) = prefetch_takes(
+                        &gen,
+                        |i| i < cuts.len() && items[i].is_none() && judged(&a, i),
+                        true,
+                        a.parallel,
+                        &dir,
+                        &id,
+                        a.max_spend.unwrap_or(run_cost),
+                        &milestone,
+                    ) {
+                        env.run_id = Some(id.clone());
+                        env.plan_id = Some(plan.plan_id.clone());
+                        return *env;
+                    }
+                }
+                for (i, g) in gen.iter_mut().enumerate().take(cuts.len()) {
+                    let Some(g) = g
+                        .as_mut()
+                        .filter(|g| !g.extra.is_empty() && items[i].is_none() && judged(&a, i))
+                    else {
+                        continue;
+                    };
+                    let vision = crate::judge::takes_vision().unwrap_or_default();
+                    match judge_shot(
+                        &ff,
+                        g,
+                        i,
+                        &scenes[i].script,
+                        &vision,
+                        &dir,
+                        &id,
+                        a.max_spend.unwrap_or(run_cost),
+                        &milestone,
+                    ) {
+                        Ok(None) => picked.push((i, g.take)),
+                        Ok(Some(w)) => judge_warnings.push(gates::Finding {
+                            gate: "takes",
+                            status: "warn",
+                            detail: w,
+                            fix: Some("Look at the takes sheet and pick with `resume <run> --take <scene>=<take>`.".into()),
+                        }),
+                        Err(mut env) => {
+                            env.run_id = Some(id.clone());
+                            env.plan_id = Some(plan.plan_id.clone());
+                            return *env;
+                        }
+                    }
+                }
+                if !picked.is_empty() {
+                    let path = dir.join("request.json");
+                    if let Some(mut r) = std::fs::read_to_string(&path)
+                        .ok()
+                        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                    {
+                        for (i, n) in &picked {
+                            if r["scenes"][*i]["generate"].is_object() {
+                                r["scenes"][*i]["generate"]["take"] = json!(n);
+                            }
+                        }
+                        let _ = std::fs::write(
+                            &path,
+                            serde_json::to_string_pretty(&r).unwrap_or_default(),
+                        );
+                    }
+                }
+                // G201: the plain clip jobs on network rows go out together, up to `at_once` at a time (brief
+                // `parallel`), before the loop below takes their answers (`plain_shot`). Each call books its cost in
+                // state.db first (`plan::reserve`), so jobs at once cannot pass the approved cap.
+                let plain: Vec<usize> = gen
+                    .iter()
+                    .enumerate()
+                    .take(cuts.len())
+                    .filter(|(i, g)| items[*i].is_none() && g.as_ref().is_some_and(plain_shot))
+                    .map(|(i, _)| i)
+                    .collect();
+                let mut early: std::collections::HashMap<
+                    usize,
+                    Result<(PathBuf, f64), crate::genjob::JobErr>,
+                > = std::collections::HashMap::new();
+                if plain.len() > 1 {
+                    let mut spread = Spread::default();
+                    let pick: std::collections::HashMap<usize, (usize, String)> = plain
+                        .iter()
+                        .filter_map(|&i| {
+                            let row = &gen[i].as_ref().expect("a plain scene has a shot").row;
+                            spread.pick(row).map(|p| (i, p))
+                        })
+                        .collect();
+                    for (row, detail) in std::mem::take(&mut spread.notes) {
+                        milestone(&format!("{id}: {detail}"));
+                        spread_notes.push(json!({"gate": "services", "status": "warn", "detail": detail,
+                            "fix": format!("Start that server, or take it out of `bases` of {row} in generators.toml.")}));
+                    }
+                    let at_once = at_once(a.parallel, spread.servers());
+                    at_once_run = at_once.min(plain.len());
+                    milestone(&format!(
+                        "{id}: generating {} scenes, up to {at_once} at once",
+                        plain.len()
+                    ));
+                    let cap = a.max_spend.unwrap_or(run_cost);
+                    let done = pool(at_once, &plain, |&i| {
+                        let g = gen[i].as_ref().expect("a plain scene has a shot");
+                        let mut row = g.row.clone();
+                        if let Some((_, b)) = pick.get(&i) {
+                            row.base = Some(b.clone());
+                        }
+                        let at = job_start(&dir, &format!("scene{}", i + 1), &row);
+                        let r = crate::genjob::run_clip(
+                            &row,
+                            &g.input,
+                            g.image,
+                            Path::new("."),
+                            &dir,
+                            &format!("scene{}", i + 1),
+                            &id,
+                            cap,
+                            GEN_WAIT_S,
+                        );
+                        (r, at, std::time::SystemTime::now())
+                    });
+                    for (&i, r) in plain.iter().zip(done) {
+                        let r = r.map(|(r, at, done)| {
+                            let g = gen[i].as_ref().expect("a plain scene has a shot");
+                            // The record says where the job really is; the pick only where it was sent.
+                            let server = pick.get(&i).map(|p| {
+                                job_server(&dir, &format!("scene{}", i + 1), &g.row)
+                                    .unwrap_or_else(|| p.clone())
+                            });
+                            time_job(i + 1, &g.row.name, at, done, server);
+                            r
+                        });
+                        let r = r.unwrap_or_else(|| {
+                            Err(crate::genjob::JobErr {
+                                exit: Exit::Error,
+                                message: format!("scene {}: the clip job stopped", i + 1),
+                                fix: "Run make again: a finished clip is not paid again.".into(),
+                                detail: None,
+                            })
+                        });
+                        early.insert(i, r);
+                    }
+                }
                 // Generated scenes, one provider job each, resumed from the run folder on a rerun.
                 for (i, g) in gen.iter().enumerate().take(cuts.len()) {
                     let Some(g) = g else { continue };
@@ -3371,8 +4390,8 @@ pub fn run(mut a: Args) -> Envelope {
                         i + 1,
                         g.row.name
                     ));
-                    let made = g
-                        .made
+                    // A judged scene's takes are all in the store already (`judge_shot`).
+                    let made = (g.made || g.judge.is_some())
                         .then(|| Cas::open().get(&g.key, &dir))
                         .flatten()
                         .and_then(|f| f.into_iter().next().map(|x| x.1));
@@ -3382,8 +4401,22 @@ pub fn run(mut a: Args) -> Envelope {
                                 continue;
                             }
                             let budget = a.max_spend.unwrap_or(run_cost);
-                            match character_picture(&a, cast[c], c, &dir, &id, budget) {
-                                Ok(uri) => pictures[c] = Some(uri),
+                            let got = character_picture(&a, cast[c], c, &dir, &id, budget)
+                                .and_then(|(uri, file)| {
+                                    let views = character_views(
+                                        &a,
+                                        &ff,
+                                        cast[c],
+                                        c,
+                                        (&uri, &file),
+                                        &dir,
+                                        &id,
+                                        budget,
+                                    )?;
+                                    Ok(std::iter::once(uri).chain(views).collect())
+                                });
+                            match got {
+                                Ok(uris) => pictures[c] = Some(uris),
                                 Err(mut env) => {
                                     env.run_id = Some(id.clone());
                                     return *env;
@@ -3397,6 +4430,7 @@ pub fn run(mut a: Args) -> Envelope {
                             .cast
                             .iter()
                             .filter_map(|&c| pictures[c].as_ref())
+                            .flatten()
                             .collect();
                         if !uris.is_empty() {
                             r["image_urls"] = json!(uris);
@@ -3411,17 +4445,28 @@ pub fn run(mut a: Args) -> Envelope {
                     if g.still {
                         let got = match &made {
                             Some(p) => Ok((p.clone(), 0.0)),
-                            None => crate::genjob::run_clip(
-                                &g.row,
-                                &with_ref(&g.input),
-                                false,
-                                Path::new("."),
-                                &dir,
-                                &format!("scene{}_still", i + 1),
-                                &id,
-                                a.max_spend.unwrap_or(run_cost),
-                                GEN_WAIT_S,
-                            ),
+                            None => {
+                                let at = job_start(&dir, &format!("scene{}_still", i + 1), &g.row);
+                                let r = crate::genjob::run_clip(
+                                    &g.row,
+                                    &with_ref(&g.input),
+                                    false,
+                                    Path::new("."),
+                                    &dir,
+                                    &format!("scene{}_still", i + 1),
+                                    &id,
+                                    a.max_spend.unwrap_or(run_cost),
+                                    GEN_WAIT_S,
+                                );
+                                time_job(
+                                    i + 1,
+                                    &g.row.name,
+                                    at,
+                                    std::time::SystemTime::now(),
+                                    None,
+                                );
+                                r
+                            }
                         };
                         match got {
                             Ok((path, _)) => {
@@ -3495,7 +4540,7 @@ pub fn run(mut a: Args) -> Envelope {
                                 input = g.row.with_seed(
                                     g.row.input(
                                         &g.prompt,
-                                        g.seconds,
+                                        g.chain.as_ref().map_or(g.seconds, |c| c.seg_s),
                                         gen_aspect(&a.aspect),
                                         Some(&uri),
                                     ),
@@ -3505,19 +4550,55 @@ pub fn run(mut a: Args) -> Envelope {
                             Err(env) => return *env,
                         }
                     }
-                    let got = match &made {
-                        Some(p) => Ok((p.clone(), 0.0)),
-                        None => crate::genjob::run_clip(
-                            &g.row,
-                            &input,
-                            g.image,
-                            Path::new("."),
-                            &dir,
-                            &format!("scene{}", i + 1),
-                            &id,
-                            a.max_spend.unwrap_or(run_cost),
-                            GEN_WAIT_S,
-                        ),
+                    let got = match (&made, early.remove(&i)) {
+                        (Some(p), _) => Ok((p.clone(), 0.0)),
+                        (None, Some(r)) => r,
+                        (None, None) => {
+                            let at = job_start(&dir, &format!("scene{}", i + 1), &g.row);
+                            let r = match &g.chain {
+                                // Segment after segment: each starts from the last frame of the one before.
+                                Some(c) => crate::genjob::run_chain(
+                                    &g.row,
+                                    &input,
+                                    g.image,
+                                    c,
+                                    &g.prompt,
+                                    gen_aspect(&a.aspect),
+                                    a.seed,
+                                    &ff,
+                                    Path::new("."),
+                                    &dir,
+                                    &format!("scene{}", i + 1),
+                                    &id,
+                                    a.max_spend.unwrap_or(run_cost),
+                                    GEN_WAIT_S,
+                                    None,
+                                ),
+                                None => crate::genjob::run_clip(
+                                    &g.row,
+                                    &input,
+                                    g.image,
+                                    Path::new("."),
+                                    &dir,
+                                    &format!("scene{}", i + 1),
+                                    &id,
+                                    a.max_spend.unwrap_or(run_cost),
+                                    GEN_WAIT_S,
+                                ),
+                            };
+                            // A job sent alone on a row with several servers names its server too (agent-first eval
+                            // 5 Dec: a chained scene had no `server`); a chain's segments all go to one server.
+                            let shot = format!(
+                                "scene{}{}",
+                                i + 1,
+                                if g.chain.is_some() { "_seg1" } else { "" }
+                            );
+                            let server = (g.row.bases().len() > 1)
+                                .then(|| job_server(&dir, &shot, &g.row))
+                                .flatten();
+                            time_job(i + 1, &g.row.name, at, std::time::SystemTime::now(), server);
+                            r
+                        }
                     };
                     match got {
                         Ok((path, _)) => {
@@ -3529,6 +4610,13 @@ pub fn run(mut a: Args) -> Envelope {
                                 gen_aspect(&a.aspect),
                                 g.image,
                             );
+                            // A clip from an earlier run was counted when it was made.
+                            if made.is_none() {
+                                crate::row_score::record(
+                                    &g.row.name,
+                                    !found.iter().any(|f| f.status == "fail"),
+                                );
+                            }
                             if let Some(bad) = found.iter().find(|f| f.status == "fail") {
                                 let mut env = Envelope::fail_code(
                                     "make",
@@ -3600,6 +4688,22 @@ pub fn run(mut a: Args) -> Envelope {
                             return env;
                         }
                     }
+                }
+                // G065: the other takes of each scene, kept in the store by key, and a contact sheet of every take.
+                if let Err(mut env) = make_takes(
+                    &ff,
+                    &gen,
+                    &items,
+                    &dir,
+                    &id,
+                    a.max_spend.unwrap_or(run_cost),
+                    gen_aspect(&a.aspect),
+                    a.parallel,
+                    &milestone,
+                ) {
+                    env.run_id = Some(id.clone());
+                    env.plan_id = Some(plan.plan_id.clone());
+                    return *env;
                 }
                 // Stock scenes, fetched in one call in scene order.
                 let stock_idx: Vec<usize> = (0..cuts.len())
@@ -3793,6 +4897,17 @@ pub fn run(mut a: Args) -> Envelope {
                 }
             }
         }
+        // Element packs: their licence and source, as data (docs/specs/packs.md).
+        credits.extend(
+            crate::packs::used(
+                a.scenes
+                    .iter()
+                    .flatten()
+                    .map(|s| (s.html.as_deref(), s.html_data.as_ref())),
+            )
+            .iter()
+            .map(crate::packs::credit),
+        );
         if !credits.is_empty() {
             let body = format!("{}\n", credits.join("\n"));
             let _ = std::fs::write(dir.join("credits.txt"), &body);
@@ -3825,8 +4940,150 @@ pub fn run(mut a: Args) -> Envelope {
         }
         let mut plain = false;
         let mut shot_count = 1;
-        let tr = media::transition(a.transition.as_deref(), lang == "ar", fps)
-            .expect("checked at plan time");
+        let tr = media::transition(
+            a.transition.as_deref(),
+            crate::captions::rtl_lang(&lang),
+            fps,
+        )
+        .expect("checked at plan time");
+        let mut moves: Vec<Option<String>> = a
+            .scenes
+            .as_ref()
+            .map_or(vec![], |s| s.iter().map(|sc| sc.camera.clone()).collect());
+        let into: Vec<Option<(&str, f64)>> = a.scenes.as_ref().map_or(vec![], |s| {
+            s.iter()
+                .map(|sc| {
+                    let t = sc.transition.as_deref()?;
+                    media::transition(Some(t), crate::captions::rtl_lang(&lang), fps).ok()
+                })
+                .collect()
+        });
+        // Depth camera moves (docs/specs/depth.md): a picture with `dolly_zoom`, `parallax` or `dolly_in` becomes a clip of the
+        // move on 3 depth layers when the depth part is set up; else, and on a clip, the flat split stays, with a note.
+        let mut depth_notes: Vec<String> = Vec::new();
+        if let Some((items, cuts)) = scene_plan.as_mut() {
+            for (i, item) in items.iter_mut().enumerate() {
+                let Some(spec) = moves.get(i).cloned().flatten() else {
+                    continue;
+                };
+                let Some((name, _)) = crate::depth::depth_move(&spec) else {
+                    continue;
+                };
+                if item.kind != media::Kind::Image || !crate::depth::ready() {
+                    depth_notes.push(format!(
+                        "camera {name} on scene {}: {} ({})",
+                        i + 1,
+                        if name == "dolly_in" {
+                            "flat zoom"
+                        } else {
+                            "flat two-layer split"
+                        },
+                        if item.kind != media::Kind::Image {
+                            "depth layers take a picture"
+                        } else {
+                            "`scriptvox setup depth` gives depth layers"
+                        }
+                    ));
+                    continue;
+                }
+                // The shot's length as the graph times it: its scene, the transition into the next, the xfade tail.
+                let next = (i + 1 < cuts.len()).then(|| {
+                    into.get(i + 1).copied().flatten().unwrap_or(tr).1 + media::xfade_tail(fps)
+                });
+                let secs = cuts[i].1 - cuts[i].0 + next.unwrap_or(0.0);
+                let clip = dir.join(format!("depth-{}.mp4", i + 1));
+                milestone(&format!("{id}: {name} on depth layers, scene {}", i + 1));
+                if let Err(e) =
+                    crate::depth::move_clip(&ff, &item.path, &spec, (w, h), secs, fps, &clip)
+                {
+                    let mut env = fail(
+                        Exit::Error,
+                        format!("scene {}: the depth move failed: {e}", i + 1),
+                        Some("Run again; or use another camera on that scene."),
+                    );
+                    env.run_id = Some(id.clone());
+                    return env;
+                }
+                *item = media::Item {
+                    path: clip,
+                    kind: media::Kind::Video,
+                    from: 0.0,
+                    to: None,
+                };
+                moves[i] = None;
+                depth_notes.push(format!(
+                    "camera {name} on scene {}: 3 depth layers (Depth Anything V2 Small)",
+                    i + 1
+                ));
+            }
+        }
+        // Scene `presenter` (docs/specs/presenter.md): the scene's own words, cut from the voice, spoken by its picture.
+        // The transition tail is silence, so the mouth closes before the next scene.
+        let mut presenter_notes: Vec<String> = Vec::new();
+        if let (Some((items, cuts)), Some(scenes)) = (scene_plan.as_mut(), a.scenes.as_ref()) {
+            for (i, item) in items.iter_mut().enumerate() {
+                let Some(pr) = scenes.get(i).and_then(|s| s.presenter.as_ref()) else {
+                    continue;
+                };
+                let next = (i + 1 < cuts.len()).then(|| {
+                    into.get(i + 1).copied().flatten().unwrap_or(tr).1 + media::xfade_tail(fps)
+                });
+                let said_s = cuts[i].1 - cuts[i].0;
+                let secs = said_s + next.unwrap_or(0.0);
+                let said = dir.join(format!("presenter-{}.wav", i + 1));
+                let clip = dir.join(format!("presenter-{}.mp4", i + 1));
+                milestone(&format!(
+                    "{id}: presenter on scene {}, {:.0} frames, about {} min on the CPU",
+                    i + 1,
+                    (secs * crate::presenter::FPS).ceil(),
+                    (crate::presenter::estimate_s(secs) / 60.0).ceil()
+                ));
+                let args: Vec<String> = vec![
+                    "-ss".into(),
+                    format!("{:.3}", cuts[i].0),
+                    "-t".into(),
+                    format!("{said_s:.3}"),
+                    "-i".into(),
+                    audio.to_string_lossy().into(),
+                    "-af".into(),
+                    format!("apad=whole_dur={secs:.3}"),
+                    "-ac".into(),
+                    "1".into(),
+                    "-ar".into(),
+                    "16000".into(),
+                    said.to_string_lossy().into(),
+                ];
+                if let Err(e) = ff.run(&dir, &args, None).and_then(|_| {
+                    crate::presenter::clip(
+                        &ff,
+                        &pr.picture,
+                        &said,
+                        pr.still.unwrap_or(false),
+                        false,
+                        &clip,
+                    )
+                }) {
+                    let mut env = fail(
+                        Exit::Error,
+                        format!("scene {}: the presenter failed: {e}", i + 1),
+                        Some("Give a picture with one clear face that looks at the camera, then resume."),
+                    );
+                    env.run_id = Some(id.clone());
+                    return env;
+                }
+                *item = media::Item {
+                    path: clip,
+                    kind: media::Kind::Video,
+                    from: 0.0,
+                    to: None,
+                };
+                presenter_notes.push(format!(
+                    "scene {}: presenter from {} (SadTalker on the CPU, {secs:.1} s)",
+                    i + 1,
+                    pr.picture.file_name().unwrap_or_default().to_string_lossy()
+                ));
+            }
+        }
         // The shots, kept for a render in groups of scenes (docs/specs/render-split.md).
         let mut shots: Option<crate::split::Shots> = None;
         let visual = match (&scene_plan, &media) {
@@ -3851,22 +5108,12 @@ pub fn run(mut a: Args) -> Envelope {
                 let s = crate::split::Shots {
                     items: items.clone(),
                     lens: clip_lens(&ff, items),
-                    moves: a
-                        .scenes
-                        .as_ref()
-                        .map_or(vec![], |s| s.iter().map(|sc| sc.camera.clone()).collect()),
+                    moves: moves.clone(),
                     cuts: cuts.clone(),
                     frame: (w, h),
                     fps,
                     tr,
-                    into: a.scenes.as_ref().map_or(vec![], |s| {
-                        s.iter()
-                            .map(|sc| {
-                                let t = sc.transition.as_deref()?;
-                                media::transition(Some(t), lang == "ar", fps).ok()
-                            })
-                            .collect()
-                    }),
+                    into: into.clone(),
                 };
                 let (inputs, graph) = s.graph((w, h), None);
                 shots = Some(s);
@@ -3986,6 +5233,7 @@ pub fn run(mut a: Args) -> Envelope {
             &clip_sounds,
             secs,
             audio::music_gap_db(a.music_level.as_deref()).unwrap_or(10.0),
+            a.duck.as_deref() == Some("band"),
         ) {
             Ok(m) => m,
             Err(e) => return fail(Exit::Error, format!("audio master failed: {e}"), None),
@@ -4003,7 +5251,64 @@ pub fn run(mut a: Args) -> Envelope {
             visual.graph = format!("{}{sep}{}{f}[look]", visual.graph, visual.label);
             visual.label = "[look]".into();
         }
+        // A scene's own look (HyperFrames claims a grade that changes in time or covers part of the frame; idea only):
+        // the picture is split, the copy gets the look (and the crop of `look_area`), and it goes back over the
+        // picture during that scene only.
+        if let (Some(scenes), Some((_, cuts))) = (&a.scenes, &scene_plan) {
+            for (i, (sc, span)) in scenes.iter().zip(cuts).enumerate() {
+                let Some(name) = sc.look.as_deref() else {
+                    continue;
+                };
+                let f = match media::look(Some(name)) {
+                    Ok(Some(f)) => f,
+                    Ok(None) => continue,
+                    Err(e) => {
+                        return fail(
+                            Exit::Usage,
+                            format!("scene {}: {e}", i + 1),
+                            Some("Fix the scene's `look`."),
+                        )
+                    }
+                };
+                let (crop, at) = match sc.look_area {
+                    Some([x, y, aw, ah]) => (
+                        format!(",crop=iw*{aw}:ih*{ah}:iw*{x}:ih*{y}"),
+                        format!("W*{x}:H*{y}"),
+                    ),
+                    None => (String::new(), "0:0".to_string()),
+                };
+                let sep = if visual.graph.is_empty() { "" } else { ";" };
+                // `format=yuv420p` before the look: `sketch` and `lineart` start with `format=gray`, and FFmpeg
+                // then chose gray for the split and everything before it, so every later scene lost its colour
+                // (3 Dec 2026: saturation 1.1 instead of 62 on a scene with no look after a `sketch` scene).
+                visual.graph = format!(
+                    "{}{sep}{}split[sl{i}a][sl{i}b];[sl{i}b]format=yuv420p,{f}{crop}[sl{i}g];[sl{i}a][sl{i}g]overlay={at}:enable='between(t,{:.3},{:.3})'[sl{i}]",
+                    visual.graph, visual.label, span.0, span.1
+                );
+                visual.label = format!("[sl{i}]");
+            }
+        }
+        // Motion blur (Remotion claims it; idea only): each frame blended with its neighbours, before the captions,
+        // the cards and the HTML layers, which stay sharp.
+        if a.motion_blur {
+            let sep = if visual.graph.is_empty() { "" } else { ";" };
+            visual.graph = format!(
+                "{}{sep}{}tmix=frames=3:weights='1 2 1'[blur]",
+                visual.graph, visual.label
+            );
+            visual.label = "[blur]".into();
+        }
         let mut extra: Vec<gates::Finding> = Vec::new();
+        if let Some(e) = cap_note.take() {
+            extra.push(gates::Finding {
+                gate: "captions_file",
+                status: "warn",
+                detail: e,
+                fix: Some(
+                    "Run `scriptvox captions <run>` on this run to edit its captions again.".into(),
+                ),
+            });
+        }
         if !behind.is_empty() {
             match cut_out(&ff, &dir, &visual, &behind, (w, h), &id) {
                 Ok(masks) => {
@@ -4033,7 +5338,7 @@ pub fn run(mut a: Args) -> Envelope {
                             continue;
                         };
                         // Arabic letters join on the baseline: hiding it costs more than in Latin script.
-                        let (aim, max) = if lang == "ar" {
+                        let (aim, max) = if crate::captions::arabic_script_lang(&lang) {
                             (0.08, 0.25)
                         } else {
                             (0.2, BEHIND_MAX_COVER)
@@ -4149,7 +5454,68 @@ pub fn run(mut a: Args) -> Envelope {
         // Full-frame layers with alpha, over the picture and the insets, under captions and logo (G048).
         if let (Some(scenes), Some((_, cuts))) = (&a.scenes, &scene_plan) {
             for (i, (sc, span)) in scenes.iter().zip(cuts).enumerate() {
-                let Some(file) = &sc.overlay else { continue };
+                let file = match (&sc.overlay, &sc.html) {
+                    (Some(f), _) => f.clone(),
+                    (None, Some(html)) => {
+                        milestone(&format!("{id}: drawing the HTML of scene {}", i + 1));
+                        let clip = dir.join(format!("scene{}.html.mov", i + 1));
+                        let root = std::path::Path::new(".");
+                        // A template is written into the run folder, inside the project, so the page route serves it.
+                        let page = match crate::browser::template_name(html)
+                            .and_then(crate::browser::template)
+                        {
+                            Some(body) => {
+                                let p = dir.join(format!("scene{}.template.html", i + 1));
+                                if let Err(e) = std::fs::write(&p, body) {
+                                    return fail(
+                                        Exit::Error,
+                                        format!("{}: {e}", p.display()),
+                                        None,
+                                    );
+                                }
+                                // The `3d` template loads three.js beside it (a pin of the browser part).
+                                for f in crate::browser::three().unwrap_or_default() {
+                                    if let Some(n) = f.file_name() {
+                                        let _ = std::fs::copy(&f, dir.join(n));
+                                    }
+                                }
+                                p
+                            }
+                            None => html.clone(),
+                        };
+                        // A pack page or a pack file in the data: copied into the run folder.
+                        let (page, data) =
+                            match crate::packs::for_render(html, sc.html_data.as_ref(), &dir) {
+                                Ok((p, d)) => (p.unwrap_or(page), d),
+                                Err(e) => {
+                                    return fail(Exit::Error, format!("scene {}: {e}", i + 1), None)
+                                }
+                            };
+                        match crate::browser::render(
+                            &ff,
+                            &page,
+                            root,
+                            (w, h),
+                            fps,
+                            span.1 - span.0 + 0.1,
+                            &clip,
+                            Some(&fc),
+                            data.as_ref(),
+                        ) {
+                            Ok(boxes) => {
+                                extra.push(html_text(i + 1, &boxes, (w, h)));
+                                clip
+                            }
+                            Err(e) => {
+                                let mut env = fail(Exit::Error, format!("scene {}: {e}", i + 1), Some("Open the page in a browser to find the fault, then resume."));
+                                env.run_id = Some(id.clone());
+                                return env;
+                            }
+                        }
+                    }
+                    (None, None) => continue,
+                };
+                let file = &file;
                 let first = visual.inputs.iter().filter(|x| *x == "-i").count();
                 let path = std::path::absolute(file).unwrap_or(file.clone());
                 if media::kind_of(&path) == Some(media::Kind::Image) {
@@ -4280,11 +5646,11 @@ pub fn run(mut a: Args) -> Envelope {
             .unwrap_or_default();
             match render::render(&ff, &dir, &chunk_dir, &job) {
                 Ok(s) => break (split, chunk_dir, s),
-                Err(RunError::Stalled(s)) => {
+                Err(w @ (RunError::Stalled(_) | RunError::Overtime(_))) => {
                     let _ = std::fs::remove_file(&part);
                     return fail(
                         Exit::WatchdogKill,
-                        format!("FFmpeg made no progress for {s} s and was stopped"),
+                        w.watchdog_message().unwrap_or_default(),
                         Some("Run the same command again: finished chunks are kept and the render resumes."),
                     );
                 }
@@ -4420,9 +5786,10 @@ pub fn run(mut a: Args) -> Envelope {
                 });
             }
             if let Ok((doc, _)) = heard {
-                let f = gates::words_heard(
+                let f = gates::words_heard_by(
                     &crate::say::apply(&script.join(" "), &a.say),
-                    doc["text"].as_str().unwrap_or(""),
+                    &doc,
+                    &lang,
                 );
                 if env.ok && f.status == "fail" {
                     let kept = std::mem::take(&mut env.findings);
@@ -4459,7 +5826,7 @@ pub fn run(mut a: Args) -> Envelope {
             }
         }
         if !pages.is_empty() {
-            let found = gates::caption_pages(&pages);
+            let found = gates::caption_pages(cap.as_ref().map_or(&pages, |c| &c.1));
             if env.ok && found.status == "fail" {
                 let kept = std::mem::take(&mut env.findings);
                 env = Envelope::fail(
@@ -4498,6 +5865,7 @@ pub fn run(mut a: Args) -> Envelope {
         }
         extra.extend(foreign_warning(&a, &lang, &spoken));
         extra.extend(cue_warnings.iter().cloned());
+        extra.extend(judge_warnings.iter().cloned());
         extra.extend(picture_shape_warnings(&a));
         extra.extend(match_failed.clone());
         // Not for a pace the brief chose.
@@ -4564,6 +5932,29 @@ pub fn run(mut a: Args) -> Envelope {
         }
         env.artifacts
             .insert("master".into(), json!(dir.join("master.wav")));
+        // A cloned voice is labelled: the result says it is an AI clone, of which sample, under which consent record.
+        if let Some(s) = &a.voice_sample {
+            env = env.with("voice_clone", clone_label(s));
+            env.findings.push(json!(crate::gates::cloned_voice(s)));
+        }
+        // G207: the sheet of the first character's reference and views.
+        if dir.join("character_views.png").is_file() {
+            env.artifacts.insert(
+                "character_views".into(),
+                json!(dir.join("character_views.png")),
+            );
+        }
+        // G065: the takes and their sheet; `resume <run> --take <scene>=<take>` uses another.
+        if let Some(t) = std::fs::read_to_string(dir.join("takes.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        {
+            env = env.with("takes", t);
+            env.artifacts
+                .insert("takes_sheet".into(), json!(dir.join("takes.png")));
+            env.next
+                .push(format!("scriptvox resume {id} --take <scene>=<take>"));
+        }
         for (k, v) in [
             ("duration_s", json!((secs * 100.0).round() / 100.0)),
             ("frames", json!(rb.frames)),
@@ -4600,6 +5991,23 @@ pub fn run(mut a: Args) -> Envelope {
                 json!((fit_tempo * 1000.0).round() / 1000.0),
             );
         }
+        env.findings.append(&mut spread_notes);
+        let (notes, chains) = chain_notes(&gen);
+        env.findings.extend(notes);
+        if !chains.is_empty() {
+            env = env.with("chains", json!(chains));
+        }
+        if !timed.is_empty() {
+            let spans: Vec<(f64, f64)> = timed.iter().map(GenTime::span).collect();
+            env.metrics
+                .insert("generate_at_once".into(), json!(at_once_run.max(1)));
+            env.metrics
+                .insert("generate".into(), timed.iter().map(GenTime::json).collect());
+            env.metrics.insert(
+                "generate_overlap_s".into(),
+                json!((overlap_s(&spans) * 1000.0).round() / 1000.0),
+            );
+        }
         let reused = gen.iter().flatten().filter(|g| g.made).count();
         if reused > 0 {
             env.metrics.insert("reused_scenes".into(), json!(reused));
@@ -4621,6 +6029,18 @@ pub fn run(mut a: Args) -> Envelope {
         explain.extend(explain_fit);
         explain.extend(skipped);
         explain.push(format!("encoder: {}", enc.name));
+        // A depth move that fell back to the flat split is a finding too, so an agent that reads only the findings
+        // learns its "3D" shot is flat, and the fix (eval 3 Dec).
+        // Only a picture with the part missing: on a clip the flat split is the designed form.
+        for n in depth_notes
+            .iter()
+            .filter(|n| n.contains("`scriptvox setup depth`"))
+        {
+            env.findings.push(json!({"gate": "depth_move", "status": "warn", "detail": n,
+                "fix": "`scriptvox setup depth --dry-run`, then without --dry-run after the person's yes on the size; then make the same brief again"}));
+        }
+        explain.extend(depth_notes);
+        explain.extend(presenter_notes);
         if tone_mapped > 0 {
             explain.push(format!(
                 "HDR clips tone mapped to SDR: {tone_mapped}, copies in .scriptvox/hdr/"
@@ -4639,7 +6059,7 @@ pub fn run(mut a: Args) -> Envelope {
             if speakers.len() > 1 {
                 explain.push(format!("speakers: {}", speakers.join(", ")));
             }
-            let receipt = json!({
+            let mut receipt = json!({
                 "run_id": env.run_id, "plan_id": plan.plan_id, "video": out, "duration_s": secs, "cost_usd": plan.cost_usd,
                 "voice": {"engine": voice.engine, "id": voice.id, "terms": voice.terms, "timing": if dir.join(NARRATION_HEARD).exists() { "from speech to text" } else { voice.timing.as_str() }},
                 "speakers": speakers,
@@ -4649,6 +6069,16 @@ pub fn run(mut a: Args) -> Envelope {
                 "credits": env.artifacts.get("credits"),
                 "stock": stock_picks.iter().chain(&open_picks).collect::<Vec<_>>(), "embedded_recipe": !a.no_embed,
             });
+            // Only a run with element packs has the field.
+            let packs = crate::packs::used(
+                a.scenes
+                    .iter()
+                    .flatten()
+                    .map(|s| (s.html.as_deref(), s.html_data.as_ref())),
+            );
+            if !packs.is_empty() {
+                receipt["packs"] = json!(packs);
+            }
             let _ = std::fs::write(
                 dir.join("receipt.json"),
                 serde_json::to_string_pretty(&receipt).unwrap_or_default(),
@@ -4958,9 +6388,385 @@ struct GenShot {
     image: bool,
     seconds: f64,
     cost: f64,
+    /// Why this row: named in the brief, or the cheapest that fits and can run (G202).
+    why: String,
     /// The cost before the content store's discount, for the plan id.
     listed: f64,
     id_input: Value,
+    /// G065: the take this scene uses (1 when there are no takes).
+    take: u32,
+    /// The other takes: number, request, store key, made already.
+    extra: Vec<(u32, Value, String, bool)>,
+    /// Brief `judge_takes`: each take's score and reason, once the vision service has scored them.
+    judge: Option<Vec<(u32, u8, String)>>,
+    /// `seconds` above the row's longest clip: the segments of a chain (`seconds` is then the whole shot).
+    chain: Option<crate::genjob::Chain>,
+}
+
+/// The drift warning and the segments of each chained scene, for the plan and the result.
+fn chain_notes(gen: &[Option<GenShot>]) -> (Vec<Value>, Vec<Value>) {
+    gen.iter()
+        .enumerate()
+        .filter_map(|(i, g)| Some((i + 1, g.as_ref()?.chain.as_ref()?)))
+        .map(|(n, c)| {
+            let mut v = c.json(&format!("scene{n}"));
+            v["scene"] = json!(n);
+            (c.finding(&format!("scene {n}")), v)
+        })
+        .unzip()
+}
+
+/// Brief `judge_takes` on scene `i` (0 based): the person's own `take` (`resume --take`) is never judged again.
+fn judged(a: &Args, i: usize) -> bool {
+    a.judge_takes
+        && !a
+            .scenes
+            .as_ref()
+            .and_then(|s| s.get(i))
+            .and_then(|s| s.generate.as_ref())
+            .is_some_and(|g| g.take.is_some())
+}
+
+/// G065: makes the takes a scene does not use (a take in the store is not made again), then `takes.json` (scene, take,
+/// file, used) and `takes.png`: one row per scene, its takes left to right, each from the middle of its clip.
+#[allow(clippy::too_many_arguments)]
+fn make_takes(
+    ff: &Ffmpeg,
+    gen: &[Option<GenShot>],
+    items: &[Option<media::Item>],
+    dir: &Path,
+    id: &str,
+    cap: f64,
+    aspect: &str,
+    parallel: u32,
+    milestone: &dyn Fn(&str),
+) -> Result<(), Box<Envelope>> {
+    prefetch_takes(gen, |_| true, false, parallel, dir, id, cap, milestone)?;
+    let cas = Cas::open();
+    let mut list = Vec::new();
+    let mut rows: Vec<Vec<PathBuf>> = Vec::new();
+    for (i, g) in gen.iter().enumerate() {
+        let Some(g) = g.as_ref().filter(|g| !g.extra.is_empty()) else {
+            continue;
+        };
+        let mut row: Vec<(u32, PathBuf)> = Vec::new();
+        if let Some(it) = items.get(i).and_then(|x| x.as_ref()) {
+            let used = cas
+                .get(&g.key, dir)
+                .and_then(|f| f.into_iter().next().map(|x| x.1));
+            row.push((g.take, used.unwrap_or_else(|| it.path.clone())));
+        }
+        for (n, input, key, _) in &g.extra {
+            let path = take_file(&cas, g, key, input, i, *n, dir, id, cap, milestone)?;
+            row.push((*n, path));
+        }
+        row.sort_by_key(|x| x.0);
+        for (n, p) in &row {
+            let mut t = json!({"scene": i + 1, "take": n, "file": p, "used": *n == g.take});
+            // Brief `judge_takes`: the vision service's score and reason for this take.
+            if let Some((_, score, reason)) = g.judge.iter().flatten().find(|x| x.0 == *n) {
+                t["score"] = json!(score);
+                t["reason"] = json!(reason);
+            }
+            list.push(t);
+        }
+        rows.push(row.into_iter().map(|x| x.1).collect());
+    }
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let (w, h) = match aspect {
+        "9:16" => (240, 426),
+        "16:9" => (426, 240),
+        _ => (320, 320),
+    };
+    // One frame from the middle of each take (a still is itself), then one grid.
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(1);
+    let mut frames = Vec::new();
+    for (r, row) in rows.iter().enumerate() {
+        for c in 0..cols {
+            let f = dir.join(format!("take_{r}_{c}.png"));
+            match row.get(c) {
+                Some(p) => {
+                    mid_frame(ff, p, 360, &f).map_err(|e| {
+                        Box::new(Envelope::fail(
+                            "make",
+                            Exit::Error,
+                            format!("takes sheet: {e}"),
+                            None,
+                        ))
+                    })?;
+                }
+                None => {
+                    let first = dir.join(format!("take_{r}_0.png"));
+                    let _ = std::fs::copy(&first, &f);
+                }
+            }
+            frames.push(f);
+        }
+    }
+    let mut args: Vec<String> = vec!["-y".into()];
+    for f in &frames {
+        args.extend(["-i".into(), f.to_string_lossy().into_owned()]);
+    }
+    args.extend([
+        "-filter_complex".into(),
+        crate::gates::tile_graph(
+            frames.len(),
+            cols,
+            // One box for every take, in the run's shape: a still and a clip can differ in size, and xstack needs
+            // one (a square box left wide black bars beside 9:16 takes, 2 Dec real run).
+            &format!("scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1"),
+        ),
+        "-map".into(),
+        "[o]".into(),
+        "-frames:v".into(),
+        "1".into(),
+        dir.join("takes.png").to_string_lossy().into_owned(),
+    ]);
+    ff.run(Path::new("."), &args, None).map_err(|e| {
+        Box::new(Envelope::fail(
+            "make",
+            Exit::Error,
+            format!("takes sheet: {e}"),
+            None,
+        ))
+    })?;
+    for f in &frames {
+        let _ = std::fs::remove_file(f);
+    }
+    std::fs::write(dir.join("takes.json"), json!(list).to_string())
+        .map_err(|e| Box::new(Envelope::fail("make", Exit::Error, e.to_string(), None)))?;
+    Ok(())
+}
+
+/// G065: take `n` of scene `i` (0 based): from the content store, or made now and kept there under `key`.
+#[allow(clippy::too_many_arguments)]
+fn take_file(
+    cas: &Cas,
+    g: &GenShot,
+    key: &str,
+    input: &Value,
+    i: usize,
+    n: u32,
+    dir: &Path,
+    id: &str,
+    cap: f64,
+    milestone: &dyn Fn(&str),
+) -> Result<PathBuf, Box<Envelope>> {
+    if let Some(p) = cas
+        .get(key, dir)
+        .and_then(|f| f.into_iter().next().map(|x| x.1))
+    {
+        return Ok(p);
+    }
+    milestone(&format!("{id}: scene {} take {n}", i + 1));
+    // Takes on network rows were made at once already (`prefetch_takes`); here a row on this machine, or one take.
+    let (p, _) = crate::genjob::run_clip(
+        &g.row,
+        input,
+        false,
+        Path::new("."),
+        dir,
+        &format!("scene{}_take{n}", i + 1),
+        id,
+        cap,
+        GEN_WAIT_S,
+    )
+    .map_err(|e| Box::new(Envelope::fail("make", e.exit, e.message, Some(e.fix))))?;
+    keep_take(cas, &g.row, key, &p);
+    Ok(p)
+}
+
+/// Keeps a made take in the content store under `key`.
+fn keep_take(cas: &Cas, row: &crate::generators::Generator, key: &str, p: &Path) {
+    let name = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("clip")
+        .to_string();
+    let terms = serde_json::to_value(&row.terms).unwrap_or_default();
+    let _ = cas.put(key, &row.name, "1", &[(&name, p)], terms);
+}
+
+/// The takes on network rows not in the store yet (of the scenes `want` gives; `main`: the scene's own take too, for
+/// a judged scene), made up to `at_once` at a time over the row's servers (G201) and kept in the store, so
+/// `judge_shot` and `make_takes` find them there. Rows on this machine are left to them: one at a time. Every take
+/// that came back is kept before the first error is returned.
+#[allow(clippy::too_many_arguments)]
+fn prefetch_takes(
+    gen: &[Option<GenShot>],
+    want: impl Fn(usize) -> bool,
+    main: bool,
+    parallel: u32,
+    dir: &Path,
+    id: &str,
+    cap: f64,
+    milestone: &dyn Fn(&str),
+) -> Result<(), Box<Envelope>> {
+    let cas = Cas::open();
+    let mut spread = Spread::default();
+    let mut jobs = Vec::new();
+    for (i, g) in gen.iter().enumerate() {
+        let Some(g) = g
+            .as_ref()
+            .filter(|g| want(i) && !g.extra.is_empty() && g.row.gateway != "local")
+        else {
+            continue;
+        };
+        let own = main.then_some((g.take, &g.input, &g.key));
+        for (n, input, key) in own
+            .into_iter()
+            .chain(g.extra.iter().map(|(n, input, key, _)| (*n, input, key)))
+        {
+            if cas.has(key) {
+                continue;
+            }
+            let mut row = g.row.clone();
+            if let Some((_, b)) = spread.pick(&g.row) {
+                row.base = Some(b);
+            }
+            jobs.push((i, n, input, key, row));
+        }
+    }
+    if jobs.len() < 2 {
+        return Ok(());
+    }
+    for (_, detail) in &spread.notes {
+        milestone(&format!("{id}: {detail}"));
+    }
+    let n = at_once(parallel, spread.servers());
+    milestone(&format!(
+        "{id}: making {} takes, up to {n} at once",
+        jobs.len()
+    ));
+    let done = pool(n, &jobs, |(i, n, input, _, row)| {
+        crate::genjob::run_clip(
+            row,
+            input,
+            false,
+            Path::new("."),
+            dir,
+            &format!("scene{}_take{n}", i + 1),
+            id,
+            cap,
+            GEN_WAIT_S,
+        )
+    });
+    let mut first = None;
+    for ((i, n, _, key, row), r) in jobs.iter().zip(done) {
+        match r {
+            Some(Ok((p, _))) => keep_take(&cas, row, key, &p),
+            Some(Err(e)) => {
+                first.get_or_insert(Envelope::fail("make", e.exit, e.message, Some(e.fix)));
+            }
+            None => {
+                first.get_or_insert(Envelope::fail(
+                    "make",
+                    Exit::Error,
+                    format!("scene {} take {n}: the clip job stopped", i + 1),
+                    Some("Run make again: a finished take is not paid again.".into()),
+                ));
+            }
+        }
+    }
+    first.map_or(Ok(()), |e| Err(Box::new(e)))
+}
+
+/// One frame from the middle of a clip (a still is itself), `width` px wide.
+fn mid_frame(ff: &Ffmpeg, p: &Path, width: u32, out: &Path) -> Result<Vec<u8>, String> {
+    // A still has no time to seek in: a seek past its one frame writes nothing.
+    let mid = ff
+        .duration(p)
+        .ok()
+        .filter(|d| *d > 0.5)
+        .map_or(0.0, |d| d / 2.0);
+    crate::judge::grab(ff, p, mid, width, out)
+}
+
+/// Brief `judge_takes` (ViMax's "a judge picks", ideas only): every take of scene `i` is made (or comes from the
+/// store), the vision service scores a frame from the middle of each against the prompt and the words, and the shot
+/// uses the best; a tie keeps the lower take. The shot's request and key then are that take's, so the scene loop takes
+/// it from the store and its checks run on it. `Ok(Some(warning))`: the vision service failed; the scene keeps its
+/// take, and the takes stay in the store.
+#[allow(clippy::too_many_arguments)]
+fn judge_shot(
+    ff: &Ffmpeg,
+    g: &mut GenShot,
+    i: usize,
+    words: &str,
+    vision: &str,
+    dir: &Path,
+    id: &str,
+    cap: f64,
+    milestone: &dyn Fn(&str),
+) -> Result<Option<String>, Box<Envelope>> {
+    let cas = Cas::open();
+    let mut files = vec![(
+        g.take,
+        take_file(
+            &cas, g, &g.key, &g.input, i, g.take, dir, id, cap, milestone,
+        )?,
+    )];
+    for (n, input, key, _) in &g.extra {
+        files.push((
+            *n,
+            take_file(&cas, g, key, input, i, *n, dir, id, cap, milestone)?,
+        ));
+    }
+    files.sort_by_key(|x| x.0);
+    let mut scores = Vec::new();
+    for (n, p) in &files {
+        milestone(&format!("{id}: judging scene {} take {n}", i + 1));
+        let got = mid_frame(ff, p, 512, &dir.join(format!("judge_{}_{n}.jpg", i + 1)))
+            .map_err(|e| (Exit::Error, e))
+            .and_then(|jpg| crate::judge::score_take(vision, &jpg, &g.prompt, words));
+        match got {
+            Ok((score, reason)) => scores.push((*n, score, reason)),
+            Err((_, e)) => {
+                // No scores, but every take is in the store: the scene loop takes its own from there and does not
+                // make it (or pay for it) again.
+                g.judge = Some(Vec::new());
+                return Ok(Some(format!(
+                    "scene {}: the vision service did not score take {n} ({e}); the scene keeps take {}",
+                    i + 1,
+                    g.take
+                )));
+            }
+        }
+    }
+    let best = scores
+        .iter()
+        .max_by_key(|x| (x.1, std::cmp::Reverse(x.0)))
+        .map_or(g.take, |x| x.0);
+    if let Some(e) = g.extra.iter_mut().find(|e| e.0 == best) {
+        let input = std::mem::replace(&mut g.input, std::mem::take(&mut e.1));
+        let key = std::mem::replace(&mut g.key, std::mem::take(&mut e.2));
+        *e = (g.take, input, key, true);
+        g.take = best;
+    }
+    g.judge = Some(scores);
+    Ok(None)
+}
+
+/// The AI label of a cloned voice: the sample's hash and its consent record. No voice is copied into it.
+pub fn clone_label(sample: &Path) -> Value {
+    json!({"ai": true, "label": "AI voice: a clone made from a sample",
+        "sample_hash": store::hash_file(sample).unwrap_or_default(),
+        "consent": voices::consent_id(sample)})
+}
+
+/// G065: the request and the store identity of take `n` of a shot. The seed goes into the request when the row takes
+/// one (base: the brief's seed, or 1); the take number always goes into the identity, so each take has its own key
+/// even on a row that takes no seed.
+fn take_of(g: &GenShot, seed: Option<u64>, n: u32) -> (Value, Value) {
+    let input = g
+        .row
+        .with_seed(g.input.clone(), Some(seed.unwrap_or(1) + u64::from(n) - 1));
+    let mut id = g.id_input.clone();
+    id["input"]["seed"] = input.get("seed").cloned().unwrap_or(Value::Null);
+    id["take"] = json!(n);
+    (input, id)
 }
 
 /// Plans every `generate` scene before any call: picks the row, the length and the request, and prices it.
@@ -5002,6 +6808,13 @@ fn plan_generated_once(
     let usage =
         |msg: String, fix: String| Box::new(Envelope::fail("make", Exit::Usage, msg, Some(fix)));
     let rows = crate::generators::all();
+    let prefer = a.prefer.as_deref().unwrap_or("price");
+    if !crate::row_score::PREFER.contains(&prefer) {
+        return Err(usage(
+            format!("prefer is {prefer}"),
+            "Use price, speed or quality.".into(),
+        ));
+    }
     let mut out = Vec::new();
     // What each reference picture is, for the content keys: a new character makes new pictures.
     let cast = cast_of(a);
@@ -5015,6 +6828,10 @@ fn plan_generated_once(
             ),
             None => c.prompt.clone().unwrap_or_default(),
         });
+        // Views change what each picture starts from. No views: the key as before.
+        if let (Some(v), Some(id)) = (&c.views, char_ids.last_mut()) {
+            id.push_str(&format!(" views {}", v.key()));
+        }
     }
     for (i, sc) in a.scenes.iter().flatten().enumerate() {
         if let Some(settled) = ask {
@@ -5054,6 +6871,22 @@ fn plan_generated_once(
             return Err(usage(
                 format!("scene {n}: {} characters in one picture", in_scene.len()),
                 "A picture takes at most 4 references: name them with `who`.".into(),
+            ));
+        }
+        // Each view is one more reference picture.
+        let refs: usize = in_scene
+            .iter()
+            .map(|&c| {
+                1 + cast[c]
+                    .views
+                    .as_ref()
+                    .map_or(0, |v| v.names().len().min(STILL_VIEWS))
+            })
+            .sum();
+        if refs > 4 {
+            return Err(usage(
+                format!("scene {n}: {refs} reference pictures with the views of its characters"),
+                "A picture takes at most 4 references: give fewer `views`, or name fewer people with `who`.".into(),
             ));
         }
         // The service takes 40 MB a request, and base64 adds a third.
@@ -5130,6 +6963,28 @@ fn plan_generated_once(
             Some(st) => format!("{}, {st}", gs.prompt.trim_end_matches(['.', ' '])),
             None => gs.prompt.clone(),
         };
+        // A picture with the cast leads with who is in it: on the local 4 step row the first words weigh most (4 Dec
+        // 2026), and a still that opened with the scene's words lost the face of its reference (3 Dec).
+        let lead = |p: &str| -> String {
+            if in_scene.is_empty() {
+                return p.to_string();
+            }
+            let who = if in_scene.len() == 1 {
+                "The same person as in the reference picture, same face, hair and eyes"
+            } else {
+                "The same people as in the reference pictures, each with the same face, hair and eyes"
+            };
+            let words: Vec<&str> = in_scene
+                .iter()
+                .filter_map(|&c| cast[c].prompt.as_deref())
+                .map(|w| w.trim_end_matches(['.', ' ']))
+                .collect();
+            if words.is_empty() {
+                format!("{who}. {p}")
+            } else {
+                format!("{who}: {}. {p}", words.join(", and "))
+            }
+        };
         // A clip carries the character through its first frame, so it gets one.
         let first_frame = gs
             .first_frame
@@ -5174,7 +7029,7 @@ fn plan_generated_once(
                     vec![json!({"args": [], "cost_usd": 0, "note": "use `media` or `stock` for that scene"})],
                 ))));
             };
-            let prompt = styled;
+            let prompt = lead(&styled);
             let input = row.with_seed(
                 row.request(&crate::generators::GenInput {
                     prompt: prompt.clone(),
@@ -5183,9 +7038,19 @@ fn plan_generated_once(
                 }),
                 a.seed,
             );
+            let why = if gs.model.is_some() {
+                "named in the brief".to_string()
+            } else {
+                "the cheapest image row that fits the shape and can run now".to_string()
+            };
             out.push(Some(GenShot {
+                why,
                 cost: row.cost_for(1.0, 0.0, in_scene.len()),
                 listed: 0.0,
+                take: 1,
+                extra: Vec::new(),
+                judge: None,
+                chain: None,
                 row: row.clone(),
                 image: false,
                 still: true,
@@ -5208,6 +7073,11 @@ fn plan_generated_once(
             pauses::strip(&sc.script).split_whitespace().count() as f64
                 / fit::words_per_s(lang, a.tts.as_deref().unwrap_or("edge"))
         });
+        // Only a `seconds` the brief names can make a chain: a long narration keeps one clip, as before.
+        let chain_of = |g: &crate::generators::Generator| match gs.seconds {
+            Some(s) => crate::genjob::chain_for(g, s, last.is_some()),
+            None => Ok(None),
+        };
         let fits = |g: &crate::generators::Generator| {
             g.kind == "video.gen"
                 // Priced by the length of a source video: a scene has none, so a plan cannot price it.
@@ -5215,6 +7085,7 @@ fn plan_generated_once(
                 && g.aspects.iter().any(|x| x == gen_aspect(&a.aspect))
                 && (!needs_i2v || g.i2v.is_some())
                 && (last.is_none() || g.takes_last_frame.is_some())
+                && chain_of(g).is_ok()
         };
         let row = match &gs.model {
             Some(m) => match rows.iter().find(|g| &g.name == m) {
@@ -5236,6 +7107,10 @@ fn plan_generated_once(
                         b.fix
                     };
                     return Err(usage(format!("scene {n}: {}", b.why), fix));
+                }
+                Some(g) if chain_of(g).is_err() => {
+                    let (why, fix) = chain_of(g).unwrap_err();
+                    return Err(usage(format!("scene {n}: {why}"), fix));
                 }
                 Some(g) if !fits(g) => {
                     // The rows that can make this scene, by name: the user need not read the whole list.
@@ -5260,14 +7135,16 @@ fn plan_generated_once(
                 Some(g) => g,
             },
             None => {
-                let mut ok: Vec<_> = rows
-                    .iter()
-                    .filter(|g| fits(g) && g.ready() && answers(g))
-                    .collect();
-                ok.sort_by(|x, y| {
-                    x.cost(x.duration_for(want))
-                        .total_cmp(&y.cost(y.duration_for(want)))
-                });
+                let ok: Vec<_> = crate::row_score::rank(
+                    rows.iter()
+                        .filter(|g| fits(g) && g.ready() && answers(g))
+                        .collect(),
+                    want,
+                    prefer,
+                )
+                .into_iter()
+                .map(|(g, _)| g)
+                .collect();
                 // The only rows that fit are on a service that does not answer: stop here, with what to do.
                 let dead = rows.iter().find(|g| fits(g) && g.ready() && !answers(g));
                 match ok.first() {
@@ -5275,6 +7152,12 @@ fn plan_generated_once(
                     None if dead.is_some() => return Err(service_down(n, dead.unwrap())),
                     None => match rows.iter().find(|g| fits(g)) {
                         Some(g) => g,
+                        None if gs.seconds.is_some() => {
+                            return Err(usage(
+                                format!("scene {n}: no row fits {} s here", gs.seconds.unwrap_or_default()),
+                                format!("Ask for at most {} s, or name a row with image to video as `model`: it makes a longer shot as a chain of clips.", crate::genjob::CHAIN_MAX_S),
+                            ))
+                        }
                         None if last.is_some() => {
                             return Err(usage(
                                 format!("scene {n}: no generator row takes a last frame"),
@@ -5288,6 +7171,32 @@ fn plan_generated_once(
                             ))
                         }
                     },
+                }
+            }
+        };
+        // Why this row, for the plan (G202): the next cheapest is named, so the person can choose it by `model`.
+        let why = if gs.model.is_some() {
+            "named in the brief".to_string()
+        } else {
+            let ok = crate::row_score::rank(
+                rows.iter()
+                    .filter(|g| fits(g) && g.ready() && answers(g))
+                    .collect(),
+                want,
+                prefer,
+            );
+            // The score of the row taken (G202 and row score): the parts the person can weigh.
+            let score = crate::row_score::Score::of(row, want, &crate::row_score::checks()).words();
+            match ok.len() {
+                0 => format!("the only row that fits this scene; it cannot run yet; {score}"),
+                1 => format!("the only row that fits this scene and can run now; {score}"),
+                n => {
+                    let (best, note) = crate::row_score::best_word(prefer, &ok);
+                    format!(
+                        "the {best} of {n} rows that fit this scene and can run now; next: {} at ${:.2}; {score}{note}",
+                        ok[1].0.name,
+                        ok[1].1.usd
+                    )
                 }
             }
         };
@@ -5310,15 +7219,17 @@ fn plan_generated_once(
                 &format!("generate.{}.api_key", row.key),
                 "secret",
                 &format!(
-                    "Scene {n} needs a {} key. Run `scriptvox keys set {}` in your terminal.",
+                    "Scene {n} needs a {} key. Run `scriptvox keys set {}` in your terminal. Free on this machine instead: `\"still\": true` in the scene's `generate` (a picture with a camera move; run `scriptvox setup image-local` once), or `media` or `stock`.",
                     row.key, row.key
                 ),
                 vec![
+                    json!({"args": [], "cost_usd": 0, "note": "`\"still\": true` in the scene's `generate`: a free local picture with a camera move (`scriptvox setup image-local` once)"}),
                     json!({"args": [], "cost_usd": 0, "note": "use `media` or `stock` for that scene"}),
                 ],
             ))));
         }
-        let seconds = row.duration_for(want);
+        let chain = chain_of(row).unwrap_or_default();
+        let seconds = chain.as_ref().map_or(row.duration_for(want), |c| c.seg_s);
         // A clip row never sees the reference picture, and leaves the first frame by its own words (5 Nov 2026: by frame
         // 15 a navy abaya turned grey and glasses became sunglasses). So its prompt names the character too.
         let words: Vec<&str> = in_scene
@@ -5346,10 +7257,11 @@ fn plan_generated_once(
         if let (Some(h), Some(f)) = (&last_hash, &row.takes_last_frame) {
             id_input[f.as_str()] = json!(format!("blake3:{h}"));
         }
+        let segments = chain.as_ref().map_or(1, |c| c.segments);
         let frame = frame_row.map(|fr| {
             let req = fr.with_seed(
                 fr.request(&crate::generators::GenInput {
-                    prompt: first_frame.clone().unwrap_or_default(),
+                    prompt: lead(first_frame.as_deref().unwrap_or_default()),
                     aspect: gen_aspect(&a.aspect).to_string(),
                     ..Default::default()
                 }),
@@ -5358,23 +7270,36 @@ fn plan_generated_once(
             (fr, req)
         });
         out.push(Some(GenShot {
+            why,
             // A paid first frame is part of the bill.
             cost: row.cost_for(seconds, 0.0, usize::from(image.is_some() && row.takes_reference))
+                * segments as f64
                 + frame
                     .as_ref()
                     .map_or(0.0, |(fr, _)| fr.cost_for(1.0, 0.0, in_scene.len())),
             listed: 0.0,
+            take: 1,
+            extra: Vec::new(),
+            judge: None,
             row: row.clone(),
             image: needs_i2v,
             still: false,
             key: String::new(),
             made: false,
-            seconds,
-            id_input: with_cast(
-                json!({"model": row.name, "input": id_input, "usd_per_s": row.usd_per_s,
-                    "first_frame": frame.as_ref().map(|(fr, req): &(crate::generators::Generator, Value)| json!({"model": fr.name, "input": req, "usd_each": fr.usd_each}))}),
-                &char_key,
-            ),
+            seconds: chain.as_ref().map_or(seconds, |c| c.total),
+            id_input: {
+                let mut v = with_cast(
+                    json!({"model": row.name, "input": id_input, "usd_per_s": row.usd_per_s,
+                        "first_frame": frame.as_ref().map(|(fr, req): &(crate::generators::Generator, Value)| json!({"model": fr.name, "input": req, "usd_each": fr.usd_each}))}),
+                    &char_key,
+                );
+                // Only a chain: a single clip keeps its old key.
+                if let Some(c) = &chain {
+                    v["chain"] = json!({"segments": c.segments, "seconds": c.total});
+                }
+                v
+            },
+            chain,
             prompt,
             frame,
             cast: in_scene.clone(),
@@ -5384,7 +7309,27 @@ fn plan_generated_once(
     // A clip already made (same row, same input) comes back free: a `resume` that changes only the look must not make
     // new pictures or pay again (fresh-agent test 4). Change a word of the prompt for a new take.
     let cas = Cas::open();
-    for g in out.iter_mut().flatten() {
+    for (i, g) in out.iter_mut().enumerate() {
+        let Some(g) = g else { continue };
+        // G065: takes only on a scene from words alone; one that starts from a picture or a character has one.
+        if a.takes > 1 && g.frame.is_none() && g.cast.is_empty() && !g.image && g.chain.is_none() {
+            let gs = a
+                .scenes
+                .as_ref()
+                .and_then(|s| s.get(i))
+                .and_then(|s| s.generate.as_ref());
+            g.take = gs.and_then(|x| x.take).unwrap_or(1);
+            for n in 1..=a.takes {
+                let (input, id) = take_of(g, a.seed, n);
+                if n == g.take {
+                    (g.input, g.id_input) = (input, id);
+                } else {
+                    let key = store::key("gen", "1", &id);
+                    let made = cas.has(&key);
+                    g.extra.push((n, input, key, made));
+                }
+            }
+        }
         g.key = store::key("gen", "1", &g.id_input);
         g.listed = g.cost;
         if cas.has(&g.key) {
@@ -5744,105 +7689,138 @@ fn storyboard(a: &Args, gen: &[Option<GenShot>], video: &plan::Plan) -> Envelope
         }
         return env;
     }
-    let id = plan::run_id_for(
-        &plan_id,
-        a.idempotency_key.as_deref().unwrap_or("storyboard"),
-    );
+    // `--detach` gives the supervisor the same id (`detach_make`); a foreground run makes it here.
+    let id = a.run_id.clone().unwrap_or_else(|| {
+        plan::run_id_for(
+            &plan_id,
+            a.idempotency_key.as_deref().unwrap_or("storyboard"),
+        )
+    });
     let dir = Path::new(".scriptvox/runs").join(&id);
-    let out = PathBuf::from("scriptvox-out").join(format!("{id}-storyboard"));
-    let stop = |e: String| {
-        let mut env = fail(Exit::Error, e, Some("Check the folder, then run the command again: a still that is made is not made again."));
-        env.plan_id = Some(plan_id.clone());
-        env
+    // A run of its own, so `status` and `wait` and the `serve` page see each still as it lands (storyboard.md).
+    let run = if dir.is_dir() {
+        Run::attach(Path::new("."), &id)
+    } else {
+        Run::create_with_id(Path::new("."), "make", &id)
     };
-    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::create_dir_all(&out)) {
-        return stop(e.to_string());
-    }
-    let cap = a.max_spend.unwrap_or(cost);
-    let mut spent = 0.0;
-    let mut stills = Vec::new();
-    let mut files = Vec::new();
-    for p in &panels {
-        let (path, paid, reused) = match (&p.job, &p.own) {
-            (Some((fr, req, key)), _) => {
-                let shot = format!("scene{}_board", p.scene);
-                // Out of the store into a folder of its own: its name there may be another scene's.
-                let stored = cas
-                    .get(key, &dir.join(format!(".{shot}")))
-                    .and_then(|f| f.into_iter().next());
-                match stored {
-                    Some((_, path)) => (path, 0.0, true),
-                    None => {
-                        eprintln!(
-                            "scriptvox: {id}: storyboard still for scene {} with {}",
-                            p.scene, fr.name
-                        );
-                        match crate::genjob::run_clip(
-                            fr,
-                            req,
-                            false,
-                            Path::new("."),
-                            &dir,
-                            &shot,
-                            &id,
-                            cap,
-                            GEN_WAIT_S,
-                        ) {
-                            Ok((path, paid)) => {
-                                let name = format!("{shot}.{}", fr.ext());
-                                let terms = serde_json::to_value(&fr.terms).unwrap_or_default();
-                                let _ =
-                                    cas.put(key, &fr.name, "1", &[(name.as_str(), &path)], terms);
-                                (path, paid, false)
-                            }
-                            Err(e) => {
-                                let mut env = fail(e.exit, e.message, Some(&e.fix));
-                                env.plan_id = Some(plan_id.clone());
-                                env.run_id = Some(id.clone());
-                                return env;
+    let run = match run {
+        Ok(r) => r,
+        Err(e) => {
+            return fail(
+                Exit::Error,
+                format!("cannot create the run folder: {e}"),
+                None,
+            )
+        }
+    };
+    run.event(
+        "storyboard.start",
+        json!({"scenes": panels.iter().map(|p| p.scene).collect::<Vec<_>>()}),
+    );
+    let env = (|| -> Envelope {
+        let out = PathBuf::from("scriptvox-out").join(format!("{id}-storyboard"));
+        let stop = |e: String| {
+            let mut env = fail(Exit::Error, e, Some("Check the folder, then run the command again: a still that is made is not made again."));
+            env.plan_id = Some(plan_id.clone());
+            env
+        };
+        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::create_dir_all(&out)) {
+            return stop(e.to_string());
+        }
+        let cap = a.max_spend.unwrap_or(cost);
+        let mut spent = 0.0;
+        let mut stills = Vec::new();
+        let mut files = Vec::new();
+        for p in &panels {
+            let (path, paid, reused) = match (&p.job, &p.own) {
+                (Some((fr, req, key)), _) => {
+                    let shot = format!("scene{}_board", p.scene);
+                    // Out of the store into a folder of its own: its name there may be another scene's.
+                    let stored = cas
+                        .get(key, &dir.join(format!(".{shot}")))
+                        .and_then(|f| f.into_iter().next());
+                    match stored {
+                        Some((_, path)) => (path, 0.0, true),
+                        None => {
+                            eprintln!(
+                                "scriptvox: {id}: storyboard still for scene {} with {}",
+                                p.scene, fr.name
+                            );
+                            match crate::genjob::run_clip(
+                                fr,
+                                req,
+                                false,
+                                Path::new("."),
+                                &dir,
+                                &shot,
+                                &id,
+                                cap,
+                                GEN_WAIT_S,
+                            ) {
+                                Ok((path, paid)) => {
+                                    let name = format!("{shot}.{}", fr.ext());
+                                    let terms = serde_json::to_value(&fr.terms).unwrap_or_default();
+                                    let _ = cas.put(
+                                        key,
+                                        &fr.name,
+                                        "1",
+                                        &[(name.as_str(), &path)],
+                                        terms,
+                                    );
+                                    (path, paid, false)
+                                }
+                                Err(e) => {
+                                    let mut env = fail(e.exit, e.message, Some(&e.fix));
+                                    env.plan_id = Some(plan_id.clone());
+                                    env.run_id = Some(id.clone());
+                                    return env;
+                                }
                             }
                         }
                     }
                 }
+                (None, Some(own)) => (own.clone(), 0.0, false),
+                (None, None) => continue,
+            };
+            spent += paid;
+            let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("png");
+            let file = out.join(format!("scene{}.{ext}", p.scene));
+            if let Err(e) = std::fs::copy(&path, &file) {
+                return stop(format!("{}: {e}", file.display()));
             }
-            (None, Some(own)) => (own.clone(), 0.0, false),
-            (None, None) => continue,
-        };
-        spent += paid;
-        let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("png");
-        let file = out.join(format!("scene{}.{ext}", p.scene));
-        if let Err(e) = std::fs::copy(&path, &file) {
-            return stop(format!("{}: {e}", file.display()));
-        }
-        let row = p.job.as_ref().map(|(fr, _, _)| fr.name.clone());
-        stills.push(json!({"scene": p.scene, "file": std::path::absolute(&file).unwrap_or(file.clone()),
+            let row = p.job.as_ref().map(|(fr, _, _)| fr.name.clone());
+            run.event(
+            "storyboard.still",
+            json!({"scene": p.scene, "file": std::path::absolute(&file).unwrap_or(file.clone()), "row": row, "reused": reused, "cost_usd": paid}),
+        );
+            stills.push(json!({"scene": p.scene, "file": std::path::absolute(&file).unwrap_or(file.clone()),
             "row": row, "prompt": p.prompt, "from": p.from, "cost_usd": paid, "reused": reused,
             // Only a `first_frame` scene starts from its still in `make`: the brief asked for image to video there.
             "make_reuses": p.from == "first_frame" && gen[p.scene - 1].as_ref().is_some_and(|g| g.cast.is_empty())}));
-        files.push((p.scene, file));
-    }
-    // The sheet: the stills in a grid, the scene number on each. Only numbers go into the graph and the ASS file.
-    let ff = match Ffmpeg::locate(a.use_system, true) {
-        Ok(f) => f,
-        Err(e) => return crate::engine_ffmpeg::locate_failure("make", e),
-    };
-    let fc = match write_fonts(&dir) {
-        Ok(fc) => fc,
-        Err(e) => return stop(e.to_string()),
-    };
-    let (w, h) = match gen_aspect(&a.aspect) {
-        "16:9" => (360, 202),
-        "1:1" => (360, 360),
-        _ => (360, 640),
-    };
-    let n = files.len();
-    let cols = if n <= 3 {
-        n
-    } else {
-        (n as f64).sqrt().ceil() as usize
-    };
-    let gap = if n > 1 { 12 } else { 0 };
-    let mut ass = format!(
+            files.push((p.scene, file));
+        }
+        // The sheet: the stills in a grid, the scene number on each. Only numbers go into the graph and the ASS file.
+        let ff = match Ffmpeg::locate(a.use_system, true) {
+            Ok(f) => f,
+            Err(e) => return crate::engine_ffmpeg::locate_failure("make", e),
+        };
+        let fc = match write_fonts(&dir) {
+            Ok(fc) => fc,
+            Err(e) => return stop(e.to_string()),
+        };
+        let (w, h) = match gen_aspect(&a.aspect) {
+            "16:9" => (360, 202),
+            "1:1" => (360, 360),
+            _ => (360, 640),
+        };
+        let n = files.len();
+        let cols = if n <= 3 {
+            n
+        } else {
+            (n as f64).sqrt().ceil() as usize
+        };
+        let gap = if n > 1 { 12 } else { 0 };
+        let mut ass = format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: {}\nPlayResY: {}\nScaledBorderAndShadow: yes\n\n\
 [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
 Style: N,{},44,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,4,0,7,0,0,0,1\n\n\
@@ -5851,65 +7829,68 @@ Style: N,{},44,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1
         n.div_ceil(cols) * (h + gap),
         font_for("en").0
     );
-    let mut args: Vec<String> = Vec::new();
-    for (i, (scene, file)) in files.iter().enumerate() {
+        let mut args: Vec<String> = Vec::new();
+        for (i, (scene, file)) in files.iter().enumerate() {
+            args.extend([
+                "-i".into(),
+                std::path::absolute(file)
+                    .unwrap_or(file.clone())
+                    .to_string_lossy()
+                    .into_owned(),
+            ]);
+            ass.push_str(&format!(
+                "Dialogue: 0,0:00:00.00,0:10:00.00,N,,0,0,0,,{{\\pos({},{})}}{scene}\n",
+                (i % cols) * (w + gap) + 10,
+                (i / cols) * (h + gap) + 6
+            ));
+        }
+        if let Err(e) = std::fs::write(dir.join("board.ass"), ass) {
+            return stop(e.to_string());
+        }
+        let sheet = out.join("storyboard.png");
+        let sheet_abs = std::path::absolute(&sheet).unwrap_or(sheet);
         args.extend([
-            "-i".into(),
-            std::path::absolute(file)
-                .unwrap_or(file.clone())
-                .to_string_lossy()
-                .into_owned(),
-        ]);
-        ass.push_str(&format!(
-            "Dialogue: 0,0:00:00.00,0:10:00.00,N,,0,0,0,,{{\\pos({},{})}}{scene}\n",
-            (i % cols) * (w + gap) + 10,
-            (i / cols) * (h + gap) + 6
-        ));
-    }
-    if let Err(e) = std::fs::write(dir.join("board.ass"), ass) {
-        return stop(e.to_string());
-    }
-    let sheet = out.join("storyboard.png");
-    let sheet_abs = std::path::absolute(&sheet).unwrap_or(sheet);
-    args.extend([
-        "-filter_complex".into(),
-        format!(
-            "{};[o]{}[s]",
-            gates::tile_graph(
-                n,
-                cols,
-                &format!(
-                    "scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
-                )
+            "-filter_complex".into(),
+            format!(
+                "{};[o]{}[s]",
+                gates::tile_graph(
+                    n,
+                    cols,
+                    &format!(
+                        "scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
+                    )
+                ),
+                ass_filter("board.ass", "fonts")
             ),
-            ass_filter("board.ass", "fonts")
-        ),
-        "-map".into(),
-        "[s]".into(),
-        "-frames:v".into(),
-        "1".into(),
-        "-update".into(),
-        "1".into(),
-        sheet_abs.to_string_lossy().into_owned(),
-    ]);
-    // The run folder is the cwd: the ASS file and the fonts are relative names.
-    if let Err(e) = ff.run(&dir, &args, Some(&std::path::absolute(&fc).unwrap_or(fc))) {
-        return stop(format!("the sheet could not be written: {e}"));
-    }
-    let mut env = Envelope::ok("make");
-    env.run_id = Some(id);
-    env.plan_id = Some(plan_id);
-    env.artifacts.insert("storyboard".into(), json!(sheet_abs));
-    env.artifacts.insert(
-        "stills".into(),
-        json!(stills.iter().map(|s| s["file"].clone()).collect::<Vec<_>>()),
-    );
-    env.metrics.insert("cost_usd".into(), json!(spent));
-    env.metrics.insert("stills".into(), json!(stills.len()));
-    env.next = vec![next];
-    env.with("stills", json!(stills))
-        .with("stages", stages_json)
-        .with("make_plan", video_plan)
+            "-map".into(),
+            "[s]".into(),
+            "-frames:v".into(),
+            "1".into(),
+            "-update".into(),
+            "1".into(),
+            sheet_abs.to_string_lossy().into_owned(),
+        ]);
+        // The run folder is the cwd: the ASS file and the fonts are relative names.
+        if let Err(e) = ff.run(&dir, &args, Some(&std::path::absolute(&fc).unwrap_or(fc))) {
+            return stop(format!("the sheet could not be written: {e}"));
+        }
+        let mut env = Envelope::ok("make");
+        env.run_id = Some(id);
+        env.plan_id = Some(plan_id);
+        env.artifacts.insert("storyboard".into(), json!(sheet_abs));
+        env.artifacts.insert(
+            "stills".into(),
+            json!(stills.iter().map(|s| s["file"].clone()).collect::<Vec<_>>()),
+        );
+        env.metrics.insert("cost_usd".into(), json!(spent));
+        env.metrics.insert("stills".into(), json!(stills.len()));
+        env.next = vec![next];
+        env.with("stills", json!(stills))
+            .with("stages", stages_json)
+            .with("make_plan", video_plan)
+    })();
+    run.finish(Path::new("."), &env);
+    env
 }
 
 /// A scene's content key with its cast. No field when there is none: a clip made before this field keeps its key, or
@@ -5935,10 +7916,10 @@ fn character_picture(
     dir: &Path,
     id: &str,
     budget: f64,
-) -> Result<String, Box<Envelope>> {
+) -> Result<(String, PathBuf), Box<Envelope>> {
     // With both, the file is the picture and the prompt is for the clip rows.
     if let Some(f) = &c.file {
-        return Ok(crate::generate::image_uri(f)?.0);
+        return Ok((crate::generate::image_uri(f)?.0, f.clone()));
     }
     let Some((row, req, key, _)) = character_pick(a, c) else {
         return Err(Box::new(Envelope::fail(
@@ -5989,7 +7970,173 @@ fn character_picture(
             p
         }
     };
-    Ok(crate::generate::image_uri(&path)?.0)
+    Ok((crate::generate::image_uri(&path)?.0, path))
+}
+
+/// G207: a still or first frame gets the reference and this many views of each person (the first ones listed); the
+/// others are on the sheet only. A picture takes at most 4 references.
+const STILL_VIEWS: usize = 3;
+
+/// The request for view `k` of a character and its key in the content store. The key holds the character's own
+/// identity (its picture's key, or its file's hash), so the plan knows before the picture is made whether the view is.
+fn view_request(
+    a: &Args,
+    c: &crate::brief::Character,
+    row: &crate::generators::Generator,
+    k: usize,
+) -> (Value, String) {
+    let of = match &c.file {
+        Some(f) => crate::generate::image_uri(f).map_or_else(|_| String::new(), |u| u.1),
+        None => character_request(a, c, row).1,
+    };
+    let who = c
+        .prompt
+        .as_deref()
+        .unwrap_or("the person")
+        .trim_end_matches(['.', ' ']);
+    let mut prompt = c
+        .views
+        .as_ref()
+        .map_or_else(String::new, |v| v.prompt(k, who));
+    if let Some(st) = &a.style {
+        prompt = format!("{prompt}, {st}");
+    }
+    let req = row.request(&crate::generators::GenInput {
+        prompt,
+        aspect: gen_aspect(&a.aspect).to_string(),
+        ..Default::default()
+    });
+    let key = store::key(
+        "gen",
+        "1",
+        &json!({"model": row.name, "input": req, "character": true, "view_of": of}),
+    );
+    // A view made from another view holds that one's key: a new profile makes a new back.
+    match c.views.as_ref().and_then(|v| v.parent(k)) {
+        Some(p) => {
+            let parent = view_request(a, c, row, p).1;
+            let key = store::key("gen", "1", &json!({"view": key, "parent": parent}));
+            (req, key)
+        }
+        None => (req, key),
+    }
+}
+
+/// G207: the views of character `n` from its reference picture (one image row call each, kept in the store), and a
+/// sheet of the reference and its views, `character_views.png` (`character2_views.png` for the second person). It
+/// gives the data URIs of the first `STILL_VIEWS` views, the ones the stills get.
+#[allow(clippy::too_many_arguments)]
+fn character_views(
+    a: &Args,
+    ff: &Ffmpeg,
+    c: &crate::brief::Character,
+    n: usize,
+    reference: (&str, &Path),
+    dir: &Path,
+    id: &str,
+    budget: f64,
+) -> Result<Vec<String>, Box<Envelope>> {
+    let views = c.views.as_ref().map_or(0, |v| v.names().len());
+    if views == 0 {
+        return Ok(vec![]);
+    }
+    let fail = |m: String| Box::new(Envelope::fail("make", Exit::Error, m, None));
+    let Some(row) = character_row(a) else {
+        return Err(Box::new(Envelope::fail(
+            "make",
+            Exit::NeedsInput,
+            "no image row that takes a reference picture has a key: the views of the character need one",
+            Some(format!(
+                "Run `scriptvox setup image-local` for a free local one, or drop `views`.{}",
+                not_answering_note()
+            )),
+        )));
+    };
+    let job = match n {
+        0 => "character".to_string(),
+        n => format!("character{}", n + 1),
+    };
+    let cas = Cas::open();
+    let order = c.views.as_ref().map_or_else(Vec::new, |v| v.order());
+    // Made in `order` (a profile before the views that take it); kept by list index.
+    let mut made: Vec<Option<(String, PathBuf)>> = vec![None; views];
+    for k in order {
+        let (mut req, key) = view_request(a, c, &row, k);
+        req["image_urls"] = json!([reference.0]);
+        // Back gets its profile in place of the reference (see `Views::parent`).
+        // ponytail: one parent at most, so the order is two passes; a deeper chain needs a real sort.
+        if let Some((puri, _)) = c
+            .views
+            .as_ref()
+            .and_then(|v| v.parent(k))
+            .and_then(|p| made[p].as_ref())
+        {
+            req["image_urls"] = json!([puri]);
+        }
+        let name = format!("{job}_view{}", k + 1);
+        let path = match cas
+            .get(&key, &dir.join(".cast").join(&name))
+            .and_then(|f| f.into_iter().next())
+        {
+            Some((_, p)) => p,
+            None => {
+                // Not in the store: a picture of this name in the run folder is of other words (the local row gives
+                // it back as done, 3 Dec 2026), so it goes. A finished view is always in the store.
+                let _ = std::fs::remove_file(dir.join(format!("{name}.png")));
+                let (p, _) = crate::genjob::run_clip(
+                    &row,
+                    &req,
+                    false,
+                    Path::new("."),
+                    dir,
+                    &name,
+                    id,
+                    budget,
+                    GEN_WAIT_S,
+                )
+                .map_err(|e| Box::new(Envelope::fail("make", e.exit, e.message, Some(e.fix))))?;
+                let terms = serde_json::to_value(&row.terms).unwrap_or_default();
+                let stored = format!("{name}.png");
+                let _ = cas.put(&key, &row.name, "1", &[(stored.as_str(), &p)], terms);
+                p
+            }
+        };
+        made[k] = Some((crate::generate::image_uri(&path)?.0, path));
+    }
+    let made: Vec<_> = made.into_iter().flatten().collect();
+    let uris = made.iter().take(STILL_VIEWS).map(|m| m.0.clone()).collect();
+    let files: Vec<PathBuf> = std::iter::once(reference.1.to_path_buf())
+        .chain(made.into_iter().map(|m| m.1))
+        .collect();
+    // The reference, then each view in order, each in one box of the run's shape (as the takes sheet).
+    let (w, h) = match gen_aspect(&a.aspect) {
+        "9:16" => (240, 426),
+        "16:9" => (426, 240),
+        _ => (320, 320),
+    };
+    let mut args: Vec<String> = vec!["-y".into()];
+    for f in &files {
+        args.extend(["-i".into(), f.to_string_lossy().into_owned()]);
+    }
+    args.extend([
+        "-filter_complex".into(),
+        crate::gates::tile_graph(
+            files.len(),
+            // One row up to 4, then rows of 5 (the reference and 9 views: 2 rows).
+            if files.len() <= 4 { files.len() } else { 5 },
+            &format!("scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1"),
+        ),
+        "-map".into(),
+        "[o]".into(),
+        "-frames:v".into(),
+        "1".into(),
+        dir.join(format!("{job}_views.png"))
+            .to_string_lossy()
+            .into_owned(),
+    ]);
+    ff.run(Path::new("."), &args, None)
+        .map_err(|e| fail(format!("character views sheet: {e}")))?;
+    Ok(uris)
 }
 
 /// The first row that `fits` a brief field and has a key. Licence terms play no part: they are data. `make` and the
@@ -6435,6 +8582,41 @@ fn fit_failure(f: fit::Fit, target: f64, when: &str) -> Envelope {
     Envelope::fail_code("make", Exit::GateFailed, code, msg, Some(fix))
 }
 
+/// Gate `html_text`: the text boxes an HTML scene drew, against its frame. The ASS gates (`text_bounds`, `safe_area`,
+/// `contrast`) do not see this text; a box past the frame is a warning here, and the other checks say "not checked".
+fn html_text(scene: usize, boxes: &Value, (w, h): (u32, u32)) -> gates::Finding {
+    let list = boxes.as_array().cloned().unwrap_or_default();
+    let out: Vec<String> = list
+        .iter()
+        .filter(|b| {
+            let n = |k: &str| b[k].as_f64().unwrap_or(0.0);
+            n("x") < -1.0
+                || n("y") < -1.0
+                || n("x") + n("w") > f64::from(w) + 1.0
+                || n("y") + n("h") > f64::from(h) + 1.0
+        })
+        .map(|b| format!("\"{}\"", b["text"].as_str().unwrap_or("")))
+        .collect();
+    let (status, detail) = if out.is_empty() {
+        ("pass", format!("scene {scene}: {} HTML text boxes inside the frame at its last frame; contrast and platform zones not checked for HTML", list.len()))
+    } else {
+        (
+            "warn",
+            format!(
+                "scene {scene}: HTML text past the frame at its last frame: {}",
+                out.join(", ")
+            ),
+        )
+    };
+    gates::Finding {
+        gate: "html_text",
+        status,
+        detail,
+        fix: (status == "warn")
+            .then(|| "Fit the page to the frame (100vw by 100vh), then resume.".into()),
+    }
+}
+
 fn needs(item: Value) -> Envelope {
     let mut env = Envelope::fail(
         "make",
@@ -6594,11 +8776,16 @@ fn voice_key(voice: &voices::Voice, id: &str, text: &str, rate: Option<i32>) -> 
         },
         voice.lang.split(',').next().unwrap_or("en").trim(),
     );
+    let said = crate::captions::cjk_unspace(&said);
     let rate_s = rate.map(|r| format!("{r:+}%"));
     let mut ck_in = json!({"text": said, "voice": id, "rate": rate_s});
     if voice.engine == "selfhost" {
         // The open voice pipeline changes faster than the crate version; old cache entries must not come back.
         ck_in["open"] = json!(crate::opentts::VERSION);
+    }
+    if let Some(s) = &voice.sample {
+        // A clone is another voice: by the sample's content.
+        ck_in["sample"] = json!(store::hash_file(s).unwrap_or_default());
     }
     if voice.engine == "elevenlabs" && rate_s.is_some() {
         // Before 10 Nov 2026 the worker dropped the rate: an entry stored under a rate then holds the voice at its
@@ -6744,7 +8931,14 @@ pub(crate) fn synthesize(
         // Open voices run on self-hosted GPUs through the job runner, not in the Python worker.
         if voice.engine == "selfhost" {
             let lang = voice.lang.split(',').next().unwrap_or("ar").trim();
-            let (audio, words) = crate::opentts::speak(ff, lang, text, out_dir, &ledger.run, None)?;
+            let (audio, words) = crate::opentts::speak(
+                ff,
+                lang,
+                text,
+                out_dir,
+                &ledger.run,
+                voice.sample.as_deref(),
+            )?;
             let words_file = out_dir.join("words.json");
             let _ = std::fs::write(
                 &words_file,
@@ -6792,6 +8986,8 @@ pub(crate) fn synthesize(
             // Kokoro runs in its own plugin process (GPL G2P); every other engine in the worker.
             let mut cmd = if voice.engine == "kokoro" {
                 provision::kokoro_command().map_err(err(crate::rpc::WORKER_CRASHED))?
+            } else if voice.engine == crate::mms::ENGINE {
+                crate::mms::command().map_err(err(crate::rpc::WORKER_CRASHED))?
             } else {
                 provision::worker_command(&wdir).map_err(err(crate::rpc::WORKER_CRASHED))?
             };
@@ -6809,6 +9005,7 @@ pub(crate) fn synthesize(
             worker = Some(w);
         }
         let w = worker.as_mut().unwrap();
+        let out_dir = std::path::absolute(out_dir).unwrap_or(out_dir.to_path_buf());
         let mut input = json!({"text": text, "voice": id, "out_dir": out_dir, "model": voice.model, "usd_per_1k_chars": voice.usd_per_1k_chars});
         if let Some(r) = &rate_s {
             input["rate"] = json!(r);
@@ -7186,11 +9383,12 @@ pub fn approval_stop(
     max_spend: Option<f64>,
     stages: Value,
 ) -> Option<Envelope> {
-    let why = plan::needs_approval(plan_id, cost, approve)?;
-    // Over the cap, an id to approve would only be refused at the reserve. A valid approval never gets here.
+    // A cap below the plan stops before any call, approved or not: else the first paid calls go out and the run
+    // stops at the cap with money spent and no video (2 Dec 2026: an approved plan of 2 takes and a cap for 1.5).
     if let Some(env) = plan::over_cap("make", plan_id, cost, max_spend, vec![]) {
         return Some(env.with("stages", stages));
     }
+    let why = plan::needs_approval(plan_id, cost, approve)?;
     let mut env = Envelope::fail(
         "make",
         Exit::ApprovalNeeded,
@@ -7461,7 +9659,8 @@ fn clip_lens(ff: &Ffmpeg, items: &[media::Item]) -> Vec<Option<(f64, f64)>> {
 
 fn row_profile(ff: &Ffmpeg, mask: &Path, span: f64) -> Option<Vec<f64>> {
     let span = span.clamp(0.15, 1.0);
-    let o = std::process::Command::new(&ff.ffmpeg)
+    let o = ff
+        .command()
         .args(["-hide_banner", "-nostdin", "-v", "error"])
         .args(crate::media_gate::input(mask).ok()?)
         .args([
@@ -7610,6 +9809,15 @@ pub fn video_graph(visual: &Visual) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// G201 proof: the time where 2 or more jobs ran; one after another (or only touching) is 0.
+    #[test]
+    fn overlap_counts_only_time_with_two_jobs_or_more() {
+        use super::overlap_s;
+        assert_eq!(overlap_s(&[(0.0, 2.0), (2.0, 4.0), (4.0, 5.0)]), 0.0);
+        assert_eq!(overlap_s(&[(0.0, 4.0), (1.0, 3.0), (2.0, 5.0)]), 3.0);
+        assert_eq!(overlap_s(&[(0.0, 1.0)]), 0.0);
+    }
+
     /// The run of 13 Nov 2026: the clip of scene 1 was 3.825 s, its audio after the cut 3.229 s, and "us." was from
     /// 3.366 to 3.825 s. Scene 2 started at 3.479 s.
     #[test]
@@ -7831,7 +10039,7 @@ mod tests {
             ("A água da chuva chega primeiro às ruas e depois aos canais, e não fica em um só lugar para sempre.", "pt"),
             ("Air hujan pertama-tama mengalir ke jalan, lalu masuk ke saluran yang ada di kota ini dan itu.", "id"),
             ("Rain water goes first to the streets and then to the canals of the city.", "en"),
-            ("Il mercato apre prima che il sole sorga e gli amici sono con noi per la festa della città.", "en"),
+            ("Il mercato apre prima che il sole sorga e gli amici sono con noi per la festa della città.", "it"),
             ("Hola amigos", "en"),
             (
                 "Savez-vous qu'en 2005 la ville avait 1250 fontaines ? Aujourd'hui, 87 % de l'eau de pluie arrive aux canaux en 3,5 heures.",
@@ -7863,6 +10071,8 @@ mod tests {
             "One two three four five six seven eight.",
             "Most floods start with a blocked drain.",
             "Revenue grew by forty two percent in one year.",
+            "Ten dollars per month or ninety per year, cancel anytime.",
+            "A non profit con man ran a la carte dinners per head.",
             "Rain water goes first to the streets.",
             "Never die wondering what could happen next.",
             "Pour the milk, stir, and wait a minute.",
@@ -7903,6 +10113,72 @@ mod tests {
     fn detects_arabic() {
         assert_eq!(detect_lang("مرحبا بكم في ScriptVox"), "ar");
         assert_eq!(detect_lang("Hello world and all my friends, مرحبا"), "en");
+    }
+
+    /// By script, also for a short line and after `cjk_space`: kana is Japanese, Hangul Korean, Han alone Chinese,
+    /// Cyrillic Russian. Italian comes from its words, as the Latin languages do.
+    #[test]
+    fn detects_the_languages_with_their_own_script() {
+        for (text, want) in [
+            ("城市里的雨水需要很快流走。", "zh"),
+            ("2026年，AI泵站。", "zh"),
+            ("都市の雨水は早く流れます。", "ja"),
+            ("東京都庁は新宿区にある。", "ja"),
+            ("도시의 빗물은 빨리 흘러가야 합니다.", "ko"),
+            ("Дождевая вода в городе должна быстро уходить.", "ru"),
+            ("शहर में बारिश का पानी जल्दी बह जाना चाहिए।", "hi"),
+            (
+                "La pioggia in città deve scorrere via, e le strade sono più sicure per tutti.",
+                "it",
+            ),
+            ("Hello from Tokyo (東京) and Seoul.", "en"),
+        ] {
+            assert_eq!(detect_lang(text), want, "{text}");
+            assert_eq!(
+                detect_lang(&crate::captions::cjk_space(text)),
+                want,
+                "{text}"
+            );
+        }
+    }
+
+    /// `resume --brief`: the parent's request holds a Chinese scene spaced, the new brief does not; only the changed
+    /// scene is voiced again.
+    #[test]
+    fn resume_keeps_a_chinese_scene_that_did_not_change() {
+        let sc = |t: &str| -> crate::brief::Scene {
+            serde_json::from_value(json!({ "script": t })).unwrap()
+        };
+        let old = [
+            sc(&crate::captions::cjk_space("城市里的雨水。")),
+            sc(&crate::captions::cjk_space("工程师每天检查。")),
+        ];
+        let new = [sc("城市里的雨水。"), sc("工程师每天都检查。")];
+        assert_eq!(scenes_voiced_again(&old, &new), (vec![2], vec![1]));
+    }
+
+    /// The fonts a video needs: its language's own, and one for each other script in its text. A brief in English
+    /// with no other script needs none.
+    #[test]
+    fn a_video_names_the_script_fonts_it_needs() {
+        use crate::template::script_pins;
+        assert_eq!(script_pins("zh", "雨水"), ["font-sc"]);
+        assert_eq!(script_pins("ja", "東京の雨"), ["font-jp"]);
+        assert_eq!(script_pins("ko", "빗물"), ["font-kr"]);
+        assert_eq!(script_pins("hi", "बारिश"), ["font-deva"]);
+        assert_eq!(
+            script_pins("en", "Rain in 東京 and ソウル 서울"),
+            ["font-sc", "font-jp", "font-kr"]
+        );
+        assert!(script_pins("en", "Rain, rain, go away. Ça va, 3.5%").is_empty());
+        assert!(script_pins("ar", "مرحبا بكم").is_empty());
+        for &(_, pin, _) in crate::template::SCRIPT_FONTS {
+            let p = crate::provision::pin(pin).unwrap();
+            assert!(
+                p.raw && p.sha256.len() == 64 && p.licence == "OFL-1.1" && p.size < 9_000_000,
+                "{pin}"
+            );
+        }
     }
 
     #[test]

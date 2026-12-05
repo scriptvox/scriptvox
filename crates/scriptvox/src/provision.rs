@@ -17,12 +17,13 @@ pub const WORKER_FILES: &[(&str, &str)] = worker_files![
     "scriptvox_worker/__main__.py",
     "scriptvox_worker/rpc.py",
     "scriptvox_worker/tools.py",
+    "scriptvox_worker/lyrics_meter.py",
     "scriptvox_worker/tts_edge.py",
     "scriptvox_worker/tts_elevenlabs.py",
 ];
 
 /// FNV-1a, stable across Rust versions (the std hasher is not).
-fn fnv(data: &[(&str, &str)]) -> u64 {
+pub fn fnv(data: &[(&str, &str)]) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for (p, c) in data {
         for b in p.bytes().chain([0]).chain(c.bytes()).chain([0]) {
@@ -66,8 +67,9 @@ pub fn scriptvox_dir(own: &str, xdg: (&str, &str), win: &str) -> PathBuf {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     };
+    // Absolute: a plugin starts in its own folder, so a relative data folder would point elsewhere there.
     if let Some(d) = env(own) {
-        return d;
+        return std::path::absolute(&d).unwrap_or(d);
     }
     let os = if cfg!(windows) {
         "windows"
@@ -151,7 +153,8 @@ mod dir_tests {
 /// wins, for editable development. Otherwise the embedded files are unpacked once.
 pub fn worker_dir() -> Result<PathBuf, String> {
     if let Some(src) = std::env::var_os("SCRIPTVOX_WORKER_SRC") {
-        return Ok(src.into());
+        let src = PathBuf::from(src);
+        return Ok(std::path::absolute(&src).unwrap_or(src));
     }
     let dir = data_dir().join("worker").join(format!(
         "{}-{:016x}",
@@ -195,6 +198,7 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
 
 /// The command that starts the worker. `SCRIPTVOX_UV` overrides the `uv` on PATH.
 pub fn worker_command(dir: &Path) -> Result<Command, String> {
+    let dir = &std::path::absolute(dir).map_err(|e| e.to_string())?;
     // SCRIPTVOX_UV, then the pinned uv if installed, then uv on PATH, then a download.
     let uv = match std::env::var_os("SCRIPTVOX_UV").map(PathBuf::from) {
         Some(p) => p,
@@ -224,6 +228,10 @@ pub fn worker_command(dir: &Path) -> Result<Command, String> {
     .args(["python", "-m", "scriptvox_worker"])
     // The worker is not an installed package (`package = false`): put it on the path.
     .env("PYTHONPATH", dir)
+    // The caller's folder is not on the module path, so a planted `json.py` there never loads; the plugin starts
+    // in its own folder. Paths given to a plugin are absolute.
+    .env("PYTHONSAFEPATH", "1")
+    .current_dir(dir)
     // uv uses the system certificate store (corporate proxies); SSL_CERT_FILE passes through.
     .env("UV_NATIVE_TLS", "1");
     // uv's cache and Python live in ScriptVox's data folder, so `uninstall --purge`
@@ -453,7 +461,7 @@ pub fn network_fault(e: &str) -> bool {
         "disk quota",
     ];
     e.starts_with("download of ")
-        || (e.starts_with("preparing the voice worker") && !local.iter().any(|w| low.contains(w)))
+        || (e.starts_with("preparing the plugin worker") && !local.iter().any(|w| low.contains(w)))
 }
 
 /// One connection: what is new arrives at the end of `part`. A break keeps what came, so the next try asks for the rest.
@@ -705,17 +713,52 @@ pub const AGENT_DOWNLOAD_LIMIT: u64 = 200_000_000;
 /// Builds the worker environment (`uv sync --frozen`) as its own step, before
 /// the first worker start: on a slow network this can take minutes, which must
 /// not count against the RPC hello timeout. A stamp file makes later runs skip it.
+///
+/// No stamp means no build has finished, so a `.venv` there is what a killed build left: it is removed first. uv
+/// trusts such a folder: a kill in the first milliseconds leaves `.venv` with no Python, which every later `uv run`
+/// refuses, and a later kill leaves packages half installed, which `uv run` and `uv sync` keep (5 Dec 2026; the
+/// worker then exits at start, "worker_crashed: the worker exited"). A lock keeps two first runs from building it
+/// at once. With `SCRIPTVOX_WORKER_SRC` (a checkout) the worker builds the same way, its stamp inside `.venv`;
+/// plugins are not built there.
 pub fn prepare_worker(dir: &Path, progress: &dyn Fn(&str)) -> Result<(), String> {
-    let stamp = dir.join(".scriptvox-ready");
-    if stamp.is_file() || std::env::var_os("SCRIPTVOX_WORKER_SRC").is_some() {
+    let venv = dir.join(".venv");
+    let stamp = if std::env::var_os("SCRIPTVOX_WORKER_SRC").is_none() {
+        dir.join(".scriptvox-ready")
+    } else if std::path::absolute(dir).ok() == worker_dir().ok() {
+        venv.join(".scriptvox-ready")
+    } else {
+        return Ok(());
+    };
+    if stamp.is_file() {
         return Ok(());
     }
+    let lock = std::fs::File::create(dir.join(".scriptvox-prepare.lock"))
+        .and_then(|f| f.lock().map(|_| f))
+        .map_err(|e| format!("cannot lock the worker folder: {e}"))?;
+    if stamp.is_file() {
+        return Ok(());
+    }
+    match std::fs::remove_dir_all(&venv) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!(
+                "cannot remove a half-built {}: {e}",
+                venv.display()
+            ))
+        }
+        _ => {}
+    }
+    let done = build_worker(dir, &stamp, progress);
+    drop(lock);
+    done
+}
+
+fn build_worker(dir: &Path, stamp: &Path, progress: &dyn Fn(&str)) -> Result<(), String> {
     let cmd = worker_command(dir)?;
     let uv = cmd.get_program().to_owned();
     let mut last = String::new();
     for attempt in 1..=3 {
         progress(&format!(
-            "preparing the voice worker (Python 3.12 and packages, about 100 MB on disk, once){}",
+            "preparing the plugin worker (Python 3.12 and its packages, once){}",
             if attempt > 1 {
                 format!(", try {attempt} of 3")
             } else {
@@ -741,7 +784,7 @@ pub fn prepare_worker(dir: &Path, progress: &dyn Fn(&str)) -> Result<(), String>
         }
         match sync.output() {
             Ok(o) if o.status.success() => {
-                let _ = std::fs::write(&stamp, env!("CARGO_PKG_VERSION"));
+                let _ = std::fs::write(stamp, env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
             Ok(o) => {
@@ -755,7 +798,7 @@ pub fn prepare_worker(dir: &Path, progress: &dyn Fn(&str)) -> Result<(), String>
         }
         std::thread::sleep(std::time::Duration::from_secs(2 * attempt));
     }
-    Err(format!("preparing the voice worker failed: {last}"))
+    Err(format!("preparing the plugin worker failed: {last}"))
 }
 
 // ---------------------------------------------------------------- Kokoro plugin
@@ -828,7 +871,7 @@ pub fn kokoro_command() -> Result<Command, String> {
 }
 
 /// The worker's command for a plugin folder, running the plugin's own module.
-fn plugin_command(dir: &Path, module: &str) -> Result<Command, String> {
+pub fn plugin_command(dir: &Path, module: &str) -> Result<Command, String> {
     let cmd = worker_command(dir)?;
     let mut c = Command::new(cmd.get_program());
     for a in cmd.get_args() {
@@ -842,6 +885,9 @@ fn plugin_command(dir: &Path, module: &str) -> Result<Command, String> {
         if let Some(v) = v {
             c.env(k, v);
         }
+    }
+    if let Some(d) = cmd.get_current_dir() {
+        c.current_dir(d);
     }
     Ok(c)
 }

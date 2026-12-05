@@ -1,0 +1,19 @@
+.p{position:absolute;inset:0;overflow:hidden}.p img{width:100%;height:100%;object-fit:cover;display:block}
+.hd{position:absolute;top:0;bottom:0;width:.8vmin;margin-left:-.4vmin;background:#fff}
+.kn{position:absolute;top:50%;width:8vmin;height:8vmin;margin:-4vmin 0 0 -4vmin;border-radius:50%;background:var(--accent);border:.6vmin solid #fff;box-sizing:border-box}
+.lb{position:absolute;top:8vh;font-weight:800;font-size:5vmin;background:rgba(0,0,0,.7);padding:.8vmin 2vmin;border-radius:1vmin;white-space:nowrap}
+</style></head><body><div class="p"><img id="ia" alt=""></div><div class="p" id="b"><img id="ib" alt=""></div><div class="hd" id="hd"></div><div class="kn" id="kn"></div><div class="lb sh" id="la"></div><div class="lb sh" id="lb"></div><script>
+/*BOOT*/
+// A before and after slider: the `after` picture lies over the `before` one, and a handle sweeps across, showing
+// `before` behind it and `after` ahead of it; it ends in the middle. Labels `before_label` and `after_label`.
+document.getElementById("la").textContent = D.before_label || "Before"; document.getElementById("lb").textContent = D.after_label || "After";
+const load = (id, f) => new Promise((ok, bad) => { const i = document.getElementById(id); i.onload = ok; i.onerror = () => bad(new Error("no picture " + f)); i.src = "/" + String(f || "").replace(/^\/+/, ""); });
+window.scriptvoxReady = Promise.all([load("ia", D.before), load("ib", D.after)]);
+onFrame((t) => { const W = innerWidth;
+  // The handle goes from the far edge to near the start, then back to the middle.
+  const a = ease((t - 0.3) / 1.2), b = ease((t - 1.6) / 0.8), x = 0.97 - a * 0.82 + b * 0.35;
+  document.getElementById("b").style.clipPath = `inset(0 0 0 ${x * 100}%)`;
+  for (const id of ["hd", "kn"]) document.getElementById(id).style.left = `${x * W}px`;
+  Object.assign(document.getElementById("la").style, { left: `${W * 0.04}px`, opacity: ease(t / 0.4) });
+  Object.assign(document.getElementById("lb").style, { right: `${W * 0.04}px`, opacity: ease(t / 0.4) }); });
+</script></body></html>

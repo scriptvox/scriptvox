@@ -11,6 +11,15 @@ use crate::text_rows;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
+#[path = "write_episodes.rs"]
+mod episodes;
+#[path = "write_narrate.rs"]
+mod narrate;
+#[path = "write_posts.rs"]
+mod posts;
+#[path = "write_remix.rs"]
+mod remix;
+
 /// Facts given to the model at most; a brief holds at most 20 sources.
 const MAX_FACTS: usize = 40;
 /// The system text and what a second or third call adds to the prompt (the fault or the word count of the answer).
@@ -33,6 +42,25 @@ pub struct Args {
     pub tts: Option<String>,
     /// Brief `sources_card`: a last card with the names of the publishers.
     pub sources_card: bool,
+    /// `--shots`: each scene gets a generated still from a shot line of the model, and a person in many scenes one
+    /// `character` (idea to cast and shots, MILESTONE-RIVALS row 54).
+    pub shots: bool,
+    /// `--cuts N` (3 to 5): the topic is one shot idea, and the model splits it into N cuts of one moment (G210).
+    pub cuts: Option<usize>,
+    /// `--from-text`: a story in plain text, made into `--episodes` briefs (`docs/specs/write-episodes.md`).
+    pub from_text: Option<PathBuf>,
+    pub episodes: Option<usize>,
+    /// `--remix`: a short drama to a recap brief, from its timed lines (`docs/specs/write-remix.md`).
+    pub remix: Option<PathBuf>,
+    /// `--lines`: the sheet of `dub <video> --plan`, or an SRT. Default: the sheet of the video.
+    pub lines: Option<PathBuf>,
+    /// `--documentary`: a voice-over for every shot of a video, from what the vision service sees
+    /// (`docs/specs/write-narrate.md`).
+    pub documentary: Option<PathBuf>,
+    /// `--commentary`: a commentary voice over the shots worth it, in story order (`docs/specs/write-narrate.md`).
+    pub commentary: Option<PathBuf>,
+    /// `--posts <run>`: a title, a description, hashtags and a post per platform (`docs/specs/write-posts.md`).
+    pub posts: Option<String>,
     pub plan_only: bool,
     pub max_spend: Option<f64>,
     pub local_only: bool,
@@ -51,6 +79,9 @@ struct Spec {
     target: f64,
     max_scenes: usize,
     sources_card: bool,
+    shots: bool,
+    /// `--cuts`: the number of cuts, 0 when off. The length rule of the words does not apply: each cut is short.
+    cuts: usize,
 }
 
 impl Spec {
@@ -63,6 +94,8 @@ impl Spec {
             // A scene of 5 to 15 s; at least room for 12 scenes, as before.
             max_scenes: ((duration / 5.0).ceil() as usize).max(12),
             sources_card,
+            shots: false,
+            cuts: 0,
         }
     }
     /// The word range that the prompt asks for.
@@ -73,7 +106,7 @@ impl Spec {
         )
     }
     fn misses(&self, words: usize) -> bool {
-        (words as f64 - self.target).abs() > self.target * LENGTH_MISS
+        self.cuts == 0 && (words as f64 - self.target).abs() > self.target * LENGTH_MISS
     }
     /// Room for the answer: the words of the duration at the rate of the fastest voice of the table, 4 tokens for a
     /// word (Arabic takes many), and the JSON. It does not depend on the voice, so the plan and its id do not.
@@ -120,7 +153,149 @@ fn fact_line(f: &Value) -> String {
     )
 }
 
+/// `--shots`: what the model adds to its answer. The code makes the scenes' `generate` and the `character` from it.
+const SHOTS: &str = "\n\nAlso: each scene has \"shot\": one sentence that describes its picture (who or what, the action, the camera, the light), with no words, signs or logos in the picture. When one person or animal is in two or more scenes, give at the top level \"cast\": {\"look\": \"one sentence of how they look\"}, in each shot call them by the same short words, and give each scene \"cast_in\": true when they are in its picture, false when not.";
+
+/// `--cuts`: the camera of each cut. Each cut uses a different one.
+const CAMERAS: [&str; 5] = ["wide", "medium", "close", "detail", "reverse"];
+
+/// `--cuts`: the ask for N cuts of one moment.
+fn cuts_prompt(idea: &str, spec: &Spec) -> String {
+    let language = match spec.lang.as_str() {
+        "en" => "English",
+        "ar" => "Arabic",
+        other => other,
+    };
+    format!(
+        "Shot idea: {idea}\nLanguage of the lines: {language}\n\n\
+Split this one moment into exactly {n} cuts, in the order they show. Each cut shows the same moment from another camera: give each cut a different \"camera\" from this list: {cams}.\n\
+Each cut has \"shot\": one sentence of its picture (who or what, the action, the framing, the light), with no words, signs or logos in the picture.\n\
+Each cut has \"script\": one short line to be spoken (at most 12 words), or \"\" for a cut with no words.\n\
+Give at the top level \"look\": a few words of one look for all cuts (colours, light, lens, film or style). When a person or an animal is in the cuts, also give \"cast\": {{\"look\": \"one sentence of how they look\"}}, call them by the same short words in each shot, and give each cut \"cast_in\": true when they are in its picture, false when not (a cut of the bird alone does not show the man).\n\
+Answer in this form: {{\"look\":\"...\",\"cast\":{{\"look\":\"...\"}},\"cuts\":[{{\"camera\":\"wide\",\"shot\":\"...\",\"script\":\"...\",\"cast_in\":true}}]}}",
+        n = spec.cuts,
+        cams = CAMERAS.join(", "),
+    )
+}
+
+/// `--shots` and `--cuts`: the answer's `cast` as the brief's `character`, one reference picture that the stills start
+/// from (`character.md`). Each item (`what`: cut or scene) must say `cast_in`; one without the cast gets
+/// `generate.character: false`, so it does not start from the cast's picture (2 Dec 2026: a falconer's medium cut
+/// started from the falcon's picture and came out as a bird-man). No item with the cast: no character.
+fn cast_to_brief(v: &Value, items: &[Value], what: &str, brief: &mut Value) -> Result<(), String> {
+    let cast = one_space(v["cast"]["look"].as_str().unwrap_or(""));
+    if cast.chars().count() > 400 {
+        return Err("`cast.look` is longer than 400 characters".into());
+    }
+    if cast.is_empty() {
+        return Ok(());
+    }
+    let mut out = Vec::new();
+    for (i, it) in items.iter().enumerate() {
+        let Some(is_in) = it["cast_in"].as_bool() else {
+            return Err(format!(
+                "{what} {}: `cast_in` must be true or false when there is a `cast`",
+                i + 1
+            ));
+        };
+        out.push(is_in);
+    }
+    if out.contains(&true) {
+        brief["character"] = json!({"prompt": cast});
+        for (i, _) in out.iter().enumerate().filter(|(_, is_in)| !**is_in) {
+            brief["scenes"][i]["generate"]["character"] = json!(false);
+        }
+    }
+    Ok(())
+}
+
+/// `--cuts`: the brief from one answer, or what is wrong with it. Each cut is a scene with a generated still; the
+/// look is the brief's `style` (added to every generate prompt), and the cast its `character`.
+fn build_cuts(answer: &str, spec: &Spec) -> Result<Built, String> {
+    let v = text_rows::first_json(answer).ok_or("the answer is not JSON")?;
+    let list = v["cuts"]
+        .as_array()
+        .filter(|l| l.len() == spec.cuts)
+        .ok_or(format!(
+            "`cuts` must be a list of exactly {} cuts",
+            spec.cuts
+        ))?;
+    let look = one_space(v["look"].as_str().unwrap_or(""));
+    if look.is_empty() || look.chars().count() > 200 {
+        return Err("`look` must be 1 to 200 characters".into());
+    }
+    let mut used: Vec<&str> = Vec::new();
+    let mut scenes = Vec::new();
+    for (i, c) in list.iter().enumerate() {
+        let n = i + 1;
+        let camera = c["camera"].as_str().unwrap_or("").trim().to_lowercase();
+        let Some(cam) = CAMERAS.iter().find(|k| **k == camera) else {
+            return Err(format!(
+                "cut {n}: `camera` must be one of {}",
+                CAMERAS.join(", ")
+            ));
+        };
+        if used.contains(cam) {
+            return Err(format!(
+                "cut {n}: the camera {cam} is used twice; each cut has another camera"
+            ));
+        }
+        used.push(cam);
+        let shot = one_space(c["shot"].as_str().unwrap_or(""));
+        if shot.is_empty() || shot.chars().count() > 400 {
+            return Err(format!("cut {n}: `shot` must be 1 to 400 characters"));
+        }
+        let script = one_space(c["script"].as_str().unwrap_or(""));
+        if script.chars().count() > 120 {
+            return Err(format!(
+                "cut {n}: `script` is one short line, at most 120 characters"
+            ));
+        }
+        // The camera word goes into the prompt: brief `camera` is a move made on the still, not a framing.
+        let mut scene =
+            json!({"generate": {"prompt": format!("{cam} shot: {shot}"), "still": true}});
+        if script.is_empty() {
+            // A cut with no words shows for its share of the length (`seconds`, no voice).
+            scene["seconds"] = json!((spec.duration / spec.cuts as f64 * 10.0).round() / 10.0);
+        } else {
+            scene["script"] = json!(script);
+        }
+        scenes.push(scene);
+    }
+    let said = scenes
+        .iter()
+        .filter_map(|s| s["script"].as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    // No `duration`: a cut with words takes the time of its words, and one with none its `seconds`.
+    let mut brief = json!({"lang": spec.lang, "style": look, "scenes": scenes});
+    cast_to_brief(&v, list, "cut", &mut brief)?;
+    serde_json::from_value::<crate::brief::Brief>(brief.clone())
+        .map_err(|e| format!("the brief is not valid: {e}"))?;
+    Ok(Built {
+        words: fit::spoken_words(&said, &spec.lang, &spec.engine),
+        scenes: vec![vec![]; spec.cuts],
+        cards: vec![None; spec.cuts],
+        cards_dropped: vec![],
+        facts_used: 0,
+        lacks: vec![],
+        brief,
+    })
+}
+
 fn prompt(topic: &str, spec: &Spec, facts: Option<&[Value]>) -> String {
+    if spec.cuts > 0 {
+        return cuts_prompt(topic, spec);
+    }
+    let text = prompt_text(topic, spec, facts);
+    if spec.shots {
+        text + SHOTS
+    } else {
+        text
+    }
+}
+
+fn prompt_text(topic: &str, spec: &Spec, facts: Option<&[Value]>) -> String {
     let language = match spec.lang.as_str() {
         "en" => "English",
         "ar" => "Arabic",
@@ -350,6 +525,9 @@ const NUMBER_CARDS: [&str; 2] = ["stat", "bars"];
 /// The brief from one answer, or what is wrong with the answer. Only words, fact ids and the kind of a card are
 /// taken from the model.
 fn build(answer: &str, facts: Option<&[Value]>, spec: &Spec) -> Result<Built, String> {
+    if spec.cuts > 0 {
+        return build_cuts(answer, spec);
+    }
     let (lang, duration) = (spec.lang.as_str(), spec.duration);
     let v = text_rows::first_json(answer).ok_or("the answer is not JSON")?;
     let list = v["scenes"]
@@ -389,6 +567,16 @@ fn build(answer: &str, facts: Option<&[Value]>, spec: &Spec) -> Result<Built, St
             ids.push(id.to_string());
         }
         let mut scene = json!({"script": script});
+        if spec.shots {
+            let shot = one_space(s["shot"].as_str().unwrap_or(""));
+            if shot.is_empty() || shot.chars().count() > 400 {
+                return Err(format!(
+                    "scene {}: `shot` must be 1 to 400 characters",
+                    i + 1
+                ));
+            }
+            scene["generate"] = json!({"prompt": shot, "still": true});
+        }
         // A card that cannot be made is left out and named; the script stays.
         let mut kind_made = None;
         if let (Some(kind), Some(facts)) = (s["card"]["kind"].as_str(), facts) {
@@ -433,6 +621,9 @@ fn build(answer: &str, facts: Option<&[Value]>, spec: &Spec) -> Result<Built, St
         .join(" ");
     let words = fit::spoken_words(&said, lang, &spec.engine);
     let mut brief = json!({"lang": lang, "duration": duration, "scenes": scenes});
+    if spec.shots {
+        cast_to_brief(&v, list, "scene", &mut brief)?;
+    }
     // A title card shows the hook, so the hook is not drawn a second time.
     if !hook.is_empty() && !title {
         brief["hook"] = json!(hook);
@@ -612,7 +803,45 @@ fn usable(doc: &Value) -> (Vec<Value>, usize) {
     (good, left_out)
 }
 
+/// The text row for this command, and the voice engine whose rate sets the word target.
+fn row_and_engine(a: &Args, lang: &str) -> Result<(text_rows::TextRow, String), Box<Envelope>> {
+    let row = text_rows::pick("write", a.text_row.as_deref())?;
+    if a.local_only && !row.local() {
+        return Err(Box::new(Envelope::fail(
+            "write",
+            Exit::Usage,
+            format!(
+                "{}: the text row {} is at {}.",
+                crate::plan::LOCAL_ONLY_STOP,
+                row.name,
+                row.host()
+            ),
+            Some(
+                "Use a text row on this machine with --text-row, or run without --local-only."
+                    .into(),
+            ),
+        )));
+    }
+    // The voice that `make` would pick on this machine for this language: its rate sets the word target.
+    let engine = a.tts.clone().unwrap_or_else(|| {
+        crate::voices::choose(lang, None, None, a.local_only).map_or("edge".into(), |v| v.engine)
+    });
+    Ok((row, engine))
+}
+
 pub fn run(a: Args) -> Envelope {
+    if a.from_text.is_some() {
+        return episodes::run(a);
+    }
+    if a.remix.is_some() {
+        return remix::run(a);
+    }
+    if a.documentary.is_some() || a.commentary.is_some() {
+        return narrate::run(a);
+    }
+    if a.posts.is_some() {
+        return posts::run(a);
+    }
     let usage =
         |m: String, fix: &str| Envelope::fail("write", Exit::Usage, m, Some(fix.to_string()));
     let (doc, topic) = match (&a.from, &a.topic) {
@@ -637,8 +866,20 @@ pub fn run(a: Args) -> Envelope {
             "Give the topic in a few words.",
         );
     }
-    let duration = a.duration.unwrap_or(45.0);
-    if !(duration.is_finite() && (10.0..=600.0).contains(&duration)) {
+    let cuts = a.cuts.unwrap_or(0);
+    if a.cuts.is_some() && !(3..=5).contains(&cuts) {
+        return usage(
+            format!("--cuts {cuts}: give 3 to 5 cuts"),
+            "For example --cuts 4.",
+        );
+    }
+    // With --cuts: the length of the cuts together, and a cut with no words gets its share. Default 3 s a cut.
+    let duration = a
+        .duration
+        .unwrap_or(if cuts > 0 { 3.0 * cuts as f64 } else { 45.0 });
+    if !(duration.is_finite() && (10.0..=600.0).contains(&duration))
+        && !(cuts > 0 && a.duration.is_none())
+    {
         return usage(
             "--duration is 10 to 600 seconds".into(),
             "For example --duration 45.",
@@ -681,26 +922,13 @@ pub fn run(a: Args) -> Envelope {
         }
         None => (None, 0),
     };
-    let row = match text_rows::pick("write", a.text_row.as_deref()) {
-        Ok(r) => r,
+    let (row, engine) = match row_and_engine(&a, &lang) {
+        Ok(x) => x,
         Err(env) => return *env,
     };
-    if a.local_only && !row.local() {
-        return usage(
-            format!(
-                "{}: the text row {} is at {}.",
-                crate::plan::LOCAL_ONLY_STOP,
-                row.name,
-                row.host()
-            ),
-            "Use a text row on this machine with --text-row, or run without --local-only.",
-        );
-    }
-    // The voice that `make` would pick on this machine for this language: its rate sets the word target.
-    let engine = a.tts.clone().unwrap_or_else(|| {
-        crate::voices::choose(&lang, None, None, a.local_only).map_or("edge".into(), |v| v.engine)
-    });
-    let spec = Spec::new(&lang, duration, &engine, a.sources_card);
+    let mut spec = Spec::new(&lang, duration, &engine, a.sources_card);
+    spec.shots = a.shots;
+    spec.cuts = cuts;
     let (lo, hi) = spec.range();
     let max_tokens = spec.max_tokens();
     let user = prompt(&topic, &spec, facts.as_deref());
@@ -713,6 +941,9 @@ pub fn run(a: Args) -> Envelope {
     // target and not the size of the work.
     if a.sources_card {
         inputs["sources_card"] = json!(true);
+    }
+    if cuts > 0 {
+        inputs["cuts"] = json!(cuts);
     }
     // A later call carries the fault or the word count of the answer before it: a little longer.
     let in_chars = user.len() + PROMPT_CHARS;
@@ -900,12 +1131,15 @@ pub fn run(a: Args) -> Envelope {
         spec.target,
         fit::words_per_s(&lang, &engine)
     );
-    env.findings.push(if spec.misses(b.words) {
-        json!({"gate": "fit", "status": "warn", "detail": format!("{length}. The model missed the length also when it was asked again with the count"),
-            "fix": "`scriptvox plan --brief <file>` shows what the voice will do with it. Change the script by hand, give another --duration, or run write again with a larger model."})
-    } else {
-        json!({"gate": "fit", "status": "pass", "detail": length})
-    });
+    // `--cuts`: no length rule; a cut with words takes the time of its line, one with none its `seconds`.
+    if cuts == 0 {
+        env.findings.push(if spec.misses(b.words) {
+            json!({"gate": "fit", "status": "warn", "detail": format!("{length}. The model missed the length also when it was asked again with the count"),
+                "fix": "`scriptvox plan --brief <file>` shows what the voice will do with it. Change the script by hand, give another --duration, or run write again with a larger model."})
+        } else {
+            json!({"gate": "fit", "status": "pass", "detail": length})
+        });
+    }
     env.next = vec![format!("scriptvox plan --brief {} --json", out.display())];
     env
 }
@@ -1162,6 +1396,115 @@ mod tests {
             .collect();
         assert!(build(none, Some(&plain), &spec()).unwrap().lacks.is_empty());
         assert!(build(none, None, &spec()).unwrap().lacks.is_empty());
+    }
+
+    /// `--shots`: each scene a generated still from its shot line, the cast as one character; a scene with no shot
+    /// is not valid (asked again).
+    #[test]
+    fn shots_become_generated_stills_and_the_cast_a_character() {
+        let mut spec = Spec::new("en", 20.0, "edge", false);
+        spec.shots = true;
+        assert!(prompt("dhows", &spec, None).contains("\"shot\""));
+        let answer = r#"{"hook": "Dhows", "cast": {"look": "an old sailor with a white beard"}, "scenes": [
+            {"script": "The sailor checks the sail at dawn.", "shot": "the sailor checks a sail, close up, dawn light", "cast_in": true},
+            {"script": "He steers into the open sea.", "shot": "the sailor at the helm, wide shot, open sea", "cast_in": true},
+            {"script": "The sea is calm.", "shot": "an empty calm sea at noon", "cast_in": false}]}"#;
+        let b = build(answer, None, &spec).unwrap();
+        assert_eq!(
+            b.brief["character"]["prompt"],
+            "an old sailor with a white beard"
+        );
+        assert_eq!(
+            b.brief["scenes"][1]["generate"]["prompt"],
+            "the sailor at the helm, wide shot, open sea"
+        );
+        assert_eq!(b.brief["scenes"][0]["generate"]["still"], true);
+        // A scene without the cast does not start from the cast's picture.
+        assert!(b.brief["scenes"][1]["generate"].get("character").is_none());
+        assert_eq!(b.brief["scenes"][2]["generate"]["character"], false);
+        let no_shot = r#"{"hook": "x", "scenes": [{"script": "A line."}]}"#;
+        assert!(build(no_shot, None, &spec).unwrap_err().contains("`shot`"));
+        // Without --shots, nothing of it.
+        assert!(build(answer, None, &Spec::new("en", 20.0, "edge", false))
+            .unwrap()
+            .brief
+            .get("character")
+            .is_none());
+    }
+
+    /// G210 `--cuts`: N stills of one moment, each from another camera, one look as `style`, the cast a character;
+    /// a cut with no line has `seconds`. A wrong count, a camera used twice or not in the list, or no shot: not valid.
+    #[test]
+    fn cuts_are_stills_of_one_moment_from_other_cameras_with_one_look() {
+        let mut spec = Spec::new("en", 12.0, "edge", false);
+        spec.cuts = 3;
+        let p = prompt("a falcon lands on a glove", &spec, None);
+        assert!(
+            p.contains("exactly 3 cuts") && p.contains("wide, medium, close, detail, reverse"),
+            "{p}"
+        );
+        let answer = r#"{"look": "golden hour, warm tones, 35 mm film", "cast": {"look": "a falconer in a white kandura"},
+            "cuts": [
+            {"camera": "wide", "shot": "the falconer on a dune, the falcon comes in", "script": "He waits on the dune.", "cast_in": true},
+            {"camera": "Close", "shot": "the falcon's talons reach the glove", "script": "", "cast_in": false},
+            {"camera": "detail", "shot": "the falconer's eye watches the bird", "script": "Then, calm.", "cast_in": true}]}"#;
+        let b = build(answer, None, &spec).unwrap();
+        let s = &b.brief["scenes"];
+        assert_eq!(b.brief["style"], "golden hour, warm tones, 35 mm film");
+        assert_eq!(
+            b.brief["character"]["prompt"],
+            "a falconer in a white kandura"
+        );
+        assert!(b.brief.get("duration").is_none());
+        assert_eq!(
+            s[0],
+            json!({"script": "He waits on the dune.", "generate": {"prompt": "wide shot: the falconer on a dune, the falcon comes in", "still": true}})
+        );
+        assert_eq!(
+            s[1],
+            json!({"seconds": 4.0, "generate": {"prompt": "close shot: the falcon's talons reach the glove", "still": true, "character": false}})
+        );
+        assert!(p.contains("\"cast_in\""), "{p}");
+        // A cast with a cut that does not say `cast_in`: asked again. No cut with the cast: no character.
+        let no_flag = answer.replace(r#", "cast_in": false"#, "");
+        assert!(build(&no_flag, None, &spec)
+            .unwrap_err()
+            .contains("cut 2: `cast_in`"));
+        let nobody = answer.replace(r#""cast_in": true"#, r#""cast_in": false"#);
+        let nb = build(&nobody, None, &spec).unwrap().brief;
+        assert!(
+            nb.get("character").is_none() && nb["scenes"][1]["generate"].get("character").is_none()
+        );
+        assert!(b.lacks.is_empty() && !spec.misses(b.words));
+        // The brief holds for `make`: a scene with no words has `seconds` and no script.
+        let parsed: crate::brief::Brief = serde_json::from_value(b.brief.clone()).unwrap();
+        assert_eq!(parsed.scenes.unwrap().len(), 3);
+        // Not valid: two cuts, a camera twice, a camera not in the list, no shot, no look.
+        for (bad, why) in [
+            (
+                r#"{"look": "x", "cuts": [{"camera": "wide", "shot": "a"}, {"camera": "close", "shot": "b"}]}"#,
+                "exactly 3",
+            ),
+            (
+                r#"{"look": "x", "cuts": [{"camera": "wide", "shot": "a"}, {"camera": "wide", "shot": "b"}, {"camera": "close", "shot": "c"}]}"#,
+                "used twice",
+            ),
+            (
+                r#"{"look": "x", "cuts": [{"camera": "drone", "shot": "a"}, {"camera": "wide", "shot": "b"}, {"camera": "close", "shot": "c"}]}"#,
+                "`camera` must be one of",
+            ),
+            (
+                r#"{"look": "x", "cuts": [{"camera": "medium", "shot": ""}, {"camera": "wide", "shot": "b"}, {"camera": "close", "shot": "c"}]}"#,
+                "`shot`",
+            ),
+            (
+                r#"{"cuts": [{"camera": "medium", "shot": "a"}, {"camera": "wide", "shot": "b"}, {"camera": "close", "shot": "c"}]}"#,
+                "`look`",
+            ),
+        ] {
+            let e = build(bad, None, &spec).unwrap_err();
+            assert!(e.contains(why), "{why}: {e}");
+        }
     }
 
     #[test]

@@ -1,0 +1,16 @@
+.sp{position:absolute;inset:0}
+.lb{position:absolute;font-weight:800;font-size:5vmin;background:rgba(0,0,0,.7);padding:.8vmin 2vmin;border-radius:1vmin;white-space:nowrap;transform:translate(-50%,0)}
+</style></head><body><div class="sp" id="sp"></div><div class="lb sh" id="lb"></div><script>
+/*BOOT*/
+// A spotlight: the frame goes dark except a soft circle, `r` wide (a fraction of the width), that moves from one of
+// the `points` ([x, y], fractions of the frame) to the next, with the matching entry of `labels` under it.
+const pts = (D.points || [[0.5, 0.4]]).slice(0, 5), labels = D.labels || [], r = Number(D.r ?? 0.22), hold = Number(D.each ?? 1.2);
+onFrame((t) => { const W = innerWidth, H = innerHeight, n = pts.length;
+  const seg = Math.min(Math.floor(t / hold), n - 1), k = seg >= n - 1 ? 0 : ease((t - seg * hold - hold * 0.55) / (hold * 0.45));
+  const p = pts[seg], q = pts[Math.min(seg + 1, n - 1)], x = (p[0] + (q[0] - p[0]) * k) * W, y = (p[1] + (q[1] - p[1]) * k) * H;
+  const R = r * W, dark = 0.78 * ease(t / 0.5);
+  document.getElementById("sp").style.background = `radial-gradient(circle at ${x}px ${y}px, rgba(0,0,0,0) ${R}px, rgba(0,0,0,${dark}) ${R * 1.25}px)`;
+  const lb = document.getElementById("lb"), text = labels[k < 0.5 ? seg : Math.min(seg + 1, n - 1)];
+  lb.textContent = text ?? ""; lb.style.display = text ? "" : "none";
+  Object.assign(lb.style, { left: `${x}px`, top: `${y + R * 1.3}px`, opacity: ease(t / 0.5) * (1 - Math.sin(Math.PI * k)) }); });
+</script></body></html>

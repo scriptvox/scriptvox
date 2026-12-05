@@ -573,7 +573,18 @@ pub fn run(
         .into_iter()
         .flatten()
         .filter_map(|p| p["kind"].as_str())
-        .filter(|k| ["video.gen", "image.gen", "music.gen", "sfx.gen", "lipsync"].contains(k))
+        .filter(|k| {
+            [
+                "video.gen",
+                "image.gen",
+                "music.gen",
+                "sfx.gen",
+                "lipsync",
+                "swap",
+                "motion",
+            ]
+            .contains(k)
+        })
         .collect();
     let ai_content = ai.unwrap_or(!generated.is_empty());
     let notes = notes();

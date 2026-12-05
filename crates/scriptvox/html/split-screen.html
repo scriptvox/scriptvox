@@ -1,0 +1,21 @@
+.h{position:absolute;overflow:hidden;opacity:0}.h img{width:100%;height:100%;object-fit:cover;display:block}
+.lb{position:absolute;font-weight:800;font-size:5vmin;background:rgba(0,0,0,.66);padding:.8vmin 2vmin;border-radius:1vmin;white-space:nowrap;opacity:0}
+.dv{position:absolute;background:var(--accent)}
+</style></head><body><div class="h" id="a"><img id="ia" alt=""></div><div class="h" id="b"><img id="ib" alt=""></div><div class="dv" id="dv"></div><div class="lb sh" id="la"></div><div class="lb sh" id="lb"></div><script>
+/*BOOT*/
+// Two pictures of the project, `first` and `second`, with `first_label` and `second_label`: side by side on a wide frame
+// (the first on the reading side), one over the other on a tall one, above the captions; each slides in from its side.
+document.getElementById("la").textContent = D.first_label || ""; document.getElementById("lb").textContent = D.second_label || "";
+for (const id of ["la", "lb"]) if (!document.getElementById(id).textContent) document.getElementById(id).style.display = "none";
+const load = (id, f) => new Promise((ok, bad) => { const i = document.getElementById(id); i.onload = ok; i.onerror = () => bad(new Error("no picture " + f)); i.src = "/" + String(f || "").replace(/^\/+/, ""); });
+window.scriptvoxReady = Promise.all([load("ia", D.first), load("ib", D.second)]);
+onFrame((t) => { const W = innerWidth, H = innerHeight, tall = H > W, g = Math.round(Math.min(W, H) * 0.012);
+  const first = tall ? [0, 0, W, H * 0.36] : RTL ? [W / 2 + g / 2, 0, W / 2 - g / 2, H] : [0, 0, W / 2 - g / 2, H];
+  const second = tall ? [0, H * 0.36 + g, W, H * 0.36] : RTL ? [0, 0, W / 2 - g / 2, H] : [W / 2 + g / 2, 0, W / 2 - g / 2, H];
+  const put = (id, r, k) => { const from = r[0] + r[2] / 2 < W / 2 || (tall && r[1] === 0) ? -1 : 1;
+    Object.assign(document.getElementById(id).style, { left: `${r[0]}px`, top: `${r[1]}px`, width: `${r[2]}px`, height: `${r[3]}px`, opacity: k > 0 ? 1 : 0, transform: `translateX(${from * (1 - k) * W}px)` }); };
+  put("a", first, ease(t / 0.5)); put("b", second, ease((t - 0.15) / 0.5));
+  const d = ease((t - 0.5) / 0.4); Object.assign(document.getElementById("dv").style, tall ? { left: `${W * (1 - d) / 2}px`, top: `${H * 0.36}px`, width: `${W * d}px`, height: `${g}px` } : { left: `${W / 2 - g / 2}px`, top: `${H * (1 - d) / 2}px`, width: `${g}px`, height: `${H * d}px` });
+  const lab = (id, r) => Object.assign(document.getElementById(id).style, { left: `${r[0] + W * 0.03}px`, top: `${r[1] + H * 0.03}px`, opacity: ease((t - 0.7) / 0.3) });
+  lab("la", first); lab("lb", second); });
+</script></body></html>

@@ -44,6 +44,9 @@ pub struct Voice {
     /// The brief's `say`, for the voice's read of the text.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub say: std::collections::BTreeMap<String, String>,
+    /// The brief's `voice_sample`: an open voice clones it (with a consent record). Never from the voice list.
+    #[serde(skip)]
+    pub sample: Option<std::path::PathBuf>,
 }
 
 /// The consent records: in the config folder, as a voice is used across projects.
@@ -176,8 +179,18 @@ impl Voice {
             return crate::opentts::rows("tts").is_some();
         }
         (self.engine != "kokoro" || crate::provision::kokoro_ready())
+            && (self.engine != crate::mms::ENGINE || crate::mms::ready(&self.id))
             && (self.engine != crate::kokoro_rust::ENGINE || crate::kokoro_rust::ready())
             && (self.key.is_none() || crate::keys::resolve(&self.engine).is_some())
+    }
+
+    /// When this voice is not ready, the one command that makes it ready (None for a missing key: `keys set`).
+    pub fn setup_line(&self) -> Option<String> {
+        if self.available() {
+            return None;
+        }
+        let lang = self.lang.split(',').next().unwrap_or("").trim();
+        engine_cause(&self.engine, lang, None, std::slice::from_ref(self))
     }
 }
 
@@ -186,10 +199,13 @@ struct Registry {
     voice: Vec<Voice>,
 }
 
+/// The registry rows, then one MMS row a language of `registry/mms.toml`.
 pub fn all() -> Vec<Voice> {
-    toml::from_str::<Registry>(REGISTRY)
+    let mut v = toml::from_str::<Registry>(REGISTRY)
         .expect("registry/voices.toml parses")
-        .voice
+        .voice;
+    v.extend(crate::mms::voices());
+    v
 }
 
 /// A NEEDS_INPUT item (PLAN-R1 §2.3 envelope).
@@ -234,7 +250,8 @@ pub fn choose(
     if let Some(v) = prefer_local(usable.iter().copied().filter(|v| v.available())) {
         return Ok(v.clone());
     }
-    if local_only && !fits.is_empty() {
+    // Also when every voice of the language is local and none is installed (the MMS languages): say what to install.
+    if (local_only || fits.iter().all(|v| v.engine == crate::mms::ENGINE)) && !fits.is_empty() {
         let alts = fits
             .iter()
             .filter(|v| v.available())
@@ -246,6 +263,8 @@ pub fn choose(
         let action = if engine == Some(crate::kokoro_rust::ENGINE) {
             "Install the Rust voice once: `scriptvox setup voice-rust` (about 332 MB, no GPL part)."
                 .to_string()
+        } else if fits.iter().any(|v| v.engine == crate::mms::ENGINE) {
+            format!("Install the local voice of '{lang}' once: `scriptvox setup voice-mms --lang {lang}` (about 145 MB for the language, and the plugin's packages once).")
         } else if fits.iter().any(|v| !v.network) {
             "Install the local voice once: `scriptvox setup voice-local` (about 180 MB; includes GPL-3.0 parts in a separate process). Or run without --local-only (Edge is a network option).".to_string()
         } else {
@@ -310,6 +329,9 @@ fn engine_cause(engine: &str, lang: &str, voice: Option<&str>, fits: &[Voice]) -
             "Install the local voice once: `scriptvox setup voice-local` (about 180 MB; includes GPL-3.0 parts in a separate process)."
                 .to_string(),
         ),
+        crate::mms::ENGINE => Some(format!(
+            "Install the local voice of '{lang}' once: `scriptvox setup voice-mms --lang {lang}` (about 145 MB for the language, and the plugin's packages once)."
+        )),
         crate::kokoro_rust::ENGINE => Some(
             "Install the Rust voice once: `scriptvox setup voice-rust` (about 332 MB, no GPL part).".to_string(),
         ),
@@ -353,11 +375,86 @@ pub fn lang_code(name: &str) -> String {
         "indonesian" | "bahasa indonesia" | "indonesia" | "الإندونيسية" | "إندونيسي" => {
             "id".to_string()
         }
-        "hindi" | "हिन्दी" | "الهندية" | "هندي" => "hi".to_string(),
-        "urdu" | "الأردية" | "أردو" => "ur".to_string(),
-        _ => n.to_string(),
+        "hindi" | "हिन्दी" | "हिंदी" | "الهندية" | "هندي" => {
+            "hi".to_string()
+        }
+        "chinese" | "mandarin" | "中文" | "汉语" | "普通话" | "zh-cn" | "الصينية" | "صيني" => {
+            "zh".to_string()
+        }
+        "japanese" | "日本語" | "اليابانية" | "ياباني" => "ja".to_string(),
+        "korean" | "한국어" | "الكورية" | "كوري" => "ko".to_string(),
+        "italian" | "italiano" | "الإيطالية" | "إيطالي" => "it".to_string(),
+        "russian" | "русский" | "الروسية" | "روسي" => "ru".to_string(),
+        "turkish" | "türkçe" | "التركية" | "تركي" => "tr".to_string(),
+        "urdu" | "الأردية" | "أردو" | "اردو" => "ur".to_string(),
+        l => MORE_LANGS
+            .iter()
+            .find(|m| m.1.split('|').any(|name| name == l))
+            .map(|m| m.0)
+            .or_else(|| crate::mms::code_of(l))
+            .map_or_else(|| n.to_string(), str::to_string),
     }
 }
+
+/// The names of the languages of docs/specs/languages-more.md: (code, names in lower case joined by `|`), the English
+/// name first, then the language's own name.
+const MORE_LANGS: &[(&str, &str)] = &[
+    ("af", "afrikaans"),
+    ("am", "amharic|አማርኛ"),
+    ("az", "azerbaijani|azərbaycanca"),
+    ("bg", "bulgarian|български"),
+    ("bn", "bengali|bangla|বাংলা"),
+    ("bs", "bosnian|bosanski"),
+    ("ca", "catalan|català"),
+    ("cs", "czech|čeština"),
+    ("cy", "welsh|cymraeg"),
+    ("da", "danish|dansk"),
+    ("el", "greek|ελληνικά"),
+    ("et", "estonian|eesti"),
+    ("fa", "persian|farsi|فارسی"),
+    ("fi", "finnish|suomi"),
+    ("fil", "filipino|tagalog"),
+    ("ga", "irish|gaeilge"),
+    ("gl", "galician|galego"),
+    ("gu", "gujarati|ગુજરાતી"),
+    ("he", "hebrew|עברית"),
+    ("hr", "croatian|hrvatski"),
+    ("hu", "hungarian|magyar"),
+    ("is", "icelandic|íslenska"),
+    ("jv", "javanese|basa jawa"),
+    ("ka", "georgian|ქართული"),
+    ("kk", "kazakh|қазақша"),
+    ("kn", "kannada|ಕನ್ನಡ"),
+    ("lt", "lithuanian|lietuvių"),
+    ("lv", "latvian|latviešu"),
+    ("mk", "macedonian|македонски"),
+    ("ml", "malayalam|മലയാളം"),
+    ("mn", "mongolian|монгол"),
+    ("mr", "marathi|मराठी"),
+    ("ms", "malay|bahasa melayu"),
+    ("mt", "maltese|malti"),
+    ("nb", "norwegian|norsk|bokmål"),
+    ("ne", "nepali|नेपाली"),
+    ("nl", "dutch|nederlands|flemish"),
+    ("pl", "polish|polski"),
+    ("ps", "pashto|پښتو"),
+    ("ro", "romanian|română"),
+    ("si", "sinhala|sinhalese|සිංහල"),
+    ("sk", "slovak|slovenčina"),
+    ("sl", "slovenian|slovene|slovenščina"),
+    ("so", "somali|soomaali"),
+    ("sq", "albanian|shqip"),
+    ("sr", "serbian|српски"),
+    ("su", "sundanese|basa sunda"),
+    ("sv", "swedish|svenska"),
+    ("sw", "swahili|kiswahili"),
+    ("ta", "tamil|தமிழ்"),
+    ("te", "telugu|తెలుగు"),
+    ("uk", "ukrainian|українська"),
+    ("uz", "uzbek|oʻzbekcha|o'zbekcha"),
+    ("vi", "vietnamese|tiếng việt"),
+    ("zu", "zulu|isizulu"),
+];
 
 /// Alternatives after an engine refused: only engines that speak `lang`, never
 /// an English-only engine for Arabic.
@@ -403,9 +500,99 @@ fn preview_default(lang: &str) -> Option<&'static str> {
         Some("de") => Some("Hallo. So klingt diese Stimme in deinem Video."),
         Some("pt") => Some("Olá. É assim que esta voz vai soar no seu vídeo."),
         Some("id") => Some("Halo. Seperti inilah suara ini akan terdengar di video Anda."),
-        _ => None,
+        Some("zh") => Some("你好。这就是这个声音在你的视频里的样子。"),
+        Some("ja") => Some("こんにちは。この声は動画の中でこのように聞こえます。"),
+        Some("ko") => Some("안녕하세요. 이 목소리는 영상에서 이렇게 들립니다."),
+        Some("it") => Some("Ciao. Ecco come suonerà questa voce nel tuo video."),
+        Some("ru") => Some("Здравствуйте. Так этот голос будет звучать в вашем видео."),
+        Some("tr") => Some("Merhaba. Bu ses videonuzda böyle duyulacak."),
+        Some("hi") => Some("नमस्ते। आपके वीडियो में यह आवाज़ ऐसी सुनाई देगी।"),
+        Some(l) => MORE_SAMPLES.iter().find(|s| s.0 == l).map(|s| s.1),
+        None => None,
     }
 }
+
+/// The first sentence of the rate text of each language of docs/specs/languages-more.md (spoken on Edge 3 Dec 2026):
+/// the preview sentence of those languages, and the test text of their fonts.
+pub const MORE_SAMPLES: &[(&str, &str)] = &[
+    ("af", "Reënwater in die stad moet vinnig wegvloei."),
+    ("am", "በከተማው ውስጥ ያለው የዝናብ ውሃ በፍጥነት መፍሰስ አለበት።"),
+    ("az", "Şəhərdə yağış suyu tez axıb getməlidir."),
+    ("bg", "Дъждовната вода в града трябва да се оттича бързо."),
+    ("bn", "শহরের বৃষ্টির পানি দ্রুত সরে যেতে হবে।"),
+    ("bs", "Kišnica u gradu mora brzo oteći."),
+    (
+        "ca",
+        "L'aigua de pluja de la ciutat ha de marxar ràpidament.",
+    ),
+    ("cs", "Dešťová voda ve městě musí rychle odtéct."),
+    (
+        "cy",
+        "Rhaid i ddŵr glaw yn y ddinas lifo i ffwrdd yn gyflym.",
+    ),
+    ("da", "Regnvand i byen skal hurtigt løbe væk."),
+    (
+        "el",
+        "Το νερό της βροχής στην πόλη πρέπει να φεύγει γρήγορα.",
+    ),
+    ("et", "Vihmavesi peab linnas kiiresti ära voolama."),
+    ("fa", "آب باران در شهر باید زود جاری شود."),
+    ("fi", "Sadeveden täytyy virrata kaupungista nopeasti pois."),
+    (
+        "fil",
+        "Ang tubig-ulan sa lungsod ay dapat mabilis na umagos palayo.",
+    ),
+    (
+        "ga",
+        "Caithfidh uisce báistí sa chathair sileadh ar shiúl go tapa.",
+    ),
+    ("gl", "A auga da choiva na cidade debe marchar axiña."),
+    ("gu", "શહેરમાં વરસાદનું પાણી ઝડપથી વહી જવું જોઈએ."),
+    ("he", "מי הגשם בעיר חייבים לזרום החוצה מהר."),
+    ("hr", "Kišnica u gradu mora brzo otjecati."),
+    ("hu", "Az esővíznek gyorsan el kell folynia a városból."),
+    ("is", "Regnvatn í borginni verður að renna fljótt burt."),
+    ("jv", "Banyu udan ing kutha kudu cepet mili."),
+    ("ka", "ქალაქში წვიმის წყალი სწრაფად უნდა ჩაედინოს."),
+    ("kk", "Қаладағы жаңбыр суы тез ағып кетуі керек."),
+    ("kn", "ನಗರದಲ್ಲಿ ಮಳೆನೀರು ಬೇಗನೆ ಹರಿದು ಹೋಗಬೇಕು."),
+    ("lt", "Lietaus vanduo mieste turi greitai nutekėti."),
+    ("lv", "Lietus ūdenim pilsētā ātri jānotek."),
+    ("mk", "Дождовната вода во градот мора брзо да истече."),
+    ("ml", "നഗരത്തിലെ മഴവെള്ളം വേഗം ഒഴുകിപ്പോകണം."),
+    ("mn", "Хотын борооны ус хурдан урсан гарах ёстой."),
+    ("mr", "शहरातील पावसाचे पाणी लवकर वाहून गेले पाहिजे."),
+    (
+        "ms",
+        "Air hujan di bandar mesti mengalir pergi dengan cepat.",
+    ),
+    ("mt", "L-ilma tax-xita fil-belt irid joħroġ malajr."),
+    ("nb", "Regnvann i byen må renne raskt bort."),
+    ("ne", "सहरको वर्षाको पानी छिटो बगेर जानुपर्छ।"),
+    ("nl", "Regenwater in de stad moet snel wegstromen."),
+    ("pl", "Woda deszczowa w mieście musi szybko spływać."),
+    ("ps", "په ښار کې د باران اوبه باید ژر ووځي."),
+    ("ro", "Apa de ploaie din oraș trebuie să se scurgă repede."),
+    ("si", "නගරයේ වැසි ජලය ඉක්මනින් ගලා යා යුතුය."),
+    ("sk", "Dažďová voda v meste musí rýchlo odtiecť."),
+    ("sl", "Deževnica v mestu mora hitro odteči."),
+    (
+        "so",
+        "Biyaha roobka ee magaalada waa inay si dhakhso ah u qulqulaan.",
+    ),
+    ("sq", "Uji i shiut në qytet duhet të rrjedhë shpejt."),
+    ("sr", "Кишница у граду мора брзо да отече."),
+    ("su", "Cai hujan di kota kudu gancang ngocor."),
+    ("sv", "Regnvatten i staden måste rinna bort snabbt."),
+    ("sw", "Maji ya mvua mjini lazima yatiririke haraka."),
+    ("ta", "நகரத்தில் மழைநீர் விரைவாக வடிந்து செல்ல வேண்டும்."),
+    ("te", "నగరంలో వర్షపు నీరు త్వరగా ప్రవహించి వెళ్ళాలి."),
+    ("uk", "Дощова вода в місті має швидко стікати."),
+    ("ur", "شہر میں بارش کا پانی جلدی بہہ جانا چاہیے۔"),
+    ("uz", "Shahardagi yomg'ir suvi tez oqib ketishi kerak."),
+    ("vi", "Nước mưa trong thành phố phải thoát đi thật nhanh."),
+    ("zu", "Amanzi emvula edolobheni kumele ageleze ngokushesha."),
+];
 
 /// One short audio file of a voice, so a person or an agent hears it before a video (docs/specs/voices-preview.md).
 /// It speaks through `make::synthesize`, so the cache, the worker and the ledger are the ones `make` uses. A paid
@@ -480,7 +667,10 @@ pub fn preview(a: &Preview) -> crate::envelope::Envelope {
                 .trim()
                 .to_string(),
         );
-    let Some(text) = given.or(preview_default(&lang).map(String::from)) else {
+    let Some(text) = given
+        .or(preview_default(&lang).map(String::from))
+        .or_else(|| crate::mms::preview(&lang))
+    else {
         return usage(
             format!("there is no built-in sentence for lang '{lang}'"),
             "Give the words with --text.",

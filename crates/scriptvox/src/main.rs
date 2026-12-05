@@ -50,6 +50,7 @@ fn main() -> ExitCode {
         Ok(cli) => {
             scriptvox::plan::set_approve(cli.approve.clone());
             scriptvox::plan::set_local_only(cli.local_only);
+            scriptvox::brief::set_base(cli.brief_base.clone());
             run(cli, agent)
         }
         // Explicit --help always prints help. A missing subcommand prints help
@@ -83,7 +84,14 @@ fn main() -> ExitCode {
                 None if first.ends_with(':') => format!("{first} {}", named.join(", ")),
                 None => first.to_string(),
             };
-            let command = args.get(1).cloned().unwrap_or_default();
+            // The first word that is a command: a global flag may come first (`--use-system presenter`, agent-first eval 3 Dec night).
+            let command = args
+                .iter()
+                .skip(1)
+                .find(|a| Cli::command().find_subcommand(a.as_str()).is_some())
+                .or(args.get(1))
+                .cloned()
+                .unwrap_or_default();
             Envelope::fail(
                 &command,
                 Exit::Usage,
@@ -95,7 +103,30 @@ fn main() -> ExitCode {
                     {
                         "Run `scriptvox --help` to see the commands.".into()
                     } else {
-                        format!("Run `scriptvox {command} --help` to see its usage.")
+                        // Clap's usage line names the required flags (agent-first eval 5 Dec: `presenter pic.png
+                        // voice.mp3` needs `--audio`, and the fix only said to read the help).
+                        // The command's own usage, down its subcommands (`serve token add`); clap's error line
+                        // would list the flags given too (`--json`).
+                        let mut c = Cli::command();
+                        c.build();
+                        let mut path = vec!["scriptvox".to_string()];
+                        for a in args.iter().skip(1).filter(|a| !a.starts_with('-')) {
+                            // Words before the command are values of global flags (`--approve <id> make`).
+                            match c.find_subcommand(a.as_str()).cloned() {
+                                Some(s) => {
+                                    path.push(a.clone());
+                                    c = s;
+                                }
+                                None if path.len() == 1 => {}
+                                None => break,
+                            }
+                        }
+                        let usage = c.render_usage().to_string();
+                        let usage = usage.trim().trim_start_matches("Usage: ");
+                        format!(
+                            "Its usage: `{usage}`. Run `{} --help` for the options.",
+                            path.join(" ")
+                        )
                     },
                 ),
             )
@@ -122,6 +153,8 @@ fn main() -> ExitCode {
     }
     name_run(&mut env, &args);
     default_next(&mut env);
+    fixes_to_next(&mut env);
+    needs_fix(&mut env);
     env.ask_before_paying();
     emit(&env, json_mode, &Redactor::from_env());
     env.exit.into()
@@ -146,6 +179,70 @@ fn name_run(env: &mut Envelope, args: &[String]) {
     }
 }
 
+/// A run's warn finding whose `fix` names a command (in backticks, starting `scriptvox `): that command goes into
+/// `next`, before the usual steps and after a `scriptvox wait` line, once (2 Dec 2026 eval: a `fit` warn told
+/// `resume --duration 20`, and `next` was empty).
+fn fixes_to_next(env: &mut Envelope) {
+    if !matches!(
+        env.command.as_str(),
+        "make" | "plan" | "resume" | "timeline" | "wait" | "check"
+    ) {
+        return;
+    }
+    let fixes: Vec<String> = env
+        .findings
+        .iter()
+        .filter(|f| f["status"] == "warn")
+        .filter_map(|f| f["fix"].as_str())
+        .flat_map(|fix| fix.split('`').skip(1).step_by(2))
+        // A command with a placeholder (`<run>`) is not runnable as it is.
+        .filter(|c| c.starts_with("scriptvox ") && !c.contains('<'))
+        .map(String::from)
+        .collect();
+    let at = env
+        .next
+        .iter()
+        .take_while(|n| n.starts_with("scriptvox wait "))
+        .count();
+    let mut k = at;
+    for c in fixes {
+        if !env.next.iter().any(|n| n.contains(c.as_str())) {
+            env.next.insert(k, c);
+            k += 1;
+        }
+    }
+}
+
+/// Exit 10 with no `error.fix`: the first `human_action` is the fix, so an agent that reads `error.fix` (as the skill
+/// says) has a line (eval 3 Dec: the voice and music needs had `fix: null`).
+fn needs_fix(env: &mut Envelope) {
+    let action = env
+        .needs_input
+        .first()
+        .and_then(|n| n["human_action"].as_str())
+        .map(String::from);
+    if env.exit != Exit::NeedsInput {
+        return;
+    }
+    // A part to set up and no `next` (agent-first eval 3 Dec night: `depth` and `presenter`): the size first, by dry run.
+    if env.next.is_empty() {
+        let setup = action.as_deref().and_then(|a| {
+            a.split('`')
+                .skip(1)
+                .step_by(2)
+                .find(|s| s.starts_with("scriptvox setup "))
+        });
+        if let Some(s) = setup.filter(|s| !s.contains("--dry-run")) {
+            env.next.push(format!("{s} --dry-run"));
+        }
+    }
+    if let (Some(err), Some(a)) = (env.error.as_mut(), action) {
+        if err.fix.is_none() {
+            err.fix = Some(a);
+        }
+    }
+}
+
 /// The usual next commands when a command left `next` empty, so an agent always has a step (4 Nov 2026 eval:
 /// `next` was empty after plan, wait and edit, though the skill says to read it).
 fn default_next(env: &mut Envelope) {
@@ -165,14 +262,21 @@ fn default_next(env: &mut Envelope) {
             }
             steps
         }
-        ("make" | "resume", Some(id), _) if video.is_none() => {
+        ("timeline" | "captions", None, Some(p)) => {
+            let mut steps = vec!["Nothing ran. Run the same command without --plan to make it.".to_string()];
+            if env.metrics.get("cost_usd").and_then(|c| c.as_f64()).is_some_and(|c| c > 0.0) {
+                steps.push(format!("It costs money: add --approve {p}."));
+            }
+            steps
+        }
+        ("make" | "resume" | "timeline", Some(id), _) if video.is_none() => {
             vec![format!("scriptvox wait {id} --json")]
         }
-        ("make" | "wait" | "resume", Some(id), _) if env.metrics.contains_key("draft") => vec![
+        ("make" | "wait" | "resume" | "timeline", Some(id), _) if env.metrics.contains_key("draft") => vec![
             format!("scriptvox snapshot {id} --sheet 9 --json"),
             format!("When the frames look right: scriptvox resume {id} --final --json"),
         ],
-        ("make" | "wait" | "resume", Some(id), _) => {
+        ("make" | "wait" | "resume" | "timeline", Some(id), _) => {
             let mut steps = vec![format!("scriptvox snapshot {id} --sheet 9 --json")];
             if scriptvox::judge::vision_url().is_some() {
                 steps.push(format!("scriptvox judge {id} --json"));
@@ -188,10 +292,15 @@ fn default_next(env: &mut Envelope) {
         }
         ("check", Some(id), _) => vec![format!("scriptvox snapshot {id} --sheet 9 --json")],
         ("analyze", _, _) => vec![
-            "Read artifacts.shots_image. To copy this style: `scriptvox analyze <video> --like new.json --json`.".into(),
+            "Read artifacts.shots_image. To copy this style: `scriptvox analyze <video> --like new.json --json`; shot by shot: add `--per-shot`; its look and captions: add `--style`.".into(),
             "To change this video: `scriptvox edit <video> ... --json`.".into(),
         ],
         ("batch", _, _) => vec!["For each row's run: `scriptvox snapshot <run_id> --sheet 9 --json`.".into()],
+        // A dry run (eval 3 Dec): the install is the next step, not the demo.
+        ("setup", _, _) if env.extra.contains_key("downloads") && env.extra.contains_key("data_folder")
+            && env.metrics.get("download_bytes").and_then(|b| b.as_u64()).unwrap_or(0) > 0 => vec![
+            "Show the person metrics.download_bytes; after their yes, run the same setup command without --dry-run (over MCP: `yes: true`).".into(),
+        ],
         ("setup", _, _) if env.extra.contains_key("voice_rust") => vec!["scriptvox make --script script.txt --tts kokoro-rust".into()],
         ("setup", _, _) if env.extra.contains_key("voice_local") => vec!["scriptvox make --script script.txt --tts kokoro".into()],
         ("setup", _, _) if env.extra.contains_key("speech_local") || env.extra.contains_key("speech_large") => vec!["scriptvox check <video> --hear".into()],
@@ -201,6 +310,7 @@ fn default_next(env: &mut Envelope) {
         ("demo", _, _) => vec!["Read `scriptvox skills render` or `scriptvox --help`, write a brief, then `scriptvox plan --brief brief.json --json`.".into()],
         ("templates", _, _) => vec!["Run the `command` of the template you pick.".into()],
         ("recipes", _, _) if env.extra.contains_key("recipe") => vec!["Save `recipe.brief` as brief.json and change the words (`recipe.adapt`), then `scriptvox plan --brief brief.json --json`.".into()],
+        ("recipes", _, _) if env.extra.contains_key("motion") => vec!["Put the recipe's `name` in its `field` of the brief (a scene's `\"camera\": \"push_in\"`, `\"transition\": \"zoom\"`), then `scriptvox plan --brief brief.json --json`.".into()],
         ("recipes", _, _) => vec!["Run the `command` of the recipe you pick. The skill scriptvox-genres says which kind fits.".into()],
         ("voices" | "tools" | "providers", _, _) => {
             vec!["Name your pick in a brief, then `scriptvox plan --brief brief.json --json`.".into()]
@@ -208,9 +318,14 @@ fn default_next(env: &mut Envelope) {
         // The list has run ids and no step of its own: one run's events are the usual next look.
         ("status", None, _) => vec!["scriptvox status <run_id> --json for one run's last events.".into()],
         ("explain", _, _) => vec!["scriptvox remake <video> --json makes it again; `scriptvox replay <video> --json` uses the cache only.".into()],
-        ("export", _, _) => vec![
-            "Upload artifacts.video with the platform text in artifacts.metadata (nothing was uploaded).".into(),
-        ],
+        ("export", _, _) => {
+            let mut steps = vec!["Upload artifacts.video with the platform text in artifacts.metadata (nothing was uploaded).".to_string()];
+            // CapCut opens a draft only from its own folder (docs/specs/export-timeline.md); the agent can copy it there.
+            if env.artifacts.contains_key("timeline_capcut") {
+                steps.push("Copy the folder artifacts.timeline_capcut into CapCut's drafts folder (Windows: %LOCALAPPDATA%\\CapCut\\User Data\\Projects\\com.lveditor.draft; macOS: ~/Movies/CapCut/User Data/Projects/com.lveditor.draft), then it shows in CapCut.".into());
+            }
+            steps
+        }
         ("edit", _, _) => video
             .map(|v| {
                 vec![
@@ -223,6 +338,137 @@ fn default_next(env: &mut Envelope) {
     };
 }
 
+/// `--plan` on a command that runs a model on this machine's CPU (agent-first eval 3 Dec night: `--plan upscale` wrote the file, and
+/// `edit-image` or `presenter` would have run for minutes): nothing runs. The plan says the cost (none), the network
+/// (none), the time, whether its part is set up, the output path and the size of the input (only with an FFmpeg that is
+/// there already).
+fn local_plan(cmd: Option<&Cmd>, use_system: bool) -> Option<Envelope> {
+    use scriptvox::cli::FaceCmd;
+    use scriptvox::{depth, edit_image, faces, presenter, upscale_image};
+    let pick = |out: &Option<std::path::PathBuf>, default: &dyn Fn() -> std::path::PathBuf| {
+        Ok(out.clone().unwrap_or_else(default))
+    };
+    let (name, ready, part, time, files, output): (_, _, _, _, Vec<&std::path::PathBuf>, Result<std::path::PathBuf, (String, String)>) = match cmd? {
+        Cmd::Upscale { image, scale, format, out, .. } => ("upscale", upscale_image::ready(), "upscale-image", "with the model: up to about 6 minutes for 1 megapixel in; without it, FFmpeg Lanczos in about a second", vec![image], upscale_image::output(image, out.as_deref(), format.as_deref(), *scale).map(|o| o.0)),
+        Cmd::EditImage { image, mask, angle, out, .. } if angle.as_deref().and_then(edit_image::turn_degrees).is_some() && mask.is_none() => ("edit-image", scriptvox::provision::image_ready() && depth::ready(), "depth", "a depth turn: a few seconds of depth, then about 10 minutes of fill at 512x512 on a CPU", vec![image], pick(out, &|| edit_image::default_out(image, angle.as_deref()))),
+        Cmd::EditImage { image, mask, angle, out, .. } => ("edit-image", scriptvox::provision::image_ready(), "image-local", "about 10 minutes at 512x512 on a CPU", std::iter::once(image).chain(mask).collect(), pick(out, &|| edit_image::default_out(image, angle.as_deref()))),
+        Cmd::Depth { input, out, .. } => ("depth", depth::ready(), "depth", "about 1.6 s a frame (a picture is one frame)", vec![input], pick(out, &depth::default_out)),
+        Cmd::Presenter { picture, audio, out, .. } => ("presenter", presenter::ready(), "presenter", "about 4 s of CPU a frame at 25 fps: a 10 s voice takes about 17 minutes", vec![picture, audio], pick(out, &|| presenter::default_out(picture))),
+        Cmd::Face { action: FaceCmd::Restore { input, out, .. } } => ("face", faces::restore_ready(), "face-restore", "about 2 s a frame (a picture is one frame)", vec![input], pick(out, &|| faces::default_out(input, false))),
+        Cmd::Face { action: FaceCmd::Swap { input, face, out, .. } } => ("face", faces::ready(), "faces", "it grows with the frames (a clip up to 60 s)", vec![input, face], pick(out, &|| faces::default_out(input, true))),
+        _ => return None,
+    };
+    let usage = |m: String, f: String| Some(Envelope::fail(name, Exit::Usage, m, Some(f)));
+    // The inputs are checked as the command checks them first, then whose face it is, by the command's own function.
+    if let Some(f) = files.iter().find(|f| !f.is_file()) {
+        return usage(
+            format!("{} is not a file", f.display()),
+            "Give a path that exists.".into(),
+        );
+    }
+    if let Some(env) = scriptvox::media_gate::refuse(name, &files) {
+        return Some(env);
+    }
+    let consent = match cmd? {
+        Cmd::Presenter {
+            picture,
+            generated,
+            own,
+            consent,
+            ..
+        } => Some(presenter::consent(
+            picture,
+            *generated,
+            *own,
+            consent.as_deref(),
+        )),
+        Cmd::Face {
+            action:
+                FaceCmd::Swap {
+                    face,
+                    generated,
+                    own,
+                    consent,
+                    ..
+                },
+        } => Some(faces::swap_consent(
+            face,
+            *generated,
+            *own,
+            consent.as_deref(),
+        )),
+        _ => None,
+    };
+    let consent = match consent.transpose() {
+        Ok(c) => c,
+        Err(env) => return Some(*env),
+    };
+    let output = match output {
+        Ok(o) => std::path::absolute(&o).unwrap_or(o),
+        Err((m, f)) => return usage(m, f),
+    };
+    // The size of the first input, only with an FFprobe that is there already: a plan never downloads.
+    let size = match scriptvox::engine_ffmpeg::Ffmpeg::locate(use_system, false) {
+        Err(_) => json!(
+            "not checked: no FFmpeg is installed yet (the command checks the size when it runs)"
+        ),
+        Ok(ff) => {
+            let Some((w, h)) = ff.shown_size(files[0]) else {
+                return usage(
+                    format!("{} has no picture size", files[0].display()),
+                    "Give a picture or a clip that opens.".into(),
+                );
+            };
+            let limit = match cmd? {
+                Cmd::Upscale { scale, lanczos, .. } => {
+                    upscale_image::size_check((w, h), *scale, *scale > 1 && !*lanczos && ready)
+                }
+                Cmd::Presenter { picture, .. } => presenter::check_picture(&ff, picture)
+                    .map_err(|e| (e, presenter::PICTURE_FIX.into())),
+                _ => Ok(()),
+            };
+            if let Err((m, f)) = limit {
+                return usage(m, f);
+            }
+            json!({"width": w, "height": h})
+        }
+    };
+    let mut env = Envelope::ok(name)
+        .with("plan", json!({"cost_usd": 0, "network": false, "where": "this machine's CPU", "time": time, "ready": ready, "output": output, "size": size, "consent": consent}));
+    env.metrics.insert("cost_usd".into(), json!(0.0));
+    if let Some(Cmd::EditImage {
+        angle: Some(angle),
+        mask: None,
+        ..
+    }) = cmd
+    {
+        env = env.with("steps", json!(edit_image::angle_steps(angle)));
+    }
+    if !ready && name != "upscale" {
+        // A depth turn needs two parts: each one not set up gets its dry run, in the order the run checks them
+        // (agent-first eval 5 Dec: only depth was named, then the run stopped on image-local).
+        let turn = matches!(cmd, Some(Cmd::EditImage { angle: Some(a), mask: None, .. }) if edit_image::turn_degrees(a).is_some());
+        let parts = if turn {
+            [
+                ("image-local", scriptvox::provision::image_ready()),
+                ("depth", depth::ready()),
+            ]
+            .iter()
+            .filter(|p| !p.1)
+            .map(|p| p.0)
+            .collect()
+        } else {
+            vec![part]
+        };
+        for p in parts {
+            env.next.push(format!("scriptvox setup {p} --dry-run"));
+        }
+    }
+    env.next
+        .push("Nothing ran. Run the same command without --plan.".into());
+    Some(env)
+}
+
 fn run(mut cli: Cli, agent: bool) -> Envelope {
     if cli.version {
         return Envelope::ok("version")
@@ -232,6 +478,11 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 "ffmpeg_pin",
                 json!(scriptvox::provision::pin("ffmpeg").map(|p| p.version)),
             );
+    }
+    if cli.plan {
+        if let Some(env) = local_plan(cli.command.as_ref(), cli.use_system) {
+            return env;
+        }
     }
     // Take the command out, so arms can still borrow the global flags in `cli`.
     match cli.command.take() {
@@ -252,6 +503,9 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                     let alive = scriptvox::supervise::running(project, &id);
                     let state = r["status"].as_str().unwrap_or("").to_string();
                     let mut env = Envelope::ok("status").with("run", r).with("events", json!(events[events.len().saturating_sub(10)..])).with("alive", json!(alive));
+                    if let Some(board) = scriptvox::run::storyboard(&dir) {
+                        env = env.with("storyboard", board);
+                    }
                     if alive || state == "died" {
                         let (stage, idle) = scriptvox::supervise::progress(project, &id);
                         env = env.with("stage", json!(stage)).with("idle_s", json!(idle));
@@ -268,15 +522,20 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 None => Envelope::fail("status", Exit::Usage, format!("no run {id}"), Some("Run `scriptvox status` to see the runs.".into())),
             }
         }
-        Some(Cmd::Generate { model, kind, prompt, audio, video, voice, lang, image, seconds, aspect, out, wait_s, seed, last_image, detach, run_id }) => {
+        Some(Cmd::Generate { model, kind, prompt, audio, lyrics, strength, bpm, video, voice, lang, image, seconds, aspect, out, wait_s, seed, last_image, generated, own, consent, detach, run_id }) => {
             if detach && run_id.is_none() && !cli.plan && !cfg!(windows) {
                 if let Some(env) = detach_generate(cli.approve.as_deref(), cli.idempotency_key.as_deref()) {
                     return env;
                 }
             }
             scriptvox::generate::run(scriptvox::generate::Args {
+            song: (lyrics.is_some() || strength.is_some() || bpm.is_some()).then_some(scriptvox::generate::SongIn { lyrics, strength, bpm }),
             seed,
             last_image,
+            generated,
+            own,
+            consent,
+            test_pattern: false,
             model,
             kind,
             prompt: prompt.unwrap_or_default(),
@@ -303,12 +562,24 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             Ok(()) => std::process::exit(0),
             Err(e) => Envelope::fail("mcp", Exit::Error, format!("mcp: {e}"), Some("Each --read-root and --write-root must be a folder that exists.".into())),
         },
-        Some(Cmd::Export { run, dir, gif, title, tags, format, overlay, timeline, stems, max_mb, soft_subs, cover_prompt, cover_model, check_links }) => { let links = check_links.then(|| run.clone()); let env = scriptvox::export::run(scriptvox::export::Args { run, dir, gif, title, tags, formats: format, overlay, timeline, stems, max_mb, soft_subs, use_system: cli.use_system,
+        Some(Cmd::Export { run, dir, gif, title, tags, format, overlay, timeline, stems, max_mb, soft_subs, cover_prompt, cover_model, check_links, bundle }) => { let links = check_links.then(|| run.clone()); let env = scriptvox::export::run(scriptvox::export::Args { run, dir, gif, title, tags, formats: format, overlay, timeline, stems, max_mb, soft_subs, use_system: cli.use_system, bundle,
             cover: cover_prompt.map(|prompt| scriptvox::export::Cover { prompt, model: cover_model, approve: cli.approve, max_spend: cli.max_spend, plan_only: cli.plan, idempotency_key: cli.idempotency_key }) });
             // R9: behind a flag, because it needs the network.
             match links { Some(run) if env.ok && !cli.plan => scriptvox::research::link_check(env, &run), _ => env } }
-        Some(Cmd::Analyze { input, threshold, transcript, beats, speakers, lang, like, terms }) => scriptvox::analyze::run(scriptvox::analyze::Args {
+        Some(Cmd::Analyze { input, threshold, transcript, beats, speakers, lang, like, shots, per_shot, style, concepts, topic, text_row, terms, song, vocals, loop_out, score }) => {
+            let (json_, use_system, max_spend, local_only) = (cli.json, cli.use_system, cli.max_spend, cli.local_only);
+            let mut env = scriptvox::analyze::run(scriptvox::analyze::Args {
+            shots,
+            per_shot,
+            style,
+            concepts,
+            topic,
+            text_row,
+            max_spend,
+            local_only,
+            plan: cli.plan,
             beats,
+            song: song.then_some(scriptvox::song::Ask { vocals, loop_out, score }),
             input,
             threshold,
             transcript,
@@ -320,9 +591,25 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 Err(e) => return *e,
             },
             use_system: cli.use_system,
-        }),
+        });
+            // `--concepts`: each brief is planned as `scriptvox plan --brief` would, so the list carries its id and cost.
+            if let Some(list) = env.extra.get_mut("concepts").and_then(|c| c.as_array_mut()) {
+                for c in list {
+                    let Some(brief) = c["brief"].as_str().map(std::path::PathBuf::from) else { continue };
+                    let p = run(Cli { json: json_, use_system, approve: None, max_spend, idempotency_key: None, no_embed: false, plan: true, local_only, brief_base: None, version: false,
+                        command: Some(Cmd::Make { topic: None, from_topic: None, script: None, brief: Some(brief), lang: None, tts: None, voice: None, out: None, duration: None, aspect: None, media: None, stock: None, music: None, music_from: None, music_to: None, hook: None, draft: false, until: None, storyboard: false, detach: false, strict: false, run_id: None }) }, agent);
+                    if p.ok {
+                        c["plan_id"] = json!(p.plan_id);
+                        c["cost_usd"] = p.metrics.get("cost_usd").cloned().unwrap_or(json!(0.0));
+                    } else {
+                        c["plan_error"] = json!(p.error.map(|e| e.message));
+                    }
+                }
+            }
+            env
+        }
         Some(Cmd::Judge { target, brief, frames, endpoint, model, min_score }) => judge(target, brief, frames, endpoint, model, min_score, cli.use_system),
-        Some(Cmd::Clips { input, count, min, max, aspect, track, captions, caption_style, lang, plan, terms }) => scriptvox::clips::run(scriptvox::clips::Args {
+        Some(Cmd::Clips { input, count, min, max, aspect, track, captions, caption_style, lang, plan, terms, by }) => scriptvox::clips::run(scriptvox::clips::Args {
             caption_style,
             terms: match load_terms("clips", terms) {
                 Ok(t) => t,
@@ -337,6 +624,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             captions,
             lang,
             plan,
+            vision: by == "vision",
             use_system: cli.use_system,
         }),
         Some(Cmd::Fetch {
@@ -367,8 +655,12 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             out,
             use_system: cli.use_system,
         }),
-        Some(Cmd::Edit { input, cut_silence, cut_still, min_silence, pad, noise_db, reframe, fit, track, crop_text, cut_fillers, subject, keep, keep_words, bleep, bleep_with, bleep_pad, words, clean_voice, captions_file, captions_second, text, broll, zoom, zoom_on_emphasis, cut_retakes, speed, duration, blur, from, to, captions, lang, hook, label, emphasis, music, music_from, music_to, caption_style, music_level, sfx, sfx_level, remove_bars, hold, r#loop, loop_to, deinterlace, tilt, lipsync, logo, accent, background, alpha, enhance, out, terms }) => scriptvox::edit::run(scriptvox::edit::Args {
+        Some(Cmd::Edit { input, cut_silence, cut_still, min_silence, pad, noise_db, reframe, fit, track, crop_text, cut_fillers, subject, keep, keep_words, keep_timeline, bleep, bleep_with, bleep_pad, words, clean_voice, captions_file, captions_second, text, broll, zoom, zoom_on_emphasis, cut_retakes, speed, duration, blur, from, to, captions, lang, hook, label, emphasis, music, music_from, music_to, caption_style, music_level, sfx, sfx_level, remove_bars, hold, r#loop, loop_to, deinterlace, tilt, lipsync, logo, accent, background, alpha, enhance, out, terms, layout, with, speakers, swap_speakers }) => match keep_from_timeline(keep, keep_timeline.as_deref(), &input, cli.use_system) { Err(e) => *e, Ok(keep) => scriptvox::edit::run(scriptvox::edit::Args {
             small: scriptvox::edit_small::Ops { remove_bars, hold, loop_n: r#loop, loop_to, deinterlace, tilt },
+            layout,
+            with,
+            speakers,
+            swap_speakers,
             caption_style,
             music_cut: (music_from, music_to),
             background,
@@ -427,15 +719,28 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             accent,
             out,
             use_system: cli.use_system,
-        }),
+        })},
         Some(Cmd::Demo { out, golden }) => demo(out, golden, cli.use_system),
         Some(Cmd::Worker) => worker(),
-        Some(Cmd::Dub { input, lines, caption_style, lang, tts, voice, base_sound, lipsync, speakers, voices, captions_second, out, terms }) => {
+        Some(Cmd::Dub { input, lines, caption_style, lang, tts, voice, base_sound, lipsync, speakers, voices, captions_second, out, terms, voice_sample, to, from, text_row }) => {
             use scriptvox::dub;
             let terms = match load_terms("dub", terms) {
                 Ok(t) => t,
                 Err(e) => return *e,
             };
+            if let Some(to) = to {
+                if out.as_deref().is_some_and(|o| scriptvox::engine_ffmpeg::same_file(o, &input)) {
+                    return Envelope::fail("dub", Exit::Usage, format!("--out is the input file: {}", input.display()), Some("Give another --out: a dub cannot write over the video it reads.".into()));
+                }
+                if lipsync && (cli.local_only || dub::lipsync_row().is_none()) {
+                    return Envelope::fail("dub", Exit::NeedsInput, "no free lip sync row with a key on this install, or --local-only is on", Some("Drop --lipsync. `scriptvox providers` lists what this install has.".into()));
+                }
+                let (json_, use_system, max_spend, key, no_embed, local_only) = (cli.json, cli.use_system, cli.max_spend, cli.idempotency_key.clone(), cli.no_embed, cli.local_only);
+                let brief = |lines: &std::path::Path| dub::brief(&dub::Brief { input: &input, lines, lang: Some(&to), tts: tts.as_deref(), voice: voice.as_deref(), voices: voices.as_deref(), captions_second: captions_second.as_deref(), caption_style: &caption_style, base_sound: base_sound.as_deref(), voice_sample: voice_sample.as_deref(), local_only, use_system });
+                let make = |brief: std::path::PathBuf, plan: bool, approve: Option<String>| run(Cli { json: json_, use_system, approve, max_spend, idempotency_key: key.clone(), no_embed, plan, local_only, brief_base: None, version: false,
+                    command: Some(Cmd::Make { topic: None, from_topic: None, script: None, brief: Some(brief), lang: None, tts: None, voice: None, out: out.clone(), duration: None, aspect: None, media: None, stock: None, music: None, music_from: None, music_to: None, hook: None, draft: false, until: None, storyboard: false, detach: false, strict: false, run_id: None }) }, agent);
+                return scriptvox::dub_to::run(&scriptvox::dub_to::Args { input: &input, to: &to, from: from.as_deref(), terms: terms.as_ref(), text_row: text_row.as_deref(), speakers, lipsync, plan_only: cli.plan, max_spend, local_only, use_system }, &brief, &make);
+            }
             let Some(lines) = lines else {
                 if !cli.plan {
                     return Envelope::fail("dub", Exit::Usage, "dub needs --plan for the sheet, or --lines to run", Some("Run `scriptvox dub <video> --plan` first.".into()));
@@ -449,7 +754,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 return Envelope::fail("dub", Exit::NeedsInput, "no free lip sync row with a key on this install, or --local-only is on", Some("Drop --lipsync. `scriptvox providers` lists what this install has.".into()));
             }
             let (plan_only, use_system) = (cli.plan, cli.use_system);
-            let brief = dub::brief(&dub::Brief { input: &input, lines: &lines, lang: lang.as_deref(), tts: tts.as_deref(), voice: voice.as_deref(), voices: voices.as_deref(), captions_second: captions_second.as_deref(), caption_style: &caption_style, base_sound: base_sound.as_deref(), local_only: cli.local_only, use_system });
+            let brief = dub::brief(&dub::Brief { input: &input, lines: &lines, lang: lang.as_deref(), tts: tts.as_deref(), voice: voice.as_deref(), voices: voices.as_deref(), captions_second: captions_second.as_deref(), caption_style: &caption_style, base_sound: base_sound.as_deref(), voice_sample: voice_sample.as_deref(), local_only: cli.local_only, use_system });
             let brief = match brief {
                 Ok(b) => b,
                 Err(e) => return *e,
@@ -499,7 +804,8 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 },
                 None => brief,
             };
-            if detach && run_id.is_none() && !cfg!(windows) {
+            // `--plan` only plans, with `--detach` too (before 3 Dec it went to detach_make, which added a second `--plan`).
+            if detach && !cli.plan && run_id.is_none() && !cfg!(windows) {
                 return detach_make(cli.idempotency_key.as_deref(), cli.approve.as_deref(), cli.max_spend);
             }
             // `scriptvox make brief.json`, `scriptvox plan script.txt`: a file named as the topic is what was meant.
@@ -589,6 +895,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 // A recording is the voice: no engine speaks.
                 tts: if b.narration.is_some() { Some("none".into()) } else { tts.or(b.tts) },
                 narration: b.narration.clone(),
+                voice_sample: b.voice_sample.clone(),
                 voice: voice.or(b.voice),
                 local_only: cli.local_only,
                 out,
@@ -621,8 +928,14 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 music_level: b.music_level.clone(),
                 background: b.background.clone(),
                 waveform: b.waveform.unwrap_or(false),
+                motion_blur: b.motion_blur.unwrap_or(false),
+                takes: b.takes.unwrap_or(0),
+                judge_takes: b.judge_takes.unwrap_or(false),
+                parallel: b.parallel.unwrap_or(0),
+                duck: b.duck.clone(),
                 style: b.style.clone(),
                 seed: b.seed,
+                prefer: b.prefer.clone(),
                 character: b.character.clone(),
                 characters: b.characters.clone(),
                 emphasis: b.emphasis.clone(),
@@ -630,11 +943,13 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 media_match: b.media_match.unwrap_or(false),
                 font: b.font.clone(),
                 caption_at: b.caption_at.clone(),
+                captions_file: b.captions_file.clone(),
                 caption_size: b.caption_size.clone(),
                 card_style: b.card_style.clone(),
                 size: b.size,
                 caption_outline: b.caption_outline,
                 caption_box: b.caption_box,
+                caption_case: b.caption_case.clone(),
                 loop_seam: b.r#loop.unwrap_or(false),
                 voice_rate: b.voice_rate,
                 outro: b.outro.clone(),
@@ -660,7 +975,17 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             }
             scriptvox::claims::apply(env, claim)
         }
-        Some(Cmd::Resume { id, brief, patch, duration, final_video, wait, only_scene, .. }) => resume(&id, brief, patch, duration, final_video, wait, only_scene, cli.use_system, cli.approve.clone(), cli.max_spend, cli.plan),
+        Some(Cmd::Resume { id, brief, patch, duration, final_video, wait, only_scene, range, take, .. }) => {
+            let cut = match (only_scene, range.as_deref().map(|r| (r, parse_range(r)))) {
+                (_, Some((r, None))) => Err(Envelope::fail("resume", Exit::Usage, format!("--range {r} is not FROM:TO"), Some("Give seconds of the video, for example --range 2.5:7.".into()))),
+                (_, Some((_, Some((a, b))))) => Ok(Some(Cut::Range(a, b))),
+                (n, None) => Ok(n.map(Cut::Scene)),
+            };
+            match cut {
+                Ok(cut) => resume(&id, brief, patch, duration, final_video, wait, cut, &take, cli.use_system, cli.approve.clone(), cli.max_spend, cli.plan),
+                Err(env) => env,
+            }
+        }
         Some(Cmd::RunRequest { id }) => {
             let path = std::path::Path::new(".scriptvox/runs").join(&id).join("request.json");
             match std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<scriptvox::make::Args>(&s).ok()) {
@@ -704,18 +1029,56 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
         Some(Cmd::Media { action: MediaCmd::Add { dir } }) => media_add(&dir),
         Some(Cmd::Media { action: MediaCmd::Search { query, kind, limit, get } }) => scriptvox::open_search::run(&query, &kind, limit, get),
         Some(Cmd::Media { action: MediaCmd::Music { mood } }) => scriptvox::music_lib::list(mood.as_deref()),
+        Some(Cmd::Depth { input, out, layers }) => {
+            scriptvox::depth::run(scriptvox::depth::Args { input, out, layers, use_system: cli.use_system })
+        }
+        Some(Cmd::Presenter { picture, audio, out, still, generated, own, consent }) => {
+            scriptvox::presenter::run(scriptvox::presenter::Args { picture, audio, out, still, generated, own, consent, use_system: cli.use_system })
+        }
+        Some(Cmd::Face { action: scriptvox::cli::FaceCmd::Swap { input, face, out, generated, own, consent } }) => {
+            scriptvox::faces::swap(scriptvox::faces::Args { input, face, out, generated, own, consent, use_system: cli.use_system })
+        }
         Some(Cmd::Setup { what: Some(w), dry_run, arabic, from, .. }) if w == "speech-local" => {
             if arabic { scriptvox::speech_arabic::setup(dry_run, from.as_deref(), || setup_speech_local(dry_run)) } else { setup_speech_local(dry_run) }
         }
         Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "speech-large" => setup_speech_large(dry_run),
         Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "image-local" => setup_image_local(dry_run),
+        Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "fonts" => scriptvox::template::setup_fonts(dry_run),
+        Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "browser" => {
+            scriptvox::browser::setup(dry_run, scriptvox::provision::pending(false, true).into_iter().filter(|p| p.name == "uv").collect())
+        }
+        Some(Cmd::Upscale { image, scale, format, quality, out, lanczos }) => {
+            scriptvox::upscale_image::run(scriptvox::upscale_image::Args { image, scale, format, quality, out, lanczos, use_system: cli.use_system })
+        }
+        Some(Cmd::EditImage { image, prompt, angle, mask, seed, out }) => {
+            scriptvox::edit_image::run(scriptvox::edit_image::Args { image, prompt: prompt.unwrap_or_default(), angle, mask, seed, out, use_system: cli.use_system })
+        }
+        Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "upscale-image" => {
+            scriptvox::upscale_image::setup(dry_run, scriptvox::provision::pending(false, true).into_iter().filter(|p| p.name == "uv").collect())
+        }
+        Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "depth" => {
+            scriptvox::depth::setup(dry_run, scriptvox::provision::pending(false, true).into_iter().filter(|p| p.name == "uv").collect())
+        }
+        Some(Cmd::Face { action: scriptvox::cli::FaceCmd::Restore { input, out, strength } }) => {
+            scriptvox::faces::restore(scriptvox::faces::RestoreArgs { input, out, strength, use_system: cli.use_system })
+        }
+        Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "face-restore" => {
+            scriptvox::faces::setup_restore(dry_run, scriptvox::provision::pending(false, true).into_iter().filter(|p| p.name == "uv").collect())
+        }
+        Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "presenter" => {
+            scriptvox::presenter::setup(dry_run, scriptvox::provision::pending(false, true).into_iter().filter(|p| p.name == "uv").collect())
+        }
+        Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "faces" => {
+            scriptvox::faces::setup(dry_run, scriptvox::provision::pending(false, true).into_iter().filter(|p| p.name == "uv").collect())
+        }
         Some(Cmd::Setup { what: Some(w), dry_run, client, config, .. }) if w == "mcp" => {
             scriptvox::mcp_setup::run(client.as_deref(), config.as_deref(), dry_run)
         }
         Some(Cmd::Setup { what: Some(w), dry_run, accept_gpl, .. }) if w == "voice-local" => setup_voice_local(dry_run, accept_gpl),
         Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "voice-rust" => setup_voice_rust(dry_run),
+        Some(Cmd::Setup { what: Some(w), dry_run, lang, .. }) if w == "voice-mms" => setup_voice_mms(dry_run, lang.as_deref()),
         Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "fetch" => scriptvox::fetch::setup(dry_run, agent || cli.json || !std::io::stdout().is_terminal()),
-        Some(Cmd::Setup { what: Some(w), .. }) => Envelope::fail("setup", Exit::Usage, format!("unknown setup target {w}"), Some("Use `scriptvox setup`, `scriptvox setup voice-local`, `scriptvox setup voice-rust`, `scriptvox setup speech-local`, `scriptvox setup image-local` or `scriptvox setup fetch`.".into())),
+        Some(Cmd::Setup { what: Some(w), .. }) => Envelope::fail("setup", Exit::Usage, format!("unknown setup target {w}"), Some("Use `scriptvox setup`, `scriptvox setup voice-local`, `scriptvox setup voice-rust`, `scriptvox setup voice-mms --lang <code>`, `scriptvox setup speech-local`, `scriptvox setup image-local`, `scriptvox setup fonts`, `scriptvox setup faces`, `scriptvox setup face-restore`, `scriptvox setup presenter`, `scriptvox setup depth`, `scriptvox setup upscale-image`, `scriptvox setup browser` or `scriptvox setup fetch`.".into())),
         Some(Cmd::Setup { dry_run, .. }) => setup(dry_run, cli.use_system),
         Some(Cmd::Doctor { fix, redact, offline }) => doctor(fix, redact, offline, cli.use_system),
         Some(Cmd::Uninstall { purge }) => {
@@ -730,6 +1093,23 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 Envelope::ok("uninstall").with("would_remove", json!(data)).with("next", json!(["scriptvox uninstall --purge"]))
             }
         }
+        Some(Cmd::Packs { action: scriptvox::cli::PacksCmd::Add { folder } }) => scriptvox::packs::add(&folder),
+        Some(Cmd::Packs { action: scriptvox::cli::PacksCmd::List }) => scriptvox::packs::list(),
+        Some(Cmd::Persona { action }) => {
+            use scriptvox::cli::PersonaCmd as P;
+            match action {
+                P::Add { name, pictures, voice, look, about } => {
+                    scriptvox::persona::add(scriptvox::persona::AddArgs { name, pictures, voice, look, about })
+                }
+                P::List => scriptvox::persona::list(),
+                P::Show { name } => scriptvox::persona::show(&name),
+                P::Remove { name } => scriptvox::persona::remove(&name),
+            }
+        }
+        Some(Cmd::Plugins { action: scriptvox::cli::PluginsCmd::Add { folder } }) => scriptvox::plugins_ext::add(&folder),
+        Some(Cmd::Plugins { action: scriptvox::cli::PluginsCmd::List }) => scriptvox::plugins_ext::list(),
+        Some(Cmd::Plugins { action: scriptvox::cli::PluginsCmd::Remove { name } }) => scriptvox::plugins_ext::remove(&name),
+        Some(Cmd::Plugin { name, input, timeout }) => scriptvox::plugins_ext::run(&name, &input, timeout),
         Some(Cmd::Models { action: scriptvox::cli::ModelsCmd::Scan { folder } }) => models_scan(folder),
         Some(Cmd::Models { action: scriptvox::cli::ModelsCmd::Add { source, name, file, family, kind, dry_run } }) => {
             scriptvox::model_add::add(scriptvox::model_add::Args { source, name, file, family, kind, dry_run })
@@ -760,7 +1140,10 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
         Some(Cmd::Providers { action: None, kind: Some(k), .. }) if !scriptvox::generators::KINDS.iter().any(|x| x.starts_with(k.as_str())) => {
             Envelope::fail("providers", Exit::Usage, format!("no row has the kind '{k}'"), Some(format!("Use one of: {}.", scriptvox::generators::KINDS.join(", "))))
         }
-        Some(Cmd::Providers { action: None, kind, ready, free }) => Envelope::ok("providers").with(
+        Some(Cmd::Providers { action: None, prefer: Some(p), .. }) if !scriptvox::row_score::PREFER.contains(&p.as_str()) => {
+            Envelope::fail("providers", Exit::Usage, format!("prefer is {p}"), Some("Use price, speed or quality.".into()))
+        }
+        Some(Cmd::Providers { action: None, kind, ready, free, rank, prefer }) => Envelope::ok("providers").with(
             "providers",
             json!(scriptvox::http_rows::rows()
                 .iter()
@@ -771,14 +1154,29 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                     "network": true, "cost": "free", "output_terms": r.terms}))
                 .collect::<Vec<_>>()),
         )
-        .with("generators", json!(scriptvox::generators::all().iter().filter(|g| kind.as_deref().is_none_or(|k| g.kind.starts_with(k))).filter(|g| !ready || g.ready()).filter(|g| !free || !g.paid()).map(|g| json!({
+        .with("generators", {
+            let all = scriptvox::generators::all();
+            let rows: Vec<_> = all.iter().filter(|g| kind.as_deref().is_none_or(|k| g.kind.starts_with(k))).filter(|g| !ready || g.ready()).filter(|g| !free || !g.paid()).collect();
+            // `--rank`: best first by `--prefer`, each with its score for a 5 s clip (docs/specs/row-score.md).
+            let ranked: Vec<_> = if rank {
+                {
+                    let mut r = scriptvox::row_score::rank(rows, 5.0, prefer.as_deref().unwrap_or("price"));
+                    // A row that cannot run is never picked by `make`: it comes last. The sort is stable.
+                    r.sort_by_key(|(g, _)| g.why_not().is_some());
+                    r.into_iter().map(|(g, s)| (g, Some(s.json()))).collect()
+                }
+            } else {
+                rows.into_iter().map(|g| (g, None)).collect()
+            };
+            json!(ranked.into_iter().map(|(g, score)| { let mut row = json!({
             "name": g.name, "kind": g.kind, "gateway": g.gateway, "service": g.service(), "key": scriptvox::keys::env_var(&g.key),
             "key_set": g.ready(), "business_use": scriptvox::http_rows::business_use(g.terms.commercial), "runnable": g.why_not().is_none(), "why_not": g.why_not().map(|b| format!("{}. {}", b.why, b.fix)), "modes": g.modes(), "takes_start_picture": (g.kind == "video.gen").then(|| g.i2v.is_some()), "takes_seed": g.takes_seed, "takes_last_frame": g.takes_last_frame, "retired": g.retired, "instead": g.instead,
             "durations_s": g.durations, "aspects": g.aspects, "usd_per_s": g.usd_per_s, "usd_each": g.usd_each, "price_also": g.shape_words(), "price": g.price,
             "price_source": g.price_source, "price_checked": g.price_checked, "output_terms": g.terms,
             "price_age_days": g.price_age_days(),
             "price_stale": g.price_age_days().is_some_and(|a| a > scriptvox::generators::PRICE_STALE_DAYS),
-        })).collect::<Vec<_>>()))
+        }); if let Some(sc) = score { row["score"] = sc; } row }).collect::<Vec<_>>())
+        })
         .with("speech_local", json!({"installed": scriptvox::provision::whisper_ready(), "model": scriptvox::provision::whisper_row_name(), "large_installed": scriptvox::provision::whisper_large_ready(), "arabic": scriptvox::speech_arabic::listing(), "service": scriptvox::generators::local_stt().service()}))
         .with("image_local", json!({"installed": scriptvox::provision::image_ready(), "service": scriptvox::generators::local_image().service()}))
         .with("generator_errors", json!(scriptvox::generators::problems()))
@@ -798,9 +1196,10 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             }
             Envelope::ok("tools").with("tools", json!(tools))
         }
-        Some(Cmd::Check { target, hear, script, lang, budget, platform, strict }) => {
+        Some(Cmd::Check { target, hear, script, lang, budget, platform, strict, plugin }) => {
             let claim = scriptvox::claims::gate_of_run(&target, strict);
-            scriptvox::claims::apply(check(&target, hear, script, lang, budget, platform, cli.use_system), claim)
+            let env = scriptvox::claims::apply(check(&target, hear, script, lang, budget, platform, cli.use_system), claim);
+            if plugin.is_empty() { env } else { scriptvox::plugins_ext::check(env, &target, &plugin) }
         }
         Some(Cmd::Snapshot { target, at, sheet, cards, safe, out }) => snapshot(&target, at, sheet, cards, safe, out, cli.use_system),
         Some(Cmd::Schema { name }) => match scriptvox::brief::schema(&name) {
@@ -828,15 +1227,43 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 (Err(e), _) | (_, Err(e)) => Envelope::fail("init", Exit::Error, e, None),
             }
         }
-        Some(Cmd::Connect { name, url, key_name, models, workflow, spec, maps, dry_run, text, usd_in, usd_out }) => {
-            scriptvox::connect::run(scriptvox::connect::Args { name, url, key_name, models, workflow, spec, maps, dry_run, text, usd_in, usd_out })
+        Some(Cmd::Connect { name, url, key_name, models, workflow, spec, maps, dry_run, text, usd_in, usd_out, no_think }) => {
+            scriptvox::connect::run(scriptvox::connect::Args { name, url, key_name, models, workflow, spec, maps, dry_run, text, usd_in, usd_out, no_think })
         }
         Some(Cmd::Publish { action }) => scriptvox::publish::run(action, agent, cli.plan),
         Some(Cmd::Research { topic, lang, depth, out, urls, text_row, pages_only }) => scriptvox::research::run(scriptvox::research::Args {
             topic, lang, depth, out, urls, text_row, pages_only, plan_only: cli.plan, max_spend: cli.max_spend, local_only: cli.local_only,
         }),
-        Some(Cmd::Write { from, topic, duration, lang, out, text_row, tts, sources_card }) => scriptvox::write::run(scriptvox::write::Args {
-            from, topic, duration, lang, out, text_row, tts, sources_card, plan_only: cli.plan, max_spend: cli.max_spend, local_only: cli.local_only,
+        Some(Cmd::Lyrics { about, check, mood, lang, style, out, gulf_g, text_row }) => scriptvox::lyrics::run(scriptvox::lyrics::Args {
+            about, check, mood, lang, style, out, gulf_g, text_row, plan_only: cli.plan, max_spend: cli.max_spend,
+        }),
+        Some(Cmd::Serve { port, projects, token }) => match token {
+            Some(scriptvox::cli::ServeToken::Token { action }) => scriptvox::serve::token_cmd(action),
+            None => scriptvox::serve::run(port, &projects),
+        },
+        Some(Cmd::Timeline { run, order, trim, seconds, text, media, remove, prompt, take, wait, keep_pace }) => {
+            let e = scriptvox::timeline_edit::Edits { order, trim, seconds, text, media, remove, prompt };
+            timeline(&run, &e, &take, wait, keep_pace, cli.use_system, cli.approve.clone(), cli.max_spend, cli.plan)
+        }
+        Some(Cmd::Captions { run, text, time, split, merge, remove, wait }) => {
+            let e = scriptvox::caption_edit::Edits { text, time, split, merge, remove };
+            captions(&run, &e, wait, cli.use_system, cli.approve.clone(), cli.max_spend, cli.plan)
+        }
+        Some(Cmd::Review { out, limit, edit, projects, live }) => {
+            if !projects.is_empty() { scriptvox::review::projects(&projects, out, limit, edit) } else if live { scriptvox::review::live(out, limit, edit) } else { scriptvox::review::run(out, limit, edit) }
+        }
+        Some(Cmd::Browse { url, find, links, shot, also }) => scriptvox::browse::run(scriptvox::browse::Args { url, find, links, shot, also }),
+        Some(Cmd::Capture { url, out, size, scroll, also }) => scriptvox::capture::run(scriptvox::capture::Args {
+            url, out, size, also, scroll, use_system: cli.use_system,
+        }),
+        Some(Cmd::Translate { file, to, from, terms, out, text_row, reflect }) => match load_terms("translate", terms) {
+            Ok(terms) => scriptvox::translate::run(scriptvox::translate::Args {
+                file, to, from, terms, out, text_row, reflect, plan_only: cli.plan, max_spend: cli.max_spend, local_only: cli.local_only,
+            }),
+            Err(e) => *e,
+        },
+        Some(Cmd::Write { from, topic, duration, lang, out, text_row, tts, sources_card, shots, cuts, from_text, episodes, remix, lines, documentary, commentary, posts }) => scriptvox::write::run(scriptvox::write::Args {
+            from, topic, duration, lang, out, text_row, tts, sources_card, shots, cuts, from_text, episodes, remix, lines, documentary, commentary, posts, plan_only: cli.plan, max_spend: cli.max_spend, local_only: cli.local_only,
         }),
         Some(Cmd::Licenses { full }) => {
             let mut env = Envelope::ok("licenses")
@@ -851,6 +1278,13 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             env
         }
         Some(Cmd::Report { run, out }) => scriptvox::report::run(scriptvox::report::Args { run, out, use_system: cli.use_system }),
+        Some(Cmd::Rank { action: None, kind }) => scriptvox::rank::list(kind.as_deref()),
+        Some(Cmd::Rank { action: Some(scriptvox::cli::RankCmd::Duel { a, b, text, lang }), .. }) => scriptvox::rank::duel(&scriptvox::rank::Duel {
+            a: &a, b: &b, text: &text, lang: lang.as_deref(), approve: cli.approve.as_deref(), max_spend: cli.max_spend, plan_only: cli.plan, local_only: cli.local_only, use_system: cli.use_system,
+        }),
+        Some(Cmd::Rank { action: Some(scriptvox::cli::RankCmd::Pick { r#match, winner, why, by, a, b, prompt }), .. }) => scriptvox::rank::pick(&scriptvox::rank::Pick {
+            id: r#match.as_deref(), a: a.as_deref(), b: b.as_deref(), prompt: prompt.as_deref(), winner: &winner, why: &why, by: &by,
+        }),
         Some(Cmd::Bench) => {
             let ff = match scriptvox::engine_ffmpeg::Ffmpeg::locate(cli.use_system, true) {
                 Ok(f) => f,
@@ -868,8 +1302,9 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 Err(e) => Envelope::fail("bench", Exit::Error, e, None),
             }
         }
-        Some(Cmd::Recipes { action: None }) => Envelope::ok("recipes").with("recipes", scriptvox::recipes::list()),
-        Some(Cmd::Recipes { action: Some(scriptvox::cli::RecipesCmd::Show { name }) }) => match scriptvox::recipes::show(&name) {
+        Some(Cmd::Recipes { motion: true, action: None }) => Envelope::ok("recipes").with("motion", scriptvox::motion::list()),
+        Some(Cmd::Recipes { action: None, .. }) => Envelope::ok("recipes").with("recipes", scriptvox::recipes::list()),
+        Some(Cmd::Recipes { action: Some(scriptvox::cli::RecipesCmd::Show { name }), .. }) => match scriptvox::recipes::show(&name) {
             Ok(r) => Envelope::ok("recipes").with("recipe", r),
             Err(e) => Envelope::fail("recipes", Exit::Usage, e, Some("Run `scriptvox recipes --json` and take a `name` from the list.".into())),
         },
@@ -915,6 +1350,11 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                     let mut j = json!(v);
                     j["service"] = json!(v.service());
                     j["business_use"] = json!(scriptvox::http_rows::business_use(Some(v.commercial)));
+                    // An agent picks from the voices that speak now; a row that is not ready says what to run.
+                    j["ready"] = json!(v.available());
+                    if let Some(fix) = v.setup_line() {
+                        j["setup"] = json!(fix);
+                    }
                     j
                 })
                 .collect();
@@ -974,8 +1414,12 @@ fn demo(out: Option<std::path::PathBuf>, golden: bool, use_system: bool) -> Enve
 
 fn worker() -> Envelope {
     use scriptvox::{provision, rpc};
+    // Built through prepare_worker like every other start, so its env has the stamp (docs/specs/worker-half-built.md).
     let started = provision::worker_dir()
-        .and_then(|d| provision::worker_command(&d))
+        .and_then(|d| {
+            provision::prepare_worker(&d, &|m| eprintln!("scriptvox: {m}"))?;
+            provision::worker_command(&d)
+        })
         .map_err(|e| rpc::RpcError {
             code: rpc::WORKER_CRASHED,
             message: e,
@@ -1098,7 +1542,18 @@ fn detach_make(key: Option<&str>, approve: Option<&str>, max_spend: Option<f64>)
             v["error"]["fix"].as_str().map(String::from),
         );
     }
-    detach_start("make", &v, key, None, approve, max_spend)
+    // A storyboard's run id is the one its foreground run takes (`make::storyboard`), so a finished one answers again.
+    let board = v["stages"]
+        .as_array()
+        .is_some_and(|s| s.iter().any(|x| x["stage"] == "storyboard"));
+    detach_start(
+        "make",
+        &v,
+        key,
+        board.then_some("storyboard"),
+        approve,
+        max_spend,
+    )
 }
 
 /// The shared part of `make --detach` and `remake --detach`, after the plan `v` passed its checks: name the run, answer
@@ -1589,6 +2044,14 @@ fn check(
             )
         }
     };
+    if let Some(label) = scriptvox::faces::label_of(&ff, &video) {
+        findings.push(scriptvox::gates::Finding {
+            gate: "face_changed",
+            status: "warn",
+            detail: label,
+            fix: None,
+        });
+    }
     if hear {
         // The script: the given file, else the run's own (its script, or its scenes' scripts in order).
         let req: serde_json::Value = std::fs::read_to_string(
@@ -1635,9 +2098,11 @@ fn check(
         let say: std::collections::BTreeMap<String, String> =
             serde_json::from_value(req["say"].clone()).unwrap_or_default();
         match scriptvox::analyze::transcribe(&ff, &video, lang.as_deref(), total) {
-            Ok((doc, _)) => findings.push(scriptvox::gates::words_heard(
+            Ok((doc, _)) => findings.push(scriptvox::gates::words_heard_by(
                 &scriptvox::say::apply(&text, &say),
-                doc["text"].as_str().unwrap_or(""),
+                &doc,
+                lang.as_deref()
+                    .unwrap_or_else(|| scriptvox::make::detect_lang(&text)),
             )),
             Err(mut env) => {
                 env.command = "check".into();
@@ -1649,6 +2114,58 @@ fn check(
         row.as_ref()
             .and_then(|p| scriptvox::platforms::check(&ff, &video, p)),
     );
+    // Gate `cloned_voice`: a run whose voice is a clone of a sample says so again.
+    if let Some(s) = std::fs::read_to_string(
+        std::path::Path::new(".scriptvox/runs")
+            .join(target)
+            .join("request.json"),
+    )
+    .ok()
+    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    .and_then(|r| r["voice_sample"].as_str().map(std::path::PathBuf::from))
+    {
+        findings.push(scriptvox::gates::cloned_voice(&s));
+    }
+    // Gate `card_shown`: each card of the run stays drawn until its end in cards.json.
+    {
+        let dir = std::path::Path::new(".scriptvox/runs").join(target);
+        let read = |n: &str| std::fs::read_to_string(dir.join(n)).unwrap_or_default();
+        if let Ok(cards) = serde_json::from_str::<serde_json::Value>(&read("cards.json")) {
+            let ass = read("captions.ass") + "\n" + &read("behind.ass");
+            findings.extend(scriptvox::gates::card_shown(&cards, &ass));
+        }
+    }
+    // Gate `face_text`: a run's text against the faces in its picture, when the faces part is set up.
+    if scriptvox::faces::ready() {
+        let dir = std::path::Path::new(".scriptvox/runs").join(target);
+        let ass = ["captions.ass", "behind.ass"]
+            .map(|n| std::fs::read_to_string(dir.join(n)).unwrap_or_default())
+            .join("\n");
+        if let (Some(size), false) = (ff.shown_size(&video), ass.trim().is_empty()) {
+            if let Ok(faces) = scriptvox::faces::detect(&ff, &video, size) {
+                findings.push(scriptvox::gates::face_text(
+                    &scriptvox::gates::text_boxes(&ass, size),
+                    &faces,
+                ));
+            }
+        }
+    }
+    // Gate `safe_area`: a run's text against the zones the platform's own screen covers. A plain file has no text layer.
+    if let (Some(p), Some(size)) = (row.as_ref(), ff.shown_size(&video)) {
+        if let Some(safe) = p.safe {
+            let dir = std::path::Path::new(".scriptvox/runs").join(target);
+            let ass = ["captions.ass", "behind.ass"]
+                .map(|n| std::fs::read_to_string(dir.join(n)).unwrap_or_default())
+                .join("\n");
+            findings.extend(scriptvox::gates::safe_area(
+                &ass,
+                size,
+                &[],
+                &safe,
+                &p.label,
+            ));
+        }
+    }
     let mut env = gate_envelope("check", findings);
     run_metrics(&mut env, target);
     if let Some(db) = scriptvox::edit::noise_floor(&ff, &video) {
@@ -1940,25 +2457,45 @@ fn snapshot(
     }
 }
 
-/// One scene of a made video as its own MP4, next to it. The times are the ones `make` placed the scene at.
-fn cut_scene(run: &str, video: &std::path::Path, n: usize, use_system: bool) -> Envelope {
+/// What `resume --only-scene` or `--range` cuts from a made video.
+#[derive(Clone, Copy)]
+enum Cut {
+    Scene(usize),
+    Range(f64, f64),
+}
+
+/// `--range 2.5:7` as seconds. None when it is not two numbers.
+fn parse_range(t: &str) -> Option<(f64, f64)> {
+    let (a, b) = t.split_once(':')?;
+    let (a, b) = (a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?);
+    (a.is_finite() && b.is_finite()).then_some((a, b))
+}
+
+/// One scene, or one stretch in seconds, of a made video as its own MP4, next to it. Scene times are the ones
+/// `make` placed the scene at. Re-encoded, so the cut is frame-exact.
+fn cut_scene(run: &str, video: &std::path::Path, cut: Cut, use_system: bool) -> Envelope {
     let usage =
         |msg: String, fix: &str| Envelope::fail("resume", Exit::Usage, msg, Some(fix.to_string()));
-    let starts: Option<Vec<f64>> = std::fs::read_to_string(
-        std::path::Path::new(".scriptvox/runs")
-            .join(run)
-            .join("scenes.json"),
-    )
-    .ok()
-    .and_then(|t| serde_json::from_str(&t).ok());
-    let Some(starts) = starts else {
-        return usage(format!("{run} has no scene times"), "Use a run made from `scenes`. A run made before this option needs one full `scriptvox resume` first.");
+    let starts: Option<Vec<f64>> = match cut {
+        Cut::Scene(_) => std::fs::read_to_string(
+            std::path::Path::new(".scriptvox/runs")
+                .join(run)
+                .join("scenes.json"),
+        )
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok()),
+        Cut::Range(..) => Some(vec![]),
     };
-    if n == 0 || n > starts.len() {
-        return usage(
-            format!("{run} has {} scenes, not scene {n}", starts.len()),
-            "Scenes count from 1.",
-        );
+    let Some(starts) = starts else {
+        return usage(format!("{run} has no scene times"), "Use a run made from `scenes`, or `--range FROM:TO` in seconds. A run made before this option needs one full `scriptvox resume` first.");
+    };
+    if let Cut::Scene(n) = cut {
+        if n == 0 || n > starts.len() {
+            return usage(
+                format!("{run} has {} scenes, not scene {n}", starts.len()),
+                "Scenes count from 1.",
+            );
+        }
     }
     let ff = match scriptvox::engine_ffmpeg::Ffmpeg::locate(use_system, true) {
         Ok(f) => f,
@@ -1972,14 +2509,29 @@ fn cut_scene(run: &str, video: &std::path::Path, n: usize, use_system: bool) -> 
         Ok(t) => t,
         Err(e) => return Envelope::fail("resume", Exit::Error, e, None),
     };
-    // The opening before the first word belongs to scene 1.
-    let start = if n == 1 { 0.0 } else { starts[n - 1] };
-    let end = starts.get(n).copied().unwrap_or(total).min(total);
+    let (start, end, tag) = match cut {
+        // The opening before the first word belongs to scene 1.
+        Cut::Scene(n) => (
+            if n == 1 { 0.0 } else { starts[n - 1] },
+            starts.get(n).copied().unwrap_or(total).min(total),
+            format!("scene{n}"),
+        ),
+        Cut::Range(a, b) => {
+            // ponytail: 0.05 s of slack at the end, so `--range 0:<duration as shown>` is not refused for rounding.
+            if a < 0.0 || b <= a || b > total + 0.05 {
+                return usage(
+                    format!("range {a}:{b} is not inside the video (0 to {total:.2} s)"),
+                    "Give --range FROM:TO in seconds, FROM before TO, both inside the video.",
+                );
+            }
+            (a, b.min(total), format!("range{a}-{b}"))
+        }
+    };
     if end <= start {
         return Envelope::fail(
             "resume",
             Exit::Error,
-            format!("scene {n} has no time in the video ({start:.2} to {end:.2} s)"),
+            format!("{tag} has no time in the video ({start:.2} to {end:.2} s)"),
             None,
         );
     }
@@ -1987,7 +2539,7 @@ fn cut_scene(run: &str, video: &std::path::Path, n: usize, use_system: bool) -> 
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let out = video.with_file_name(format!("{stem}.scene{n}.mp4"));
+    let out = video.with_file_name(format!("{stem}.{tag}.mp4"));
     let mut args: Vec<String> = [
         "-ss".to_string(),
         format!("{start:.3}"),
@@ -2006,7 +2558,10 @@ fn cut_scene(run: &str, video: &std::path::Path, n: usize, use_system: bool) -> 
     if let Err(e) = ff.run(std::path::Path::new("."), &args, None) {
         return Envelope::fail("resume", Exit::Error, e, None);
     }
-    let mut env = Envelope::ok("resume").with("scene", json!(n));
+    let mut env = match cut {
+        Cut::Scene(n) => Envelope::ok("resume").with("scene", json!(n)),
+        Cut::Range(..) => Envelope::ok("resume"),
+    };
     env.run_id = Some(run.to_string());
     env.artifacts.insert("video".into(), json!(out));
     for (k, v) in [
@@ -2020,6 +2575,215 @@ fn cut_scene(run: &str, video: &std::path::Path, n: usize, use_system: bool) -> 
     env
 }
 
+/// `timeline <run>`: its scenes, or the edits made again through `resume` (one code path with `serve`).
+#[allow(clippy::too_many_arguments)]
+fn timeline(
+    run: &str,
+    e: &scriptvox::timeline_edit::Edits,
+    take: &[String],
+    wait: bool,
+    keep_pace: bool,
+    use_system: bool,
+    approve: Option<String>,
+    max_spend: Option<f64>,
+    plan_only: bool,
+) -> Envelope {
+    let here = std::path::Path::new(".");
+    // Each error has its own fix (agent-first eval 3 Dec night).
+    let usage = |(m, fix): scriptvox::timeline_edit::Fail| {
+        Envelope::fail("timeline", Exit::Usage, m, Some(fix.replace("<run>", run)))
+    };
+    if e.is_empty() && take.is_empty() {
+        return match scriptvox::timeline_edit::show(here, run) {
+            Ok(v) => {
+                let mut env = Envelope::ok("timeline");
+                env.run_id = Some(run.to_string());
+                if let Some(o) = v.as_object() {
+                    for (k, x) in o {
+                        env.extra.insert(k.clone(), x.clone());
+                    }
+                }
+                // Steps that fit this run (agent-first eval 3 Dec night: `--order 2,1` was offered for a run with no scenes, and
+                // `--trim` for a scene that shows a picture; both are exit 2).
+                let n = v["scenes"].as_array().map_or(0, Vec::len);
+                env.next = if n == 0 {
+                    vec![format!("This run has no scenes: write its brief with `scenes`, then `scriptvox resume {run} --brief <file> --json`. Its captions: `scriptvox captions {run} --json`.")]
+                } else {
+                    let mut steps = vec![format!(
+                        "scriptvox timeline {run} --text 1=\"New words\" --json"
+                    )];
+                    if n > 1 {
+                        let order: Vec<String> = std::iter::once(n)
+                            .chain(1..n)
+                            .map(|k| k.to_string())
+                            .collect();
+                        steps.insert(
+                            0,
+                            format!(
+                                "scriptvox timeline {run} --order {} --json",
+                                order.join(",")
+                            ),
+                        );
+                    }
+                    steps
+                };
+                env
+            }
+            Err(m) => usage(m),
+        };
+    }
+    // New words of another word count are fitted to the run's `duration` again, as `resume --duration` (2 Dec 2026
+    // eval: a text edit kept the parent's pace and a 20 s video came out 22 s). `--keep-pace` keeps the pace.
+    let mut fit_to = None;
+    let brief = if e.is_empty() {
+        None
+    } else {
+        let req = match scriptvox::timeline_edit::request(here, run) {
+            Ok(r) => r,
+            Err(m) => return usage(m),
+        };
+        let b = match scriptvox::timeline_edit::apply(here, &req, e) {
+            Ok(b) => b,
+            Err(m) => return usage(m),
+        };
+        let words = |v: &serde_json::Value| -> usize {
+            v["scenes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| {
+                    s["script"]
+                        .as_str()
+                        .unwrap_or("")
+                        .split_whitespace()
+                        .count()
+                })
+                .sum()
+        };
+        if !keep_pace
+            && !e.text.is_empty()
+            && words(&b) != words(&scriptvox::review::brief_of(&req))
+        {
+            // A child that kept a pace has no `duration` of its own: the one its pace was fitted to is the run's.
+            fit_to = req["duration"]
+                .as_f64()
+                .or(req["pace"]["duration"].as_f64());
+        }
+        let path = scriptvox::timeline_edit::brief_path(here);
+        if let Err(err) =
+            std::fs::write(&path, serde_json::to_string_pretty(&b).unwrap_or_default())
+        {
+            return Envelope::fail(
+                "timeline",
+                Exit::Error,
+                format!("{}: {err}", path.display()),
+                None,
+            );
+        }
+        Some(path)
+    };
+    let mut env = resume(
+        run, brief, None, fit_to, false, wait, None, take, use_system, approve, max_spend,
+        plan_only,
+    );
+    env.command = "timeline".into();
+    env
+}
+
+/// `captions <run>`: its cues, or the edited cues burned in by making the run again through `resume` with brief
+/// `captions_file` (one code path with `serve`). The run's video has its captions burned in, so `edit --captions-file`
+/// on it would show both.
+fn captions(
+    run: &str,
+    e: &scriptvox::caption_edit::Edits,
+    wait: bool,
+    use_system: bool,
+    approve: Option<String>,
+    max_spend: Option<f64>,
+    plan_only: bool,
+) -> Envelope {
+    use scriptvox::caption_edit as ce;
+    let here = std::path::Path::new(".");
+    let usage = |m: String| {
+        Envelope::fail(
+            "captions",
+            Exit::Usage,
+            m,
+            Some("`scriptvox captions <run> --json` shows the cues and their numbers.".into()),
+        )
+    };
+    let cues = match ce::of_run(here, run) {
+        Ok(c) => c,
+        Err(m) => return usage(m),
+    };
+    if e.is_empty() {
+        let mut env = Envelope::ok("captions");
+        env.run_id = Some(run.to_string());
+        env.extra.insert("run".into(), json!(run));
+        env.extra.insert("cues".into(), ce::show(&cues));
+        env.next = vec![
+            format!("scriptvox captions {run} --text 1=\"New words\" --json"),
+            format!("scriptvox captions {run} --time 1=0.2:1.8 --json"),
+        ];
+        return env;
+    }
+    let edited = match ce::apply(&cues, e) {
+        Ok(c) => c,
+        Err(m) => return usage(m),
+    };
+    let req = match scriptvox::timeline_edit::request(here, run) {
+        Ok(r) => r,
+        Err((m, _)) => return usage(m),
+    };
+    let spoken: Vec<scriptvox::captions::Word> = std::fs::read_to_string(
+        std::path::Path::new(".scriptvox/runs")
+            .join(run)
+            .join("words.json"),
+    )
+    .ok()
+    .and_then(|t| serde_json::from_str(&t).ok())
+    .unwrap_or_default();
+    let out = std::path::Path::new("scriptvox-out");
+    let srt = out.join(format!("{run}-captions.srt"));
+    let cue_file = out.join(format!("{run}-captions.json"));
+    let mut brief = scriptvox::review::brief_of(&req);
+    brief["captions_file"] = json!(cue_file);
+    let brief_file = std::path::PathBuf::from("scriptvox-captions.json");
+    let written = std::fs::create_dir_all(out)
+        .and_then(|_| std::fs::write(&srt, ce::to_srt(&edited)))
+        .and_then(|_| std::fs::write(&cue_file, ce::to_file(&edited, &spoken).to_string()))
+        .and_then(|_| {
+            std::fs::write(
+                &brief_file,
+                serde_json::to_string_pretty(&brief).unwrap_or_default(),
+            )
+        });
+    if let Err(err) = written {
+        return Envelope::fail("captions", Exit::Error, err.to_string(), None);
+    }
+    let mut env = resume(
+        run,
+        Some(brief_file),
+        None,
+        None,
+        false,
+        wait,
+        None,
+        &[],
+        use_system,
+        approve,
+        max_spend,
+        plan_only,
+    );
+    env.command = "captions".into();
+    env.extra.insert(
+        "captions_srt".into(),
+        json!(std::path::absolute(&srt).unwrap_or(srt)),
+    );
+    env.extra.insert("cues".into(), ce::show(&edited));
+    env
+}
+
 /// `resume <run> --brief f`: a child run `<run>.N` from the parent's request,
 /// with the brief's fields and new flags on top. Detached unless `--wait`.
 #[allow(clippy::too_many_arguments)]
@@ -2030,7 +2794,8 @@ fn resume(
     duration: Option<f64>,
     final_video: bool,
     wait: bool,
-    only_scene: Option<usize>,
+    only_scene: Option<Cut>,
+    take: &[String],
     use_system: bool,
     approve: Option<String>,
     max_spend: Option<f64>,
@@ -2052,15 +2817,21 @@ fn resume(
         );
     }
     // Nothing changes: no plan, no provider, no new run. The scene comes from the video the run already has.
-    if let (Some(n), false) = (
+    if let (Some(c), false) = (
         only_scene,
-        brief.is_some() || patch.is_some() || duration.is_some() || final_video,
+        brief.is_some() || patch.is_some() || duration.is_some() || final_video || !take.is_empty(),
     ) {
         return match resolve_video(parent) {
-            Some(video) => cut_scene(parent, &video, n, use_system),
+            Some(video) => cut_scene(parent, &video, c, use_system),
             None => no_video("resume", parent),
         };
     }
+    // The flag that carries the change, for the fix of a kept pace (`--plan` below).
+    let source = match (&brief, &patch) {
+        (Some(b), _) => format!(" --brief {}", b.display()),
+        (_, Some(p)) => format!(" --patch {}", p.display()),
+        _ => String::new(),
+    };
     let runs = std::path::Path::new(".scriptvox/runs");
     let req = runs.join(parent).join("request.json");
     let Some(mut a) = std::fs::read_to_string(&req)
@@ -2138,8 +2909,14 @@ fn resume(
         a.music_level = b.music_level;
         a.background = b.background;
         a.waveform = b.waveform.unwrap_or(false);
+        a.motion_blur = b.motion_blur.unwrap_or(false);
+        a.duck = b.duck.clone();
         a.style = b.style;
         a.seed = b.seed.or(a.seed);
+        a.prefer = b.prefer.or(a.prefer);
+        a.takes = b.takes.unwrap_or(a.takes);
+        a.judge_takes = b.judge_takes.unwrap_or(a.judge_takes);
+        a.parallel = b.parallel.unwrap_or(a.parallel);
         a.character = b.character;
         a.characters = b.characters;
         a.emphasis = b.emphasis;
@@ -2147,12 +2924,16 @@ fn resume(
         a.media_match = b.media_match.unwrap_or(a.media_match);
         a.font = b.font;
         a.narration = b.narration;
+        // Like the voice, the sample keeps the parent's when the brief leaves it out.
+        a.voice_sample = b.voice_sample.or(a.voice_sample);
         a.caption_at = b.caption_at;
+        a.captions_file = b.captions_file;
         a.caption_size = b.caption_size;
         a.card_style = b.card_style;
         a.size = b.size.or(a.size);
         a.caption_outline = b.caption_outline;
         a.caption_box = b.caption_box;
+        a.caption_case = b.caption_case;
         a.loop_seam = b.r#loop.unwrap_or(false);
         a.voice_rate = b.voice_rate.or(a.voice_rate);
         a.outro = b.outro;
@@ -2199,6 +2980,41 @@ fn resume(
                     Exit::Usage,
                     e,
                     Some("Run `scriptvox schema brief` for the fields.".into()),
+                )
+            }
+        }
+    }
+    // G065: `--take 3=2`: scene 3 uses its take 2; a take the parent made comes back from the store, free.
+    for t in take {
+        let most = a.takes.max(1);
+        let pick = t
+            .split_once('=')
+            .and_then(|(s, k)| {
+                Some((
+                    s.trim().parse::<usize>().ok()?,
+                    k.trim().parse::<u32>().ok()?,
+                ))
+            })
+            .filter(|(_, k)| (1..=most).contains(k));
+        let scene = pick.and_then(|(s, k)| {
+            a.scenes
+                .as_mut()?
+                .get_mut(s.checked_sub(1)?)?
+                .generate
+                .as_mut()
+                .map(|g| (g, k))
+        });
+        match scene {
+            Some((g, k)) => {
+                g.take = Some(k);
+                patched.push(format!("take {t}"));
+            }
+            None => {
+                return Envelope::fail(
+                    "resume",
+                    Exit::Usage,
+                    format!("--take {t}: give <scene>=<take>, for a scene with `generate`, and a take from 1 to {most}"),
+                    Some(format!("`scriptvox status {parent} --json` lists the takes of the run (result `takes`).")),
                 )
             }
         }
@@ -2258,7 +3074,20 @@ fn resume(
     if plan_only {
         a.plan_only = true;
         a.run_id = None;
-        let env = scriptvox::make::run(a).with("parent_run", json!(parent));
+        let kept_for = a.pace.as_ref().and_then(|p| p.duration);
+        let mut env = scriptvox::make::run(a).with("parent_run", json!(parent));
+        // A kept pace with new words: the length may miss `duration`. A finding with its fix, not only words in the
+        // voice stage (2 Dec 2026 eval: `timeline --plan` said it only inside `explain`).
+        let again = env
+            .extra
+            .get("voiced_again")
+            .and_then(|v| v.as_array())
+            .is_some_and(|v| !v.is_empty());
+        if let (Some(d), true, true) = (kept_for, again, env.ok) {
+            env.findings.push(json!({"gate": "fit", "status": "warn",
+                "detail": format!("the scenes that did not change keep their voice and pace, so the length follows the new words and may not be {d} s"),
+                "fix": format!("For {d} s: `scriptvox resume {parent}{source} --duration {d}`. It fits the voice of all scenes again.")}));
+        }
         return if patched.is_empty() {
             env
         } else {
@@ -2602,6 +3431,66 @@ fn plugin_pins(names: &[&str]) -> Vec<scriptvox::provision::Pin> {
         .collect()
 }
 
+/// `setup voice-mms --lang`: one language's MMS model (5 pinned files) and the plugin (docs/specs/voice-mms.md).
+fn setup_voice_mms(dry_run: bool, lang: Option<&str>) -> Envelope {
+    let codes = || {
+        scriptvox::mms::langs()
+            .iter()
+            .map(|l| l.code.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let Some(l) = lang
+        .map(scriptvox::voices::lang_code)
+        .and_then(|c| scriptvox::mms::find(&c))
+    else {
+        return Envelope::fail(
+            "setup",
+            Exit::Usage,
+            match lang {
+                Some(l) => format!("there is no MMS voice for '{l}' in this version"),
+                None => "setup voice-mms needs --lang".to_string(),
+            },
+            Some(format!("Give --lang with one of: {}.", codes())),
+        );
+    };
+    let pins = scriptvox::mms::pins(l);
+    let terms = format!(
+        "local; Meta MMS-TTS weights {} (facebook/mms-tts-{})",
+        scriptvox::mms::LICENCE,
+        l.id
+    );
+    let done = |env: Envelope| {
+        env.with("voice_mms", json!("installed"))
+            .with("lang", json!(l.code))
+            .with("voice", json!(l.id))
+            .with("terms", json!(terms))
+    };
+    if scriptvox::mms::ready(&l.id) {
+        return done(Envelope::ok("setup"));
+    }
+    if dry_run {
+        let mut env =
+            scriptvox::doctor::setup_dry_run(&pins).with("note", json!(PLUGIN_PACKAGES_NOTE));
+        env.metrics.insert(
+            "download_bytes".into(),
+            json!(pins.iter().map(|p| p.size).sum::<u64>()),
+        );
+        return env.with("terms", json!(terms));
+    }
+    match scriptvox::mms::install(l, &|m| eprintln!("scriptvox: {m}")) {
+        Ok(()) => {
+            let mut env = done(Envelope::ok("setup"));
+            env.next.push(format!(
+                "scriptvox voices --preview {} --lang {}",
+                l.id, l.code
+            ));
+            env
+        }
+        Err(e) => scriptvox::doctor::setup_failure(e),
+    }
+}
+
 fn setup_voice_local(dry_run: bool, accept_gpl: bool) -> Envelope {
     // Before any download: past this length the voice installs well and then crashes at the first `make`.
     if let Some((n, most)) = scriptvox::provision::kokoro_path_excess() {
@@ -2768,5 +3657,80 @@ fn emit(env: &Envelope, json_mode: bool, r: &Redactor) {
         } else {
             out(r.apply(&line));
         }
+    }
+}
+
+/// `edit --keep-timeline`: the timeline's clips as the --keep value (G203).
+fn keep_from_timeline(
+    keep: Option<String>,
+    timeline: Option<&std::path::Path>,
+    input: &std::path::Path,
+    use_system: bool,
+) -> Result<Option<String>, Box<Envelope>> {
+    let Some(t) = timeline else { return Ok(keep) };
+    let fail = |m: String| {
+        Box::new(Envelope::fail(
+            "edit",
+            Exit::Usage,
+            m,
+            Some("Give an .otio, .fcpxml or .edl of this video, cut in time order.".into()),
+        ))
+    };
+    if keep.is_some() {
+        return Err(fail(
+            "--keep-timeline and --keep both name the parts to keep".into(),
+        ));
+    }
+    let text = std::fs::read_to_string(t).map_err(|e| fail(format!("{}: {e}", t.display())))?;
+    let fps = scriptvox::engine_ffmpeg::Ffmpeg::locate(use_system, true)
+        .ok()
+        .and_then(|ff| ff.frame_rate(input).ok())
+        .unwrap_or(30.0);
+    let parts = scriptvox::timeline::keep_from(&text, t, input, fps).map_err(fail)?;
+    scriptvox::timeline::keep_value(&parts)
+        .map(Some)
+        .map_err(fail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 2 Dec 2026 eval: a `fit` warn told `resume --duration 20`, and `next` of `timeline` was empty.
+    #[test]
+    fn a_warn_fix_command_goes_into_next_once() {
+        let fit = json!({"gate": "fit", "status": "warn", "detail": "22.0 s, not 20 s",
+            "fix": "For 20 s: `scriptvox resume r.1 --duration 20`. It fits the voice of all scenes again."});
+        let mut env = Envelope::ok("timeline");
+        env.run_id = Some("r.1".into());
+        env.artifacts.insert("video".into(), json!("v.mp4"));
+        env.findings = vec![
+            fit.clone(),
+            fit.clone(),
+            json!({"gate": "x", "status": "pass", "fix": "`scriptvox no`"}),
+            json!({"gate": "y", "status": "warn", "fix": "`scriptvox check <run> --hear`"}),
+        ];
+        default_next(&mut env);
+        fixes_to_next(&mut env);
+        assert_eq!(env.next[0], "scriptvox resume r.1 --duration 20");
+        assert_eq!(env.next[1], "scriptvox snapshot r.1 --sheet 9 --json");
+        assert_eq!(
+            env.next.iter().filter(|n| n.contains("--duration")).count(),
+            1
+        );
+        assert!(!env
+            .next
+            .iter()
+            .any(|n| n.contains("scriptvox no") || n.contains('<')));
+        // A run in the background: `scriptvox wait` stays first.
+        let mut env = Envelope::ok("resume");
+        env.status = "running";
+        env.next = vec!["scriptvox wait r.2".into()];
+        env.findings = vec![fit];
+        fixes_to_next(&mut env);
+        assert_eq!(
+            env.next,
+            ["scriptvox wait r.2", "scriptvox resume r.1 --duration 20"]
+        );
     }
 }

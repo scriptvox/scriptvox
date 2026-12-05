@@ -1,0 +1,41 @@
+svg{position:absolute;inset:6vh 6vw;width:88vw;height:88vh;overflow:visible}
+.land{fill:rgba(255,255,255,.14);stroke:rgba(255,255,255,.55);stroke-width:1.2}
+.route{fill:none;stroke:var(--accent);stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+.pin{fill:var(--accent);stroke:#fff;stroke-width:2}
+.lab{fill:#fff;font-weight:700;font-size:3.4vmin;paint-order:stroke;stroke:rgba(0,0,0,.55);stroke-width:4px}
+.ttl{position:absolute;top:5vh;inset-inline:6vw;font-weight:800;font-size:6vmin}
+</style></head><body><div class="ttl sh" id="t"></div><svg id="m"></svg><script>
+/*BOOT*/
+const NS = document.getElementById("m").namespaceURI;
+document.getElementById("t").textContent = D.title || "";
+const svg = document.getElementById("m");
+const mk = (tag, cls) => { const e = document.createElementNS(NS, tag); if (cls) e.setAttribute("class", cls); svg.append(e); return e; };
+let routes = [], pins = [];
+window.scriptvoxReady = fetch("/" + String(D.file || "").replace(/^\/+/, "")).then((r) => { if (!r.ok) throw new Error("no map file"); return r.json(); }).then((g) => {
+  const feats = g.type === "FeatureCollection" ? g.features : [g];
+  const pts = [];
+  const walk = (c) => (typeof c[0] === "number" ? pts.push(c) : c.forEach(walk));
+  feats.forEach((f) => f.geometry && walk(f.geometry.coordinates));
+  // Web Mercator: x and y both in radians.
+  const mx = (p) => (p[0] * Math.PI) / 180, my = (p) => -Math.log(Math.tan(Math.PI / 4 + (p[1] * Math.PI) / 360));
+  const xs = pts.map(mx), ys = pts.map(my);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const r = svg.getBoundingClientRect(), k = Math.min(r.width / (x1 - x0 || 1), r.height / (y1 - y0 || 1));
+  const ox = (r.width - (x1 - x0) * k) / 2, oy = (r.height - (y1 - y0) * k) / 2;
+  const P = (p) => [ox + (mx(p) - x0) * k, oy + (my(p) - y0) * k];
+  const path = (ring) => ring.map((p, i) => (i ? "L" : "M") + P(p).map((v) => v.toFixed(1)).join(",")).join("");
+  for (const f of feats) {
+    const t = f.geometry && f.geometry.type, c = f.geometry && f.geometry.coordinates, name = f.properties && f.properties.name;
+    if (t === "Polygon") mk("path", "land").setAttribute("d", c.map(path).join("Z") + "Z");
+    if (t === "MultiPolygon") mk("path", "land").setAttribute("d", c.map((poly) => poly.map(path).join("Z") + "Z").join(""));
+    if (t === "LineString") { const e = mk("path", "route"); e.setAttribute("d", path(c)); routes.push(e); }
+    if (t === "Point") { const [x, y] = P(c); const e = mk("circle", "pin"); e.setAttribute("cx", x); e.setAttribute("cy", y); const l = mk("text", "lab"); l.setAttribute("x", x + 14); l.setAttribute("y", y + 6); l.textContent = name || ""; pins.push([e, l]); }
+  }
+  routes.forEach((e) => { const n = e.getTotalLength(); e.style.strokeDasharray = n; e.dataset.n = n; });
+});
+const draw = Number(D.seconds ?? 2.5);
+onFrame((t) => {
+  routes.forEach((e) => (e.style.strokeDashoffset = Number(e.dataset.n) * (1 - ease((t - 0.3) / draw))));
+  pins.forEach(([c, l], i) => { const k = ease((t - 0.2 - i * 0.3) / 0.4); c.setAttribute("r", 9 * k); l.style.opacity = k; });
+});
+</script></body></html>

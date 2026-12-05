@@ -1,0 +1,7 @@
+.k{position:absolute;inset:0}
+</style></head><body><div class="k" id="k"></div><script>
+/*BOOT*/
+// The scene under it opens from black (or `color`) through a circle that grows from `x`, `y` (fractions of the frame) in `seconds`.
+const x = Number(D.x ?? 0.5) * 100, y = Number(D.y ?? 0.45) * 100, dur = Number(D.seconds ?? 1.0), color = /^#[0-9a-fA-F]{6}$/.test(D.color || "") ? D.color : "#000";
+onFrame((t) => { const r = ease(t / dur) * 130; document.getElementById("k").style.background = `radial-gradient(circle at ${x}% ${y}%, transparent ${r}vmax, ${color} ${r + 0.3}vmax)`; });
+</script></body></html>

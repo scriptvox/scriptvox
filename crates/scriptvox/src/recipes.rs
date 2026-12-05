@@ -32,7 +32,7 @@ const VOICE: &str = "The voice is the free local one (`scriptvox setup voice-rus
 const ARABIC_VOICE: &str = "There is no free local Arabic voice, so this is `tts: none` (text at reading pace). With a network: set `\"tts\": \"edge\", \"voice\": \"ar-AE-HamdanNeural\"` and cut the script to about 95 words a minute of video. Load the scriptvox-arabic skill.";
 const PLACEHOLDER: &str = "Every fact here is invented. Replace each number in the script and the cards, and replace each `sources` entry with the real fact and its real address; `plan` warns (gate `claims`) about a number that is in no source.";
 
-pub const ALL: [Recipe; 12] = [
+pub const ALL: [Recipe; 14] = [
     Recipe {
         name: "explainer",
         kind: "explainer",
@@ -208,6 +208,21 @@ pub const ALL: [Recipe; 12] = [
         brief: brief!("quote-short"),
     },
     Recipe {
+        name: "podcast-clip",
+        kind: "podcast or voice clip, audiogram",
+        seconds: 30,
+        use_for: "A voice with no footage for a phone feed: a podcast moment, a voice note, a short talk.",
+        script: "Hook: the surprise of the talk in the first sentence. Beats: what people think, what is true, why. Ending: one thing to try. 4 scenes of 5 to 9 s, as one speaker talks.",
+        cards: "No card: a waveform follows the voice, and the words carry it. A card would cover the middle captions.",
+        look: "`waveform: true` in the accent colour on the plain background. Captions `karaoke` at `middle`, clear of the buttons and caption that TikTok and Reels draw at the bottom (`check --platform tiktok`, gate `safe_area`). Music `calm`, quiet. Transition `cut`. Background `night`.",
+        adapt: &[
+            "Your own recording: set `narration` to the file, keep each scene `script` as the words said, and drop `duration` (the file sets the length). Captions follow the words exactly with a speech to text row, else at an even pace.",
+            "Keep `caption_at: middle` for a phone feed. `middle` needs no `hook` and no scene `card`.",
+            VOICE,
+        ],
+        brief: brief!("podcast-clip"),
+    },
+    Recipe {
         name: "micro-drama",
         kind: "micro-drama, dialogue",
         seconds: 25,
@@ -222,6 +237,22 @@ pub const ALL: [Recipe; 12] = [
             VOICE,
         ],
         brief: brief!("micro-drama"),
+    },
+    Recipe {
+        name: "talking-head",
+        kind: "talking head, presenter",
+        seconds: 12,
+        use_for: "A person speaks to the camera from one picture, for a phone feed: a tip, a short message, an intro.",
+        script: "Hook: the presenter says what people get wrong. Beats: one card scene with the point. Ending: the presenter again, with one thing to do. 3 scenes of 3 to 5 s.",
+        cards: "One `title` in the middle scene, where the presenter is off screen. No card over a presenter scene: the face carries it.",
+        look: "Scene `presenter` on the first and last scene: the face in `face.jpg` speaks the scene's words in the video's voice (SadTalker on the CPU, about 4 s a frame, so about 15 minutes for this recipe). Music `calm`, quiet. Transition `fade`. Captions `karaoke`. Background `night`.",
+        adapt: &[
+            "Put a picture of one face that looks at the camera beside the brief as `face.jpg` (9:16 is best, up to 2 megapixels). `consent: own` says it is your face: for another person give their consent file (`\"consent\": \"consent.txt\"`), for a picture ScriptVox made in this project `generated`.",
+            "Run `scriptvox setup presenter` once (about 1.2 GB of models and 1 GB of packages). `plan` names the step and its time.",
+            "Keep a presenter scene to one or two short sentences: each second of voice is about 2 minutes of CPU.",
+            VOICE,
+        ],
+        brief: brief!("talking-head"),
     },
 ];
 

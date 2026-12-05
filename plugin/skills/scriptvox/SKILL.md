@@ -1,12 +1,12 @@
 ---
 name: scriptvox
-description: Make narrated, captioned short videos (MP4) from a script with the scriptvox CLI, in English, Arabic, Spanish, French, German, Portuguese or Indonesian, from your own clips, stock footage or a built-in background. Use when the user asks for a video, a short, a reel, a voice-over video or captions. Do not use for video editing of an existing timeline.
+description: Agent first. You make and edit the whole video with the scriptvox CLI or its MCP tools, JSON in and out; the person only says what they need. Narrated, captioned short videos (MP4) in English, Arabic, Spanish, French, German, Portuguese, Indonesian and about 60 more languages with a local voice, from your own clips, stock footage, a saved persona or a built-in background. Use when the user asks for a video, a short, a reel, a voice-over video, captions, or a change to a video scriptvox made.
 ---
 <!-- scriptvox-skill-version: 0.1.0 -->
 
 # scriptvox
 
-You write the script. scriptvox makes the video. Every command prints one JSON envelope with `--json`. Read `status`, `error.fix`, `needs_input` and `next`.
+Agent first: you write the script, and you make and edit the whole video through these commands; the person only says what they need and approves a price. Every command prints one JSON envelope with `--json`. Read `status`, `error.fix`, `needs_input` and `next`.
 
 ## Steps
 
@@ -37,7 +37,7 @@ You write the script. scriptvox makes the video. Every command prints one JSON e
 - `captions`: Caption style: `karaoke` (default: up to two lines, the spoken word lights up) , `pop` (1 to 3 big words at a time, each page pops in) or `reveal` (up to 3 lines, no box, each word appears when it is said).
 - `duration`: Target length in seconds; the narration is fitted before render. A brief with `duration` and no script, script_file, scenes or lines is a video with no words of that length (picture and `music` only).
 - `hook`: A headline shown big for the first 1.6 seconds (the hook).
-- `lang`: en, ar, es, fr, de, pt or id (`scriptvox voices` lists them). Default: detected from the script.
+- `lang`: en, ar, es, fr, de, pt or id (`scriptvox voices` lists them), or one of about 60 more with a local voice (`setup voice-mms --lang <code>`). Default: detected from the script.
 - `logo`: A logo on every frame: a PNG (transparent background) in a top corner, under the captions.
 - `media`: Folder of your own clips and stills, inside the project, relative to the brief.
 - `music`: calm, pulse, library:<name> (a song with a free licence, `scriptvox media music` lists them), a music file in the project, an https address, or none. Any song or media file can be used (mp3, m4a, wav, or a video for its sound): the choice and the responsibility are yours. A file shorter than the video starts again, and the music fades out in the last second. An address: `make` downloads its sound one time through `fetch` (run `scriptvox setup fetch` first), and `plan` lists the download.
@@ -52,14 +52,16 @@ You write the script. scriptvox makes the video. Every command prints one JSON e
 - `sources`: The facts the script states and where each comes from (at most 20). ScriptVox fetches nothing and does not judge them: `export` writes them to `metadata.json` and to the credits, and they travel in the MP4's recipe, so a viewer or an editor can check a number.
 - `stock`: Stock search terms, one per shot, or `auto`.
 - `transition`: The transition between shots: `fade` (default, 0.25 s), `slide`, `cut`, `wipe`, `push`, `cover`, `dissolve`, `blur`, `circle`, `dip` (through black), `flash` (through white), `pixel`, `radial`, `wind`, `zoom`, `reveal`, `iris`, `split`, `slice` or `rise`. Sideways moves follow the reading direction. A scene's own `transition` wins for the cut into that scene.
-- `tts`: TTS engine: edge, elevenlabs, kokoro, kokoro-rust, selfhost (an open voice on your own GPU service), or none: no voice, the script runs as captions at reading pace over the picture and any music. `reveal` captions suit it.
+- `tts`: TTS engine: edge, elevenlabs, kokoro, kokoro-rust, mms (a local voice of one more language, `setup voice-mms`), selfhost (an open voice on your own GPU service), or none: no voice, the script runs as captions at reading pace over the picture and any music. `reveal` captions suit it.
 - `voice`: Voice id from `scriptvox voices`.
-- More fields, each with one line in the skill `scriptvox-reference` (read it when you need one; `scriptvox schema brief --json` has every field of a scene and of a card): `ambience`, `base_sound`, `base_video`, `brand`, `caption_box`, `caption_outline`, `captions_second`, `card_style`, `character`, `characters`, `cut_on`, `cutaways`, `emphasis`, `font`, `fps`, `lines`, `look`, `loop`, `media_match`, `music_from`, `music_prompt`, `music_search`, `music_to`, `seed`, `size`, `smooth`, `sources_card`, `style`, `upscale`, `voice_rate`, `waveform`.
+- More fields, each with one line in the skill `scriptvox-reference` (read it when you need one; `scriptvox schema brief --json` has every field of a scene and of a card): `ambience`, `base_sound`, `base_video`, `brand`, `caption_box`, `caption_case`, `caption_outline`, `captions_file`, `captions_second`, `card_style`, `character`, `characters`, `cut_on`, `cutaways`, `duck`, `emphasis`, `font`, `fps`, `judge_takes`, `lines`, `look`, `loop`, `media_match`, `motion_blur`, `music_from`, `music_prompt`, `music_search`, `music_to`, `parallel`, `prefer`, `seed`, `size`, `smooth`, `sources_card`, `stick_figure`, `style`, `takes`, `upscale`, `voice_rate`, `voice_sample`, `waveform`.
 
 Example: `{"script": "Dates are an old food of the Gulf. [pause 1] They give fast energy.", "lang": "en", "duration": 20, "media": "clips", "music": "calm"}`
 
 Scene cards: a scene can carry a `card` (motion text over it): `title`, `stat`, `lower_third`, `list`, `bars`, `line`, `formula`, `code`, `diff`, `terminal`, `plot`, `quote`, `compare`, `donut`, `timeline`, `table`, `number_line`, `diagram`, `steps`, `progress` or `gauge`, for example `{"script": "...", "card": {"kind": "list", "items": ["Shade", "Cool air"]}}`. Or `cards`, 1 to 4 cards that show one after the other in the scene, each with `on` (a spoken word) or `at` (seconds from the scene's start) and `hold`. The fields of each kind: `scriptvox schema brief`, or the scriptvox-brief skill.
 Pause tags: `[pause 1.5]`, `(silence: 800ms)`, Arabic `[توقف ١٫٥ ثانية]`. Arabic scripts get Arabic voices and correct right-to-left captions. Spanish, French, German, Portuguese and Indonesian scripts get their own voices (`lang` es, fr, de, pt, id).
+More languages: `scriptvox voices --lang <code>`; a row with `ready: false` names its `setup` (for example `scriptvox setup voice-mms --lang yo`, after the person's yes on the size).
+Agent tools: `persona add` (one person in many videos), `rank duel` and `rank pick` (which voice is best), `upscale` (a picture 4x), `depth` (layers for a 3D `parallax`, `dolly_zoom` or `dolly_in` shot), `recipes --motion` (every camera move, transition and look with its brief field), `timeline` and `captions` (edit a made video), `export --timeline capcut` (a CapCut draft), `browse` (a public page as JSON), `plugin` (a plugin the person installed).
 
 ## Commands
 
@@ -76,19 +78,19 @@ Pause tags: `[pause 1.5]`, `(silence: 800ms)`, Arabic `[توقف ١٫٥ ثاني
 - `scriptvox providers`: List the HTTP providers with their output terms and key status. `providers test <row>` runs the row's smallest call. Each video row in `generators` has `takes_start_picture`: only a row with `true` can make a scene that starts from a picture (a brief with `character`, or a scene with `generate.image` or `first_frame`)
 - `scriptvox keys`: Provider keys: set one, or list names and sources (never values)
 - `scriptvox doctor`: Check this machine: tools, fonts, keys (by name), network and TLS
-- `scriptvox setup`: Download the pinned tools (FFmpeg, uv) now, instead of on the first run
+- `scriptvox setup`: Download the pinned tools (FFmpeg, uv) now, or an opt-in part (local voices of more languages, depth, upscale, browser); `--dry-run` shows the size first
 - `scriptvox media`: Index your own media for `make --media`
-- `scriptvox voices`: List the voices, with their cost and terms. `--preview <voice id>` writes one short audio file of a voice, to hear it before a video
+- `scriptvox voices`: List the voices, with their cost and terms, and `ready` (a local voice not set up yet names its `setup` command). `--preview <voice id>` writes one short audio file of a voice, to hear it before a video
 - `scriptvox status`: Show the runs in this project, or one run with its last events
-- `scriptvox export`: One folder to publish from: video, SRT, cover image (plus one per scene card, at most 3), credits (when stock or music needs them) and metadata.json (title, description, the terms of every part, `commercial_ok`, chapters from the scenes, and a title or caption per platform inside its limits). The video gets the chapter marks inside. Nothing is uploaded
-- `scriptvox analyze`: Read a video like an editor: shots, pace, loudness, one frame per shot; `--transcript` adds the words
+- `scriptvox export`: One folder to publish from: video, SRT, cover image (plus one per scene card, at most 3), credits (when stock or music needs them) and metadata.json (title, description, the terms of every part, `commercial_ok`, chapters from the scenes, and a title or caption per platform inside its limits). The video gets the chapter marks inside. Nothing is uploaded. `--timeline capcut` adds a CapCut draft
+- `scriptvox analyze`: Read a video like an editor: shots, pace, loudness, one frame per shot; `--transcript` adds the words, `--shots` each shot apart
 - `scriptvox judge`: Score frames against the brief with a vision model (your own service, `SCRIPTVOX_VISION_URL`); exit 3 on a weak frame
 - `scriptvox edit`: Edit an existing video: cut pauses, crop, captions (local and free); a new background, a cut-out or an upscale go to a row and show a plan
 - `scriptvox dub`: Dub a video on its own times. `--plan` alone prints a sheet of timed lines. The agent writes the new text, then `--lines` runs voice, fit, captions and gates as one `make`, at one plan and one cost
 - `scriptvox research`: Collect facts about a topic with their sources, before the script: writes `research.json`. Opt-in: needs a text row (`scriptvox connect <name> --url <base> --text --model <id>`); with none it stops with exit 10
 - `scriptvox write`: Write a brief (a script in scenes) with a text row, from the facts of a research file or from a topic alone. Opt-in: needs a text row (`scriptvox connect <name> --url <base> --text --model <id>`)
 - `scriptvox demo`: Render a short test video: no keys, no Python, no Node
-- More commands, each with one line in the skill `scriptvox-reference` (or `scriptvox --help`): `replay`, `remake`, `recipes`, `bench`, `report`, `connect`, `licenses`, `init`, `tools`, `models`, `uninstall`, `batch`, `mcp`, `clips`, `publish`, `fetch`, `compare`, `join`, `generate`.
+- More commands, each with one line in the skill `scriptvox-reference` (or `scriptvox --help`): `replay`, `remake`, `recipes`, `bench`, `rank`, `report`, `connect`, `licenses`, `init`, `tools`, `persona`, `packs`, `plugins`, `plugin`, `models`, `uninstall`, `upscale`, `edit-image`, `depth`, `presenter`, `face`, `batch`, `mcp`, `clips`, `lyrics`, `translate`, `publish`, `fetch`, `capture`, `browse`, `review`, `timeline`, `captions`, `serve`, `compare`, `join`, `generate`.
 
 ## Exit codes
 

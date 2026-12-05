@@ -31,7 +31,7 @@ Decide in this order: offline need, then cost, then look. Licence terms are data
 | a shot the free row failed twice | the same prompt on the cheapest paid row that fits |
 | no network at all (`--local-only`) | own media and the gradient template; a still after `scriptvox setup image-local`, and every other generator row is refused. See `scriptvox-local` |
 
-When you give no `model`, the planner already picks the cheapest row that has a key and fits the aspect and the mode.
+When you give no `model`, the planner already picks the cheapest row that has a key and fits the aspect and the mode. Brief `prefer` changes that: `speed` takes the shortest measured time (`takes_s`), `quality` the most clip checks passed on this machine. `scriptvox providers --kind video --ready --rank --prefer quality --json` lists the rows best first, each with `score` (price for 5 s, time, checks).
 Licence terms play no part. With the `selfhost` key set, that is the free row. Override it with `--model` only for a reason you
 can say to the user in one line.
 

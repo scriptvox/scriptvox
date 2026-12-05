@@ -1,0 +1,9 @@
+.c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2vmin}
+.n{font-weight:800;font-size:24vmin;color:var(--accent);font-variant-numeric:tabular-nums}
+.l{font-weight:700;font-size:6vmin;max-width:84vw;text-align:center}
+</style></head><body><div class="c sh"><div class="n" id="n"></div><div class="l" id="l"></div></div><script>
+/*BOOT*/
+const from = Number(D.from ?? 0), to = Number(D.to ?? 100), dur = Number(D.seconds ?? 1.5);
+document.getElementById("l").textContent = D.label || "";
+onFrame((t) => { const v = from + (to - from) * ease(t / dur); document.getElementById("n").textContent = (D.prefix || "") + num(v, D.decimals) + (D.suffix || ""); document.getElementById("l").style.opacity = ease((t - 0.3) / 0.5); });
+</script></body></html>

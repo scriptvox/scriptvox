@@ -1,0 +1,13 @@
+.p{position:absolute;inset:0;background:var(--accent);display:flex;align-items:center;justify-content:center;padding:0 8vw;text-align:center}
+.t{font-weight:900;font-size:11vmin;line-height:1.05;color:#111}
+</style></head><body><div class="p" id="p"><div class="t" id="t"></div></div><script>
+/*BOOT*/
+// A full-frame panel (the accent, or `color`) wipes in from the reading side, holds the `text` for `hold` seconds, and wipes out the same way.
+if (/^#[0-9a-fA-F]{6}$/.test(D.color || "")) document.getElementById("p").style.background = D.color;
+document.getElementById("t").textContent = D.text || "";
+const hold = Number(D.hold ?? 1.6);
+onFrame((t) => { const a = 1 - ease(t / 0.4), b = ease((t - 0.4 - hold) / 0.4);
+  document.getElementById("p").style.clipPath = RTL ? `inset(0 ${b * 100}% 0 ${a * 100}%)` : `inset(0 ${a * 100}% 0 ${b * 100}%)`;
+  const e = document.getElementById("t"), k = ease((t - 0.15) / 0.4);
+  e.style.transform = `translateX(${(RTL ? 1 : -1) * (1 - k) * 8}vw)`; e.style.opacity = k; });
+</script></body></html>

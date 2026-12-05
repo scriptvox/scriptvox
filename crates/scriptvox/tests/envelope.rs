@@ -114,9 +114,11 @@ fn unknown_command_is_usage_error() {
     );
     // A real command with a bad flag still points at its own usage.
     let (_, v) = run(&["wait", "--nosuch", "--json"]);
-    assert_eq!(
-        v["error"]["fix"],
-        "Run `scriptvox wait --help` to see its usage."
+    let fix = v["error"]["fix"].as_str().unwrap();
+    assert!(
+        fix.starts_with("Its usage: `scriptvox wait ")
+            && fix.contains("Run `scriptvox wait --help`"),
+        "{fix}"
     );
 }
 

@@ -222,11 +222,16 @@ pub fn set(provider: &str, value: &str) -> std::io::Result<PathBuf> {
     all.insert(provider.to_string(), value.trim().to_string());
     let dir = config_dir();
     std::fs::create_dir_all(&dir)?;
-    let path = file();
+    let body = toml::to_string(&all).map_err(std::io::Error::other)?;
+    write_private(&file(), &body)
+}
+
+/// Writes a file only this user can read, through a temp file (keys.toml, serve-tokens.toml).
+pub fn write_private(path: &std::path::Path, body: &str) -> std::io::Result<PathBuf> {
+    let path = path.to_path_buf();
     let tmp = path.with_extension("tmp");
     // A leftover temp file would keep its old mode: start from a fresh one.
     let _ = std::fs::remove_file(&tmp);
-    let body = toml::to_string(&all).map_err(std::io::Error::other)?;
     {
         let mut o = std::fs::OpenOptions::new();
         o.write(true).create(true).truncate(true);

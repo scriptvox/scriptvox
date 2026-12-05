@@ -1,5 +1,20 @@
 {
   "$defs": {
+    "Angle": {
+      "description": "One angle of a character's turnaround. Left and right are as seen in the picture: `profile_left` faces the left\nedge of the picture.",
+      "enum": [
+        "front",
+        "three_quarters_left",
+        "three_quarters_right",
+        "profile_left",
+        "profile_right",
+        "back",
+        "from_above",
+        "from_below",
+        "close_up"
+      ],
+      "type": "string"
+    },
     "Card": {
       "additionalProperties": false,
       "description": "Motion text over this scene.",
@@ -213,12 +228,37 @@
             "null"
           ]
         },
+        "persona": {
+          "description": "A saved persona by name (`scriptvox persona list`): its first picture is `file`, its `about` is `prompt`, and\nits voice and look fill the brief's `tts`, `voice` and `look` when the brief has none. A field set here wins.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "persona_sha256": {
+          "description": "Set by scriptvox when the brief loads: the persona's content hash. A change to the persona changes the plan id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "prompt": {
           "description": "Describe them: an image row makes one reference picture, once, and keeps it. Clip prompts carry these words too.",
           "type": [
             "string",
             "null"
           ]
+        },
+        "views": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Views"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A turnaround: more pictures of the same person from other angles, made by the image row from the reference\npicture, and a sheet of all of them. A number 1 to 3: side, back, three quarters, in that order. A list of 1 to\n9 angle names: those angles, in your order (left and right are as seen in the picture). Every still and first\nframe then gets the reference and the first 3 views, so put the angles your shots need first. A picture takes at\nmost 4 references in all."
         }
       },
       "type": "object"
@@ -336,7 +376,7 @@
           "type": "string"
         },
         "seconds": {
-          "description": "Clip length to ask for. Default: the scene narration length, estimated from its words.",
+          "description": "Clip length to ask for. Default: the scene narration length, estimated from its words. Up to 30 s above the\nrow's longest clip: a chain of clips, each from the last frame of the one before (needs image to video).",
           "format": "double",
           "type": [
             "number",
@@ -347,6 +387,15 @@
           "description": "A still picture from an image row instead of a clip: far faster (about 10 s against minutes), with a slow push-in\nor the scene's `camera`.",
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "take": {
+          "description": "Which take this scene uses (1 to the brief's `takes`). Default 1. `resume <run> --take 3=2` sets it; a take that\nwas made already comes back free.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -624,12 +673,38 @@
       },
       "type": "object"
     },
+    "Presenter": {
+      "additionalProperties": false,
+      "description": "Scene `presenter`: the picture that speaks (docs/specs/presenter.md).",
+      "properties": {
+        "consent": {
+          "description": "Whose face it is: `own` (your face), `generated` (a picture ScriptVox made in this project) or a consent file\nof the person, relative to the brief (kept as its sha256 only). Required.",
+          "type": "string"
+        },
+        "picture": {
+          "description": "A picture with one face that looks at the camera, inside the project, relative to the brief (up to 2 megapixels).",
+          "type": "string"
+        },
+        "still": {
+          "description": "Keep the head still: only the face moves. Default false (a small head motion with the voice).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "picture",
+        "consent"
+      ],
+      "type": "object"
+    },
     "Scene": {
       "additionalProperties": false,
       "description": "One scene: its narration and, optionally, its own visual.",
       "properties": {
         "camera": {
-          "description": "A camera move made by scriptvox on this scene's clip or photo, the same every time: `push_in`, `pull_out`,\n`pan_left` or `pan_right` (about 12 percent over the scene). Generated clips need it: their own camera words\nbarely move (measured on Wan 2.2 5B).",
+          "description": "A camera move made by scriptvox on this scene's clip or photo, the same every time. Zooms: `push_in`, `pull_out`,\n`slow_push`, `ken_burns`, `crash_zoom`, `crash_out`, `punch_in`, `zoom_steps`, `pull_back_reveal`, `breathe`,\n`bounce_in`. Moves: `pan_left`, `pan_right`, `tilt_up`, `tilt_down`, `drift`, `crane_up`, `crane_down`,\n`orbit_left`, `orbit_right`, `whip_left`, `whip_right`, `whip_up`, `whip_down`, `shake`, `handheld`. Turns:\n`dutch_angle`, `roll_left`, `roll_right`, `spin_settle`. Focus: `rack_focus`, `rack_out`, `split_diopter`. Layers:\n`parallax`, `float`, `dolly_zoom`, `dolly_in`; on a photo, with `scriptvox setup depth`, `parallax`, `dolly_zoom`\nand `dolly_in` (a 3D push in) move 3 depth layers (else a flat split or zoom, with a note). A zoom takes a focus point, `ken_burns@0.7,0.3` (x, y as fractions). `scriptvox recipes --motion` gives one line each. Generated clips\nneed it: their own camera words barely move (measured on Wan 2.2 5B).",
           "type": [
             "string",
             "null"
@@ -667,6 +742,16 @@
           ],
           "description": "An AI video clip for this scene, made by a generator row (costs money; `plan` prices it)."
         },
+        "html": {
+          "description": "An HTML page inside the project, relative to the brief, drawn over this scene as a layer with alpha by the\nopt-in browser part (`scriptvox setup browser`). Its CSS animations, Web Animations and requestAnimationFrame\nfollow the scene's clock from 0. It may load only files of the project, never the network. Not with `overlay`.\nAlso `template:<name>`, or `pack:<pack>/<file>.html` from `scriptvox packs`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "html_data": {
+          "description": "With `html: \"template:<name>\"`: the template's data, as JSON (`docs/specs/scene-html.md`). Templates:\nkinetic-title {text, mark}, counter {from, to, label, prefix, suffix, decimals, seconds}, bars {title, items:\n[{label, value}], unit}, lower-third {name, role}, list-reveal {title, items, each}, progress-ring {value, label},\nmask-reveal {text}, stick-figure {text, walk, pose: wave, run, jump or think}, lottie {file: a Lottie JSON of the project or `pack:<pack>/<file>.json`, fit: contain or cover,\nspeed, loop}, map {file: a GeoJSON of the project, title, seconds}, 3d {shape: knot, torus, box, sphere or card,\ncolor, image (a picture of the project on the shape), spin (turns in 5 s), title}, page-zoom {image: a picture of the project, such as `capture`'s page.png, zoom: [x, y, w, h] as\nfractions, label, cursor, hold, zoom_s}, typewriter {text, cps}, word-pop {text, mark, each}, slam-title {text,\nsub}, split-title {top, bottom}, glitch-title {text, seconds}, marker-highlight {text, mark: index or [first,\nlast]}, wipe-panel {text, hold, color}, iris-reveal {x, y, seconds, color}, letterbox {ratio, title}, countdown\n{from, each, label, end}, callout {x, y, text}, highlight-box {box: [x, y, w, h], label, dim}, circle-mark {x,\ny, r, label}, map-pin {pins: [{x, y, label}], each}, split-screen {first, second: pictures of the project,\nfirst_label, second_label}, ticker {label, text or items, speed}, sticker {text, x, y, angle, round}, before-after {before, after: pictures of the project, before_label,\nafter_label}, quote-card {text, author}, timeline {items: [{when, what}] or text, each}, chat-bubbles {messages:\n[{from: \"me\" or a name, text}], each}, spotlight {points: [[x, y]], labels, r, each}, logo-reveal {image: a logo\nof the project, title, subtitle}. Points\nand boxes are fractions of the frame. Each also takes `lang` and `accent` (#rrggbb)."
+        },
         "inset": {
           "anyOf": [
             {
@@ -677,6 +762,26 @@
             }
           ],
           "description": "A smaller picture over this scene (a speaker over slides, a detail over a wide shot). Its own sound is not used."
+        },
+        "look": {
+          "description": "This scene's own colour look, on top of the video's `look`: `warm`, `cool`, `film`, `punchy`, `mono`, `sketch`, `lineart`, any other\nname of the brief `look`, or a `.cube`\nfile. The grade changes in time, scene by scene. With `look_area` it covers only that part of the frame.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "look_area": {
+          "description": "With `look`: the part of the frame it covers, `[x, y, w, h]` as fractions of the frame (0 to 1), for example\n`[0, 0, 0.5, 1]` for the left half.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "media": {
           "description": "A clip or photo for this scene, inside the project, relative to the brief.",
@@ -701,6 +806,20 @@
             "null"
           ]
         },
+        "motion": {
+          "description": "A motion preset: a camera move, a transition into the scene and a look under one name. `documentary`, `trailer`,\n`vlog`, `noir`, `dream`, `action`, `tech`, `luxury`, `news`, `horror`, `nature`, `sports`, `music_video`,\n`memory`, `product`, `suspense`, `travel`, `reveal`, `impact`, `calm` (`scriptvox recipes --motion` lists what\neach sets). The scene's own `camera`, `transition` and `look` win; the first scene takes no transition.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "A note for whoever edits the brief, such as what to put in this scene (`analyze --like --per-shot` writes\nthem). Nothing reads it while making the video.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "open_image": {
           "description": "A search term for a free picture for this scene, found with no key through `media search`. Each picture keeps its own\nlicence in credits.txt and in export; its terms do not stop the run.",
           "type": [
@@ -714,6 +833,17 @@
             "string",
             "null"
           ]
+        },
+        "presenter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Presenter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A talking head for this scene, from one picture (opt-in part, `scriptvox setup presenter`): the face speaks the\nscene's own words in the scene's voice, and the clip is the scene's picture. Not with `media`, `stock`,\n`open_image` or `generate`; the scene needs a `script`. Slow: about 4 s of CPU a frame at 25 fps."
         },
         "script": {
           "default": "",
@@ -805,6 +935,23 @@
         "text"
       ],
       "type": "object"
+    },
+    "Views": {
+      "anyOf": [
+        {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/Angle"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "A character's `views`: a number (the first 1 to 3 of side, back, three quarters) or a list of named angles."
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -853,7 +1000,7 @@
       ]
     },
     "brand": {
-      "description": "A brand file (JSON, path relative to the brief) with the look of a series: lang, tts, voice, aspect, size, fps,\ncaptions, caption_at, caption_size, caption_outline, caption_box, font, style, background, music_level, transition, look, sfx, music, music_prompt, logo, accent, outro, card_style. A field in the brief wins.",
+      "description": "A brand kit (a JSON file inside the project, path relative to the brief) with the look of a series: lang, tts, voice, aspect, size, fps,\ncaptions, caption_at, caption_size, caption_outline, caption_box, font, style, background, music_level, transition, look, sfx, music, music_prompt, logo, accent, outro, card_style, say. A field in the brief wins. Its logo, font, .cube look and music file are relative to the kit.",
       "type": [
         "string",
         "null"
@@ -874,6 +1021,19 @@
         "null"
       ]
     },
+    "caption_case": {
+      "description": "The case of the caption words: `upper` (all capitals), `lower`, or `mixed` (default: as the script is written).\nOnly the captions change; the cards, the hook and the words file keep the script's case.",
+      "enum": [
+        "upper",
+        "lower",
+        "mixed",
+        null
+      ],
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "caption_outline": {
       "description": "A black outline around the caption letters, in px on a 1080 px short side: 0 to 12 (it follows the frame's\nsize). Default: none inside the box; with `caption_box` 0, a tenth of the caption size.",
       "format": "double",
@@ -891,6 +1051,13 @@
     },
     "captions": {
       "description": "Caption style: `karaoke` (default: up to two lines, the spoken word lights up) , `pop` (1 to 3 big words\nat a time, each page pops in) or `reveal` (up to 3 lines, no box, each word appears when it is said).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "captions_file": {
+      "description": "Caption cues to burn instead of the ones made from the voice, inside the project: the cue file `scriptvox captions\n<run>` writes (JSON with each word's time), or an SRT (its words share each cue's time). One cue is one caption\npage. A cue file made for other spoken words is not used: the captions then follow the voice, with a warning.",
       "type": [
         "string",
         "null"
@@ -919,7 +1086,7 @@
           "type": "null"
         }
       ],
-      "description": "The same person or thing in every generated scene: each still and first frame starts from one reference\npicture, and a clip with no first frame gets one. Name them in the scene prompts as \"the same woman\"."
+      "description": "The same person or thing in every generated scene: each still and first frame starts from one reference\npicture, and a clip with no first frame gets one. Name them in the scene prompts as \"the same woman\". Where they\nmust be recognised, ask for the face toward the camera (a medium shot): reading or looking down hides the face."
     },
     "characters": {
       "description": "Two or more people in one story, each with a `name`. A scene names who is in it with `generate.who`.",
@@ -941,6 +1108,13 @@
         "$ref": "#/$defs/Cutaway"
       },
       "type": "array"
+    },
+    "duck": {
+      "description": "How the music makes room for the voice: `full` (default: the whole bed goes about 9 dB down while the voice\nspeaks) or `band` (only the middle of the music, 300 Hz to 4 kHz where speech lives, goes down; its bass and\nshine stay).",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "duration": {
       "description": "Target length in seconds; the narration is fitted before render. A brief with `duration` and no script, script_file, scenes or lines is a video with no words of that length (picture and `music` only).",
@@ -980,8 +1154,15 @@
         "null"
       ]
     },
+    "judge_takes": {
+      "description": "With `takes`: a vision service (`SCRIPTVOX_VISION_URL`; under `--local-only` one on this machine) scores each\ntake of a scene against its prompt and words (0 to 10, one reason), and the video uses the best. Scores and\nreasons go into `takes.json`. A scene with its own `take` (`resume --take`) is not judged.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "lang": {
-      "description": "en, ar, es, fr, de, pt or id (`scriptvox voices` lists them). Default: detected from the script.",
+      "description": "en, ar, es, fr, de, pt or id (`scriptvox voices` lists them), or one of about 60 more with a local voice (`setup voice-mms --lang <code>`). Default: detected from the script.",
       "type": [
         "string",
         "null"
@@ -1009,7 +1190,7 @@
       "description": "A logo on every frame: a PNG (transparent background) in a top corner, under the captions."
     },
     "look": {
-      "description": "The colour look of the picture: `natural` (default), `warm`, `cool`, `film` (softer colour, more contrast,\na vignette), `punchy` (more contrast and colour), `mono`, or a `.cube` 3D LUT file relative to the brief (a grade\nfrom your colourist). Captions and cards keep their colours.",
+      "description": "The colour look of the picture: `natural` (default), `warm`, `cool`, `film` (softer colour, more contrast,\na vignette), `punchy` (more contrast and colour), `mono`, `sketch` (grey pencil strokes on light paper), `lineart`\n(dark lines on white), `teal_orange`, `bleach`, `noir`, `sepia`, `faded`, `neon`, `golden`, `day_for_night`, `muted`,\n`high_key`, `low_key`, `duotone` (`scriptvox recipes --motion` gives one line each), or a `.cube` 3D LUT file relative to the brief (a grade\nfrom your colourist). Captions and cards keep their colours.",
       "type": [
         "string",
         "null"
@@ -1031,6 +1212,13 @@
     },
     "media_match": {
       "description": "With `media`: each line of the script gets the file from the folder that shows it, instead of the folder order. A\nvision service you set looks at each file once. `plan` sends nothing and names the host; `make` sends the frames and\nlists the picks in `media_match`, and a later `plan` shows them. To change one, write `scenes` yourself.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "motion_blur": {
+      "description": "`true`: motion blur on the picture. Each frame is blended with the one before and after it (1, 2, 1), so a\nmoving shot, a camera move or a fast pan smears as a camera would show it. A still picture does not change.\nCaptions, cards and `html` layers stay sharp: they go on after it.",
       "type": [
         "boolean",
         "null"
@@ -1103,6 +1291,22 @@
         }
       ],
       "description": "An end card after the narration: the picture blurs and darkens, the logo (if any) shows large in the middle,\nand `text` (a call to action, at most 60 characters) under it. The music runs on."
+    },
+    "parallel": {
+      "description": "Generated clip jobs on network rows that `make` keeps going at once: 1 to 32, default 4 (or one per server of a\nrow with more `bases`). Set it to the servers and their `WORKERS` you have: more only waits in their queue. The\nspend cap and the plan approval hold as before; the plan and the result give the count (`generate_at_once`).",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "prefer": {
+      "description": "How `make` picks a video row for a `generate` scene with no `model`: `price` (default, the cheapest), `speed` (the\nshortest measured time, `takes_s`) or `quality` (the most clip checks passed on this machine). The plan's\n`picked:` text shows the score parts; `scriptvox providers --kind video --rank --prefer <x>` lists them.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "say": {
       "additionalProperties": {
@@ -1181,6 +1385,13 @@
         "null"
       ]
     },
+    "stick_figure": {
+      "description": "`true`: a stick-figure video from the script. Each scene with words and no `html` or `overlay` of its own gets\n`html: \"template:stick-figure\"` (needs `scriptvox setup browser`), and its action words pick the pose: `run`\n(ran, rush, fast ...), `jump` (happy, won, hooray ...), `think` (idea, why, remember ...), else `wave`. A `script`\nwith no `scenes` is cut into one scene a sentence.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "stock": {
       "description": "Stock search terms, one per shot, or `auto`.",
       "items": {
@@ -1198,6 +1409,15 @@
         "null"
       ]
     },
+    "takes": {
+      "description": "Takes (2 to 4): each generated scene is made that many times, a contact sheet shows them side by side, and\n`resume <run> --take <scene>=<take>` picks another at no cost. Each take costs as much as the scene. Scenes that\nstart from a picture or a character have one take.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "transition": {
       "description": "The transition between shots: `fade` (default, 0.25 s), `slide`, `cut`, `wipe`, `push`, `cover`,\n`dissolve`, `blur`, `circle`, `dip` (through black), `flash` (through white), `pixel`, `radial`, `wind`, `zoom`,\n`reveal`, `iris`, `split`, `slice` or `rise`.\nSideways moves follow the reading direction. A scene's own `transition` wins for the cut into that scene.",
       "type": [
@@ -1206,7 +1426,7 @@
       ]
     },
     "tts": {
-      "description": "TTS engine: edge, elevenlabs, kokoro, kokoro-rust, selfhost (an open voice on your own GPU service), or none: no voice, the script runs\nas captions at reading pace over the picture and any music. `reveal` captions suit it.",
+      "description": "TTS engine: edge, elevenlabs, kokoro, kokoro-rust, mms (a local voice of one more language, `setup voice-mms`), selfhost (an open voice on your own GPU service), or none: no voice, the script runs\nas captions at reading pace over the picture and any music. `reveal` captions suit it.",
       "type": [
         "string",
         "null"
@@ -1231,6 +1451,13 @@
       "format": "double",
       "type": [
         "number",
+        "null"
+      ]
+    },
+    "voice_sample": {
+      "description": "A voice sample to clone (wav or mp3 inside the project), with `tts: selfhost`: the open voice on your own GPU\nservice speaks the script in that voice. It needs a consent record first (`scriptvox voices add --sample f\n--own`, or `--consent <proof>` for another person). The result says the voice is an AI clone.",
+      "type": [
+        "string",
         "null"
       ]
     },

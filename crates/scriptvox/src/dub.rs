@@ -11,7 +11,7 @@ fn fail(exit: Exit, msg: impl Into<String>, fix: impl Into<String>) -> Envelope 
     Envelope::fail("dub", exit, msg.into(), Some(fix.into()))
 }
 
-fn stem(p: &Path) -> String {
+pub(crate) fn stem(p: &Path) -> String {
     p.file_stem()
         .map_or("video".into(), |s| s.to_string_lossy().into_owned())
 }
@@ -183,6 +183,8 @@ pub struct Brief<'a> {
     /// `--caption-size`, `--caption-outline`, `--caption-box`: they go into the brief as its three fields.
     pub caption_style: &'a crate::caption_style::Style,
     pub base_sound: Option<&'a str>,
+    /// `--voice-sample`: brief `voice_sample`, the open voice clones it (consent record first).
+    pub voice_sample: Option<&'a Path>,
     pub local_only: bool,
     pub use_system: bool,
 }
@@ -289,6 +291,14 @@ pub fn brief(b: &Brief) -> Result<PathBuf, Box<Envelope>> {
     });
     let mut body = json!({"base_video": video, "aspect": aspect, "base_sound": sound, "lines": lines,
         "lang": b.lang, "tts": b.tts, "voice": b.voice});
+    if let Some(s) = b.voice_sample {
+        // The brief is written elsewhere: the sample goes in as a full path.
+        let full = std::path::absolute(s).unwrap_or_else(|_| s.to_path_buf());
+        body["voice_sample"] = json!(full);
+        if b.tts.is_none() {
+            body["tts"] = json!("selfhost");
+        }
+    }
     if let Some(s) = second {
         body["captions_second"] = json!(s);
     }
@@ -376,6 +386,11 @@ pub fn finish(mut env: Envelope, input: &Path, lipsync: bool, use_system: bool) 
             max_spend: None,
             plan_only: false,
             idempotency_key: None,
+            song: None,
+            generated: false,
+            own: false,
+            consent: None,
+            test_pattern: false,
             seed: None,
         });
         let _ = std::fs::remove_file(&padded);

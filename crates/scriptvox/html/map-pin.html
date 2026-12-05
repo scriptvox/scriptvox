@@ -1,0 +1,19 @@
+.pin{position:absolute;width:7vmin;height:9.5vmin;margin:-9.5vmin 0 0 -3.5vmin;opacity:0;color:var(--accent)}.pin svg{width:100%;height:100%;display:block}
+.sd{position:absolute;width:5vmin;height:1.6vmin;margin:-.8vmin 0 0 -2.5vmin;border-radius:50%;background:rgba(0,0,0,.45);opacity:0}
+.wave{position:absolute;width:4vmin;height:4vmin;margin:-2vmin 0 0 -2vmin;border-radius:50%;border:.5vmin solid var(--accent);box-sizing:border-box;opacity:0}
+.tag{position:absolute;font-weight:800;font-size:4.4vmin;background:rgba(0,0,0,.7);padding:.6vmin 1.8vmin;border-radius:1vmin;white-space:nowrap;opacity:0;transform:translate(-50%,-15vmin)}
+#shape{display:none}
+</style></head><body><svg id="shape" viewBox="0 0 24 32"><path d="M12 0C5.4 0 0 5.2 0 11.7 0 20.5 12 32 12 32s12-11.5 12-20.3C24 5.2 18.6 0 12 0z" fill="currentColor"/><circle cx="12" cy="11.5" r="4.6" fill="#fff"/></svg><div id="p"></div><script>
+/*BOOT*/
+// Pins drop in turn on the scene's own map or picture: `pins` [{x, y, label}] as fractions of the frame (at most 6), or one `x`, `y`, `label`.
+const P = (Array.isArray(D.pins) ? D.pins : [{ x: D.x ?? 0.5, y: D.y ?? 0.45, label: D.label }]).slice(0, 6);
+const parts = P.map((q) => { const sd = el("div", "sd"), wave = el("div", "wave"), pin = el("div", "pin"), tag = el("div", "tag sh", q.label || "");
+  const svg = document.getElementById("shape").cloneNode(true); svg.removeAttribute("id"); pin.append(svg);
+  if (!q.label) tag.style.display = "none"; document.getElementById("p").append(sd, wave, pin, tag); return { q, sd, wave, pin, tag }; });
+const each = Number(D.each ?? 0.5);
+onFrame((t) => parts.forEach(({ q, sd, wave, pin, tag }, i) => { const W = innerWidth, H = innerHeight, x = Number(q.x) * W, y = Number(q.y) * H, s = t - i * each, k = clamp(s / 0.45);
+  const b = Math.max(0, s - 0.45), drop = k < 1 ? -(1 - k * k) * H * 0.25 : -Math.abs(Math.sin(b * 14)) * Math.exp(-b * 8) * H * 0.02;
+  for (const e of [sd, wave, pin, tag]) Object.assign(e.style, { left: `${x}px`, top: `${y}px` });
+  Object.assign(pin.style, { opacity: k > 0 ? 1 : 0, transform: `translateY(${drop}px)` }); sd.style.opacity = k * 0.9;
+  const w = (b % 1.4) / 1.4; Object.assign(wave.style, { opacity: b > 0 ? 1 - w : 0, transform: `scale(${1 + w * 3})` }); tag.style.opacity = ease((s - 0.5) / 0.3); }));
+</script></body></html>

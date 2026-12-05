@@ -45,6 +45,13 @@ const MAX_GAIN_DB: f64 = 14.0;
 /// The ducking chain: input `[bed]` is compressed by the voice `[vs]` (sidechain). It lowers the bed about 9 dB under
 /// a voice at `VOICE_IN_MIX` (5 Nov 2026: threshold 0.02, ratio 10 took the bed 31 dB under the voice, so it could not
 /// be heard and `music_level` changed nothing).
+/// Brief `duck: band` (MILESTONE-RIVALS M5; HyperFrames claims a voice band carved out of the bed, idea only): the
+/// bed is split at 300 Hz and 4 kHz, only the middle band, where speech lives, is pressed down under the voice, and
+/// the three bands are added back. The bass and the shine of the music stay while the voice speaks.
+pub fn carve_chain() -> &'static str {
+    "[bed]acrossover=split='300 4000':order=4th[blo][bmid][bhi];[bmid][vs]sidechaincompress=threshold=0.02:ratio=8:attack=10:release=350:makeup=1[bmd];[blo][bmd][bhi]amix=inputs=3:normalize=0[duck]"
+}
+
 pub fn duck_chain() -> &'static str {
     "[bed][vs]sidechaincompress=threshold=0.04:ratio=3:attack=15:release=450:makeup=1[duck]"
 }
@@ -236,6 +243,7 @@ pub fn master(
     clips: &[ClipSound],
     secs: f64,
     gap_db: f64,
+    band: bool,
 ) -> Result<PathBuf, String> {
     let mix = dir.join("mix.wav");
     let mut a: Vec<String> = vec!["-i".into(), voice.to_string_lossy().into_owned()];
@@ -272,7 +280,7 @@ pub fn master(
             a.extend(["-i".into(), f.to_string_lossy().into_owned()]);
             format!(
                 "{voice_in},asplit[v][vs];[1:a]aresample=48000,{tail}volume={bed_db:.2}dB,afade=t=in:d=1,afade=t=out:st={fade:.3}:d=1[bed];{};[v][duck]amix=inputs=2:normalize=0[m]",
-                duck_chain()
+                if band { carve_chain() } else { duck_chain() }
             )
         }
     };
@@ -412,7 +420,8 @@ pub fn master(
 
 /// `loudnorm print_format=json` values for a file.
 pub fn measure(ff: &Ffmpeg, dir: &Path, file: &Path) -> Result<Value, String> {
-    let o = std::process::Command::new(&ff.ffmpeg)
+    let o = ff
+        .command()
         .current_dir(dir)
         .args(["-hide_banner", "-nostdin"])
         .args(crate::media_gate::input_in(dir, file)?)

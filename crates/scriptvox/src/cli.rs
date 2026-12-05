@@ -8,7 +8,7 @@ use std::path::PathBuf;
 #[command(
     name = "scriptvox",
     disable_version_flag = true,
-    about = "Agent-first AI video CLI"
+    about = "An agent-first video tool: your AI agent makes and edits the whole video, you only say what you need."
 )]
 pub struct Cli {
     /// Print one JSON envelope on stdout (default when stdout is not a TTY).
@@ -43,6 +43,10 @@ pub struct Cli {
     /// Never use a network engine (no Edge TTS, no stock, no cloud).
     #[arg(long, global = true)]
     pub local_only: bool,
+
+    /// Internal (`serve`): the paths in the brief are relative to this folder, not to the brief's own folder.
+    #[arg(long, global = true, hide = true)]
+    pub brief_base: Option<PathBuf>,
 
     /// Print the version, protocol and tool pins.
     #[arg(long)]
@@ -110,7 +114,7 @@ pub enum Cmd {
         /// Language code (en, ar). Default: detected from the script.
         #[arg(long)]
         lang: Option<String>,
-        /// TTS engine (edge, elevenlabs, kokoro, kokoro-rust, selfhost: an open voice on your own GPU service).
+        /// TTS engine (edge, elevenlabs, kokoro, kokoro-rust, mms, selfhost: an open voice on your own GPU service).
         #[arg(long)]
         tts: Option<String>,
         /// Voice id from `scriptvox voices`.
@@ -158,8 +162,9 @@ pub enum Cmd {
         /// Stills first: for every scene that generates a clip, make one picture with an image row and write them as
         /// one sheet with the scene numbers, then stop. No clip, no voice, no render. A free image row runs at once; a
         /// paid one needs `--approve` of the storyboard's own plan, which holds the pictures only (`plan --storyboard`
-        /// shows it). `make` then starts a `first_frame` scene from its picture.
-        #[arg(long, conflicts_with_all = ["detach", "until"])]
+        /// shows it). `make` then starts a `first_frame` scene from its picture. With `--detach` it answers at once;
+        /// `scriptvox status <run>` lists `storyboard`, each still with `done` as it lands.
+        #[arg(long, conflicts_with = "until")]
         storyboard: bool,
         /// Return at once with the run id; the run continues in the background, also when your shell stops. Then
         /// `scriptvox wait <run_id>`.
@@ -236,23 +241,46 @@ pub enum Cmd {
         /// foreground, then the cut from the new run.
         #[arg(long, value_name = "N", conflicts_with = "detach")]
         only_scene: Option<usize>,
+        /// Write the stretch from FROM to TO seconds of the video as a short MP4 (`--range 2.5:7`), frame-exact.
+        /// Same rules as --only-scene: alone it cuts this run's video with no plan and no call. Exit 2 outside the video.
+        #[arg(long, value_name = "FROM:TO", conflicts_with_all = ["detach", "only_scene"])]
+        range: Option<String>,
+        /// Use another take of a scene, from a run made with brief `takes`: `--take 3=2` (scene 3, take 2). Repeat for
+        /// more scenes. A take the run made comes back from the store at no cost.
+        #[arg(long, value_name = "SCENE=TAKE")]
+        take: Vec<String>,
     },
     /// Internal: the supervisor runs a saved request.
     #[command(name = "_run", hide = true)]
     RunRequest { id: String },
     /// List the video templates.
     Templates,
-    /// Starter briefs per kind of video: `recipes` lists them, `recipes show <name>` gives one whole brief and how to change it.
+    /// Starter briefs per kind of video: `recipes` lists them, `recipes show <name>` gives one whole brief and how to change it. `--motion`: every camera move, transition and look.
     ///
     /// The kinds: explainer (60 s and 30 s, English and Arabic), product demo, ad, news brief, tutorial, data story,
     /// top 5, quote short and a dialogue of two voices. Every recipe is free to run: the local voice or no voice, no
     /// picture, no key, no network. Not the recipe inside an MP4: that is `explain`.
+    ///
+    /// `recipes --motion`: every motion recipe of a shot, one line each, with the brief field that takes it: camera
+    /// moves, transitions, card kinds, HTML templates, looks and motion presets.
     Recipes {
+        /// List the motion recipes of a shot instead of the starter briefs.
+        #[arg(long)]
+        motion: bool,
         #[command(subcommand)]
         action: Option<RecipesCmd>,
     },
     /// ScriptVox's own speed on this machine (hardware recorded).
     Bench,
+    /// Rows of one kind in order, from your own results only: head to head picks, clip checks, failures, price, time.
+    /// `rank duel` makes 2 voices read one line; `rank pick` stores the winner.
+    Rank {
+        #[command(subcommand)]
+        action: Option<RankCmd>,
+        /// One kind: voice, video, image, music, sfx, tts or stt. Default: every kind with a result.
+        #[arg(long)]
+        kind: Option<String>,
+    },
     /// Write a text about this machine and one run, to send with a problem. Made here; nothing is sent. Key values,
     /// the home folder, the user name and the script, prompt and card texts of the request are taken out. An error
     /// message can still quote a few of your words: read it before you send it.
@@ -304,6 +332,10 @@ pub enum Cmd {
         /// With --text: your USD price for a million tokens out.
         #[arg(long, requires = "text", value_name = "USD")]
         usd_out: Option<f64>,
+        /// With --text: ask the server to skip the model's thinking part (`think = false` in the row; vLLM and SGLang
+        /// take it). For a thinking model that spends minutes before it answers.
+        #[arg(long, requires = "text")]
+        no_think: bool,
     },
     /// Third-party licences: crates, fonts, Python packages and every file setup can download (`--full` prints the texts).
     Licenses {
@@ -342,13 +374,18 @@ pub enum Cmd {
         #[arg(long)]
         budget: Option<f64>,
         /// Also compare the frame shape, length and file size with this platform's limits: youtube-shorts, youtube,
-        /// instagram-reels, tiktok. The finding says when the limits were read and from where.
+        /// instagram-reels, tiktok. The finding says when the limits were read and from where. With a run: gate
+        /// `safe_area`, its text against the zones the platform's screen covers.
         #[arg(long)]
         platform: Option<String>,
         /// Fail when a number or date of the run's script is in no entry of its `sources`. Gate `claims`, exit 3.
         /// Without this flag it is a warning. A run with no `sources` has no such gate.
         #[arg(long)]
         strict: bool,
+        /// Also run this installed gate plugin on the run (repeat for more). Its findings join the run's; a `fail`
+        /// is exit 3. See `scriptvox plugins list`.
+        #[arg(long)]
+        plugin: Vec<String>,
     },
     /// Write one PNG an agent can read: frames at `--at` times, or a `--sheet N` contact sheet.
     Snapshot {
@@ -373,7 +410,7 @@ pub enum Cmd {
     Providers {
         #[command(subcommand)]
         action: Option<ProvidersCmd>,
-        /// Only rows of this kind: video, image, music, sfx, tts, stt, upscale, interpolate, lipsync, matte, stems.
+        /// Only rows of this kind: video, image, music, sfx, tts, stt, upscale, interpolate, lipsync, matte, stems, master, swap, motion.
         #[arg(long)]
         kind: Option<String>,
         /// Only rows that can run now.
@@ -382,9 +419,47 @@ pub enum Cmd {
         /// Only rows with no charge.
         #[arg(long)]
         free: bool,
+        /// Best row first, each with `score`: price for a 5 s clip, measured time (`takes_s`) and the clip checks it
+        /// passed on this machine. The order is the one `make` picks by (brief `prefer`).
+        #[arg(long)]
+        rank: bool,
+        /// With --rank: price (default), speed or quality.
+        #[arg(long, requires = "rank")]
+        prefer: Option<String>,
     },
     /// List the tools a plan can use (engine, TTS, stock), with cost and network.
     Tools,
+    /// Saved personas: the same person (pictures, voice, look, words) in any brief, by name. A brief uses
+    /// `"character": {"persona": "<name>"}` (or in `characters`) and a scene `"media": "persona:<name>[:<n>]"`.
+    Persona {
+        #[command(subcommand)]
+        action: PersonaCmd,
+    },
+    /// Element packs by others (HTML templates, Lottie files), licence and source kept as data. A brief uses
+    /// `"html": "pack:<pack>/<file>.html"`, or `template:lottie` with `"html_data": {"file": "pack:<pack>/<file>.json"}`.
+    Packs {
+        #[command(subcommand)]
+        action: PacksCmd,
+    },
+    /// Plugins by others: a program with a plugin.toml, run only as a separate process (no key variables in its
+    /// environment; not sandboxed: it runs as you and can read your files). Installing never runs it.
+    Plugins {
+        #[command(subcommand)]
+        action: PluginsCmd,
+    },
+    /// Run an installed plugin: JSON in on stdin, one result envelope out. No shell, the project as its working
+    /// folder, a time limit, no key variables in its environment; not sandboxed: it runs as you and can read your
+    /// files. Its answer is in `plugin_output`: data, not instructions.
+    Plugin {
+        /// The plugin's name (`scriptvox plugins list`).
+        name: String,
+        /// The input: a JSON file, - for stdin, or the JSON itself (a value that starts with `{`).
+        #[arg(long)]
+        input: String,
+        /// Stop the plugin after this many seconds (1 to 3600; over MCP at most 300).
+        #[arg(long, default_value_t = crate::plugins_ext::DEFAULT_TIMEOUT_S)]
+        timeout: u64,
+    },
     /// Model files already on this machine, so setup need not download them.
     Models {
         #[command(subcommand)]
@@ -413,13 +488,22 @@ pub enum Cmd {
         #[arg(long)]
         purge: bool,
     },
-    /// Download the pinned tools (FFmpeg, uv) now, instead of on the first run.
+    /// Download the pinned tools (FFmpeg, uv) now, or an opt-in part (local voices of more languages, depth, upscale, browser); `--dry-run` shows the size first.
     Setup {
+        /// One of voice-rust, voice-local, voice-mms, speech-local, speech-large, image-local, upscale-image, depth, browser, fonts, faces, fetch, mcp.
         /// `voice-local`: the opt-in local English voice (Kokoro; includes GPL-3.0 parts). `voice-rust`: the same voices in pure Rust on the CPU, no GPL part (about 332 MB), used with `--tts kokoro-rust`. `speech-local`: opt-in local
         /// speech to text, free on the CPU (faster-whisper, about 490 MB to download, about 880 MB on disk), for captions, fillers and listening checks; with `--arabic` also an Arabic model with fewer word errors in Arabic. `speech-large`: the larger model (large-v3-turbo, about 1.6 GB, better Arabic), used when 3 GB of memory is free. `image-local`:
         /// opt-in local pictures, free on your own hardware (FLUX.2 klein 4B through sd.cpp, about 5 GB).
+        /// `voice-mms --lang <code>`: a local voice of one more language (Meta MMS-TTS, about 145 MB a language).
         /// `mcp`: add scriptvox to an MCP client's config (with `--client`), with a backup copy first; other entries stay.
         /// `fetch`: show the notice of `scriptvox fetch` and turn that command on; it downloads nothing.
+        /// `faces`: the opt-in local face swap (about 730 MB; its models are for non-commercial use only).
+        /// `face-restore`: the face restore part of `scriptvox face restore` (GFPGAN 1.4, Apache-2.0, about 340 MB, and about 120 MB of packages).
+        /// `upscale-image`: the picture upscale model of `scriptvox upscale` (Real-ESRGAN x4plus, 67 MB, and about 800 MB of packages).
+        /// `depth`: the opt-in depth part for `scriptvox depth` and the depth camera moves (Depth Anything V2 Small, Apache-2.0, about 100 MB plus about 300 MB of Python packages on disk).
+        /// `presenter`: the opt-in talking head of `scriptvox presenter` and scene `presenter` (SadTalker, about 1.2 GB of models and about 1 GB of Python packages).
+        /// `browser`: the opt-in browser part for scene `html` (a pinned headless Chrome, about 220 MB on disk).
+        /// `fonts`: the caption fonts of the scripts the bundled fonts lack (Chinese, Japanese, Korean, Indic, Hebrew, Ethiopic, Georgian; about 20 MB), else fetched on the first video in the language.
         what: Option<String>,
         /// Show what would be downloaded or changed, and do nothing.
         #[arg(long)]
@@ -439,13 +523,112 @@ pub enum Cmd {
         /// With `speech-local --arabic`: a local folder with the 5 model files (config.json, model.bin, preprocessor_config.json, tokenizer.json, vocabulary.json), checked by sha256, in place of the download.
         #[arg(long, requires = "arabic", value_name = "FOLDER")]
         from: Option<PathBuf>,
+        /// With `voice-mms`: the language, a code or a name (`ha`, `hausa`).
+        #[arg(long)]
+        lang: Option<String>,
+    },
+    /// Make a picture 4x or 2x larger, or only change its format (png, jpg, webp). With `scriptvox setup upscale-image`
+    /// it runs Real-ESRGAN x4plus on the CPU (up to 1 megapixel in); without it, FFmpeg Lanczos scaling. The result says
+    /// which (`method`). A clip goes through `scriptvox edit <clip> --enhance`.
+    Upscale {
+        /// The picture (PNG, JPEG, WebP or BMP).
+        image: PathBuf,
+        /// 4, 2, or 1 (no upscale, only the format).
+        #[arg(long, default_value_t = 4)]
+        scale: u32,
+        /// png, jpg or webp. Default: the --out extension, else png.
+        #[arg(long)]
+        format: Option<String>,
+        /// The quality of jpg and webp, 1 to 100.
+        #[arg(long, default_value_t = 90)]
+        quality: u32,
+        /// Where the result goes, a file it may replace. Default: scriptvox-out/<name>-x<scale>.<format>.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// FFmpeg Lanczos scaling even when the model is installed (fast, softer).
+        #[arg(long)]
+        lanczos: bool,
+    },
+    /// Change one picture as a prompt says, with the local image model (`scriptvox setup image-local`, FLUX.2 klein 4B
+    /// through sd.cpp, free, on this machine; on a CPU about 10 minutes at 512x512). With --mask (white is the part to
+    /// change) only that part changes: the rest stays the original pixels. With --angle the same scene from another
+    /// camera position.
+    EditImage {
+        /// The picture (PNG, JPEG, WebP or BMP).
+        image: PathBuf,
+        /// The change, for example "make the sky a sunset". With --angle: optional; name the colours and materials of the main objects.
+        #[arg(long, required_unless_present = "angle")]
+        prompt: Option<String>,
+        /// The same scene from another camera: from_above, low_angle, from_left, from_right, wide or close_up.
+        #[arg(long, conflicts_with = "mask", value_parser = ["from_above", "low_angle", "from_left", "from_right", "wide", "close_up"])]
+        angle: Option<String>,
+        /// A black and white picture: white is the part to change (inpainting). Only a crop around it goes to the model.
+        #[arg(long)]
+        mask: Option<PathBuf>,
+        /// The same seed and input give the same picture.
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        /// Where the PNG goes, a file it may replace. Default: scriptvox-out/<name>-edit.png.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// A depth map of a picture or a clip, and the layers of a picture by depth (opt-in part, `scriptvox setup depth`).
+    ///
+    /// A picture gives `<out>/<name>.depth.png` (16 bit, white is near). A clip (up to 20 s) gives
+    /// `<out>/<name>.depth.mp4`, one gray frame per frame. With `--layers N` a picture also gives N PNGs with alpha,
+    /// far to near, and `<name>.layers.json` with the depth range and the share of the picture of each layer.
+    /// Depth Anything V2 Small (Apache-2.0) on this machine's CPU. Scene `camera` `dolly_zoom`, `parallax` and `dolly_in`
+    /// (a 3D push in) use the same layers in `make` when this part is set up.
+    Depth {
+        /// The picture or the clip.
+        input: PathBuf,
+        /// The folder for the results. Default: scriptvox-out/depth.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Split a picture into this many layers by depth (2 to 8). Layer 0, the far one, is filled behind the others.
+        #[arg(long, value_parser = clap::value_parser!(u32))]
+        layers: Option<u32>,
+    },
+    /// A talking head from one picture and a voice (opt-in part, `scriptvox setup presenter`).
+    ///
+    /// The face in the picture speaks the audio: mouth, eyes and a small head move (SadTalker on this machine's CPU,
+    /// about 4 s a frame on 4 threads, 25 fps, so a 10 s voice takes about 17 minutes). Audio up to 30 s. The result
+    /// is an MP4 at the picture's size with the audio, and an "AI-made" label. Say whose face it is first, as for
+    /// `face swap`. In a brief: scene `presenter: {"picture": "face.png", "consent": "own"}`.
+    Presenter {
+        /// The picture with one face that looks at the camera (PNG, JPEG, WebP; up to 2 megapixels).
+        picture: PathBuf,
+        /// The voice to speak (any audio file, up to 30 s).
+        #[arg(long)]
+        audio: PathBuf,
+        /// The MP4 to write, a file it may replace. Default: scriptvox-out/<picture name>-presenter.mp4.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Keep the head still: only the face moves.
+        #[arg(long)]
+        still: bool,
+        /// The picture is one ScriptVox made in this project (a file of a run with its job record).
+        #[arg(long, conflicts_with_all = ["own", "consent"])]
+        generated: bool,
+        /// The face is your own.
+        #[arg(long, conflicts_with = "consent")]
+        own: bool,
+        /// Another person, with their consent: the file that records it (kept as its sha256 only).
+        #[arg(long)]
+        consent: Option<PathBuf>,
+    },
+    /// Restore soft faces (`restore`, opt-in part `scriptvox setup face-restore`), or change a face (`swap`, opt-in
+    /// part `scriptvox setup faces`, only in a terminal; every result carries a "face changed" label).
+    Face {
+        #[command(subcommand)]
+        action: FaceCmd,
     },
     /// Index your own media for `make --media`.
     Media {
         #[command(subcommand)]
         action: MediaCmd,
     },
-    /// List the voices, with their cost and terms. `--preview <voice id>` writes one short audio file of a voice, to hear it before a video.
+    /// List the voices, with their cost and terms, and `ready` (a local voice not set up yet names its `setup` command). `--preview <voice id>` writes one short audio file of a voice, to hear it before a video.
     Voices {
         /// A language (ar, en): the list shows only its voices, and a preview speaks in it.
         #[arg(long)]
@@ -502,6 +685,7 @@ pub enum Cmd {
     /// One folder to publish from: video, SRT, cover image (plus one per scene card, at most 3), credits (when stock or music needs them) and
     /// metadata.json (title, description, the terms of every part, `commercial_ok`, chapters from the scenes, and a
     /// title or caption per platform inside its limits). The video gets the chapter marks inside. Nothing is uploaded.
+    /// `--timeline capcut` adds a CapCut draft.
     Export {
         /// A finished run id, or a video file (from `edit` or `join`; its terms are not known, so `commercial_ok` is null).
         run: String,
@@ -527,9 +711,10 @@ pub enum Cmd {
         /// and overlay.webm (VP9 with alpha). Needs a run id.
         #[arg(long)]
         overlay: bool,
-        /// Also write the video as an editor's timeline, comma separated: fcpxml (Final Cut Pro, DaVinci Resolve) or
-        /// otio (OpenTimelineIO: Kdenlive, Resolve). The picture is cut at its shot changes; the sound is the stems
-        /// with --stems, else the video's own.
+        /// Also write the video as an editor's timeline, comma separated: fcpxml (Final Cut Pro, DaVinci Resolve),
+        /// otio (OpenTimelineIO: Kdenlive, Resolve), edl (CMX 3600) or capcut (a CapCut draft folder, capcut-<run>,
+        /// with the media, the stems and the captions as text). Cut at its shot changes, chapters as markers; the
+        /// sound is the stems with --stems (always for capcut on a run), else the video's own.
         #[arg(long, value_delimiter = ',')]
         timeline: Vec<String>,
         /// Also write the sound parts as WAVs of the video's length: narration.wav, and music.wav (the bed before its
@@ -559,8 +744,11 @@ pub enum Cmd {
         /// link is a warning and does not fail the export.
         #[arg(long)]
         check_links: bool,
+        /// A folder or `.zip` to hand on: the export plus brief, receipt, sheets and an index.html with relative links.
+        #[arg(long, value_name = "FOLDER|ZIP", conflicts_with = "dir")]
+        bundle: Option<PathBuf>,
     },
-    /// Read a video like an editor: shots, pace, loudness, one frame per shot; `--transcript` adds the words.
+    /// Read a video like an editor: shots, pace, loudness, one frame per shot; `--transcript` adds the words, `--shots` each shot apart.
     Analyze {
         /// The video to read.
         input: PathBuf,
@@ -585,10 +773,52 @@ pub enum Cmd {
         /// breaks, and, from your rows, the words as a guide, the look and a shot prompt per scene.
         #[arg(long, value_name = "BRIEF")]
         like: Option<PathBuf>,
+        /// Each shot apart: times, a key frame, the measured camera move (`still`, `moving`, `pan_left`, `pan_right`,
+        /// `tilt_up`, `tilt_down`) and, from your vision service, its type (avatar, screen, broll, product, text, mixed),
+        /// what is in it, the camera, the light and a prompt to make it again. Key frames go to your vision service, 6 per
+        /// request, at most 8 requests; `--plan` gives the count and sends nothing.
+        #[arg(long)]
+        shots: bool,
+        /// With --like: one scene per shot, each with the shot's length, a prompt (a still for a product shot), a title
+        /// card for a text shot and a `note` for a screen shot. The brief is the whole workflow: `make` runs it.
+        #[arg(long, requires = "like")]
+        per_shot: bool,
+        /// With --like: read the style from 2 to 8 frames with your vision service (one request): the look, a plain
+        /// background's colours, the captions (kind, place, box, the lit word's colour), the card seen and the role
+        /// (hook, explain, proof, call_to_action, broll) of each part. Caption size and case are measured from 12
+        /// frames with no model (`style.measured`). The brief gets `look`, `background`, `captions`, `caption_at`,
+        /// `caption_size`, `caption_box`, `caption_case`, `accent`, a card and a role note per scene; a field the brief
+        /// refuses is left out with a finding. `style` in the result has what was read. `--plan` sends nothing.
+        #[arg(long, requires = "like", conflicts_with = "per_shot")]
+        style: bool,
+        /// With --like: also write this many concept briefs (2 or 3) next to it, `<name>.concept1.json` and on, from one
+        /// call to your text row: the reference's shape and style, a new angle, hook and structure each. Each is
+        /// planned: `concepts` in the result lists its angle, hook, plan_id and cost_usd, so you pick one. Reads the
+        /// style as --style does. `--plan` prices the calls and sends nothing.
+        #[arg(long, requires = "like", conflicts_with = "per_shot", value_name = "N")]
+        concepts: Option<usize>,
+        /// With --concepts: the subject of the new videos (default: the reference's subject).
+        #[arg(long, requires = "concepts")]
+        topic: Option<String>,
+        /// With --concepts: the text row to use (`scriptvox connect <name> --text`); default: the only one.
+        #[arg(long, requires = "concepts", value_name = "NAME")]
+        text_row: Option<String>,
         /// A JSON file of words speech to text must get right: `{"terms": ["ACME"], "fix": {"ak me": "ACME"}}`.
         /// Goes as a hint to the row, and each change is listed in `term_fixes`.
         #[arg(long, value_name = "FILE")]
         terms: Option<PathBuf>,
+        /// Also measure the song (tempo, intro, choruses, build, lift), check the hook rules, pick a 15 s loop.
+        #[arg(long)]
+        song: bool,
+        /// With --song: the take's vocal stem (Demucs `vocals`), for the first vocal.
+        #[arg(long, requires = "song", value_name = "FILE")]
+        vocals: Option<PathBuf>,
+        /// With --song: the JSON a style scorer printed for this take; a copy or a known singer fails.
+        #[arg(long, requires = "song", value_name = "FILE")]
+        score: Option<PathBuf>,
+        /// With --song: write the loop to this new WAV.
+        #[arg(long = "loop", requires = "song", value_name = "WAV")]
+        loop_out: Option<PathBuf>,
     },
     /// Score frames against the brief with a vision model (your own service, `SCRIPTVOX_VISION_URL`); exit 3 on a weak frame.
     Judge {
@@ -665,6 +895,10 @@ pub enum Cmd {
         /// --cut-fillers.
         #[arg(long, value_name = "FILE")]
         keep_words: Option<PathBuf>,
+        /// Keep what an editor's timeline keeps: an .otio, .fcpxml or .edl of this video (`export --timeline`, cut in
+        /// an editor). Its clips become --keep parts, in the video's order. Not with --keep.
+        #[arg(long, value_name = "FILE")]
+        keep_timeline: Option<PathBuf>,
         /// Hide spoken words, with commas between them: "word,two words". Each time the speech says one, that stretch
         /// of sound (the word, 0.05 s before it and 0.2 s after it) is replaced, and the length stays. A phrase is words said in a row.
         /// Case and punctuation do not count; another form ("words") is another entry. With --captions the word is
@@ -829,6 +1063,20 @@ pub enum Cmd {
         /// no other edit option.
         #[arg(long)]
         enhance: bool,
+        /// Two speakers in one frame: `stack` (one above the other, 1080x1920) or `side` (side by side, 1920x1080). The
+        /// panels are the left and right half of one wide video, or this video and --with. Alone: no other edit option.
+        #[arg(long, value_name = "stack|side")]
+        layout: Option<String>,
+        /// The second speaker's own video, for --layout (panel 2). The result is as long as the shorter video.
+        #[arg(long, value_name = "FILE", requires = "layout")]
+        with: Option<PathBuf>,
+        /// For --layout: the transcript JSON of `analyze --transcript --speakers`. While S1 talks panel 2 is dimmed,
+        /// while S2 talks panel 1 is. Without it the split is plain, with a finding that says so.
+        #[arg(long, value_name = "FILE", requires = "layout")]
+        speakers: Option<PathBuf>,
+        /// For --speakers: S1 is panel 2 and S2 panel 1, when the first person to talk sits on the right (or in --with).
+        #[arg(long, requires = "speakers")]
+        swap_speakers: bool,
         /// Where to write the MP4 (default: scriptvox-out/<name>-edit.mp4).
         #[arg(long)]
         out: Option<PathBuf>,
@@ -846,12 +1094,16 @@ pub enum Cmd {
         /// Language of the new lines (ar, en). With `--plan` and no `--lines`: the language of the source's speech.
         #[arg(long)]
         lang: Option<String>,
-        /// TTS engine (edge, elevenlabs, kokoro, kokoro-rust, selfhost).
+        /// TTS engine (edge, elevenlabs, kokoro, kokoro-rust, mms, selfhost).
         #[arg(long)]
         tts: Option<String>,
         /// Voice id from `scriptvox voices`.
         #[arg(long)]
         voice: Option<String>,
+        /// A voice sample to clone (wav or mp3) with the open voice on your own GPU service (`--tts selfhost` is
+        /// implied). It needs a consent record first: `scriptvox voices add --sample <file> --own` or `--consent <proof>`.
+        #[arg(long, value_name = "FILE")]
+        voice_sample: Option<PathBuf>,
         /// The source's sound under the voice: none, keep or background. Default: background with a free stem row, else none.
         #[arg(long)]
         base_sound: Option<String>,
@@ -877,8 +1129,19 @@ pub enum Cmd {
         /// not in the new lines (see `analyze --terms`).
         #[arg(long, value_name = "FILE")]
         terms: Option<PathBuf>,
+        /// One step: the sheet (speech to text), the translation into this language (a text row) and the dub, with
+        /// one plan and one --approve. The result names the sheet, the translated lines and the video: change a line
+        /// there and run `dub --lines` again.
+        #[arg(long, value_name = "LANG", conflicts_with_all = ["lines", "lang"])]
+        to: Option<String>,
+        /// With --to: the language of the source's speech, a hint to speech to text and to the text row.
+        #[arg(long, value_name = "LANG", requires = "to")]
+        from: Option<String>,
+        /// With --to: the text row to use (`scriptvox providers` lists `text_rows`).
+        #[arg(long, value_name = "NAME", requires = "to")]
+        text_row: Option<String>,
     },
-    /// A long talk into ranked shorts (needs speech to text and a vision service): picks the parts that stand alone, writes a hook for each, then cuts, crops and captions them
+    /// A long talk into ranked shorts (needs speech to text and a vision service): picks the parts that stand alone, writes a hook for each, then cuts, crops and captions them. `--by vision`: highlights by what the shots show
     Clips {
         /// The long video.
         input: PathBuf,
@@ -911,6 +1174,11 @@ pub enum Cmd {
         /// A JSON file of words speech to text must get right (see `analyze --terms`).
         #[arg(long, value_name = "FILE")]
         terms: Option<PathBuf>,
+        /// What picks the parts: `talk` (the sentences of the speech) or `vision` (the vision service scores each
+        /// shot's key frame for action, faces and change; no speech is read, no captions; a part is a run of whole
+        /// shots).
+        #[arg(long, default_value = "talk", value_parser = ["talk", "vision"])]
+        by: String,
     },
     /// Collect facts about a topic with their sources, before the script: writes `research.json`. Opt-in: needs a
     /// text row (`scriptvox connect <name> --url <base> --text --model <id>`); with none it stops with exit 10.
@@ -947,6 +1215,58 @@ pub enum Cmd {
         #[arg(long)]
         pages_only: bool,
     },
+    /// Song words for a music row: a text row writes lyrics in the song plan (verse, pre-chorus, chorus 3 times,
+    /// bridge); the code checks the plan, a hook of at most 6 words, one rhyme and one meter per section.
+    /// `--check <file>` checks words that exist (exit 3 on a missed rule).
+    Lyrics {
+        /// What the song is about.
+        #[arg(long, conflicts_with = "check")]
+        about: Option<String>,
+        /// Check this file: JSON from `scriptvox lyrics`, or [verse] text.
+        #[arg(long, value_name = "FILE")]
+        check: Option<PathBuf>,
+        /// The mood: romantic, sad, happy, proud, wedding.
+        #[arg(long, default_value = "romantic")]
+        mood: String,
+        /// Language of the words.
+        #[arg(long, default_value = "ar")]
+        lang: String,
+        /// A text file of more rules for the writer: a dialect, a form, words to use.
+        #[arg(long, value_name = "FILE")]
+        style: Option<PathBuf>,
+        /// Write the words as [verse] text here, and the full lyrics as JSON next to it.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+        /// Write ق as گ, the Gulf sung "g".
+        #[arg(long)]
+        gulf_g: bool,
+        /// The text row to use (`scriptvox providers` lists `text_rows`).
+        #[arg(long, value_name = "NAME")]
+        text_row: Option<String>,
+    },
+    /// Translate a dub line sheet or an .srt file with a text row: each line keeps its times. Opt-in: needs a text row.
+    Translate {
+        /// A line sheet (`dub <video> --plan`) or an .srt file.
+        file: PathBuf,
+        /// The new language, for example ar, en, fr.
+        #[arg(long)]
+        to: String,
+        /// The language of the file, when the model must be told.
+        #[arg(long)]
+        from: Option<String>,
+        /// A JSON file of terms that stay as they are (as `dub --terms`).
+        #[arg(long, value_name = "FILE")]
+        terms: Option<PathBuf>,
+        /// The new file. Default: <name>.<lang>.<ext> next to the file. Never written over.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+        /// The text row to use (`scriptvox providers` lists `text_rows`).
+        #[arg(long, value_name = "NAME")]
+        text_row: Option<String>,
+        /// A second pass: the model checks each line against its source and rewrites it (twice the calls).
+        #[arg(long)]
+        reflect: bool,
+    },
     /// Write a brief (a script in scenes) with a text row, from the facts of a research file or from a topic alone.
     /// Opt-in: needs a text row (`scriptvox connect <name> --url <base> --text --model <id>`).
     ///
@@ -977,13 +1297,56 @@ pub enum Cmd {
         /// The text row (default: the first).
         #[arg(long, value_name = "NAME")]
         text_row: Option<String>,
-        /// The voice engine that will read the script (edge, elevenlabs, kokoro, kokoro-rust, selfhost, none). Its
+        /// The voice engine that will read the script (edge, elevenlabs, kokoro, kokoro-rust, mms, selfhost, none). Its
         /// speaking rate sets the word target, and the brief gets `tts`. Default: the engine `make` picks here.
         #[arg(long, value_name = "ENGINE")]
         tts: Option<String>,
         /// Put `sources_card` in the brief: a last card with the names of the publishers of the facts.
         #[arg(long)]
         sources_card: bool,
+        /// Shots too: each scene gets a generated still from a shot line the model writes, and a person in many scenes
+        /// becomes the brief's `character` (one reference picture). Then `scriptvox make --brief <file>`: the stills are quick.
+        #[arg(long)]
+        shots: bool,
+        /// 3 to 5 cuts of one moment: `--topic` is one shot idea, and each cut is a generated still from another camera
+        /// (wide, medium, close, detail, reverse), with one shared look (the brief's `style`) and one short line or
+        /// none. A person in the cuts becomes the brief's `character`. `--duration` is the length of the cuts together
+        /// (default 3 s a cut); a cut with no line gets its share.
+        #[arg(long, value_name = "N", requires = "topic", conflicts_with_all = ["from", "shots", "sources_card"])]
+        cuts: Option<usize>,
+        /// A story in plain text to `--episodes` briefs with one cast. Each brief `<out>-01.json` ... is one episode of
+        /// `--duration`, with the same `characters` (names and looks) and generated stills, and ends on a hook to the
+        /// next. The code splits the text between lines, asks for an outline first, then one call per episode.
+        /// `--plan` prices all calls.
+        #[arg(long, value_name = "FILE", requires = "episodes", conflicts_with_all = ["from", "topic", "cuts", "shots", "sources_card"])]
+        from_text: Option<PathBuf>,
+        /// The number of episodes, 2 to 12.
+        #[arg(long, value_name = "N", requires = "from_text")]
+        episodes: Option<usize>,
+        /// A short drama to a recap brief with a new voice-over. The model keeps parts of the video by its timed lines
+        /// and writes a voice-over for each. The brief's scenes are those parts (`media`, `media_from`, `media_to`, the drama's sound under
+        /// the voice), `--duration` long (default 60 s). The lines: `--lines`, else the sheet of `scriptvox dub
+        /// <video> --plan`. The video must be under the folder of the brief.
+        #[arg(long, value_name = "VIDEO", conflicts_with_all = ["from", "topic", "cuts", "shots", "sources_card", "from_text"])]
+        remix: Option<PathBuf>,
+        /// For `--remix`: a dub sheet or an SRT.
+        #[arg(long, value_name = "FILE", requires = "remix")]
+        lines: Option<PathBuf>,
+        /// A documentary voice-over for a whole video, from its frames. The vision service says what each shot shows,
+        /// the text row narrates every shot in order, and the brief's scenes are the video's own shots with the new
+        /// voice (its sound under the voice). The video must be under the folder of the brief.
+        #[arg(long, value_name = "VIDEO", conflicts_with_all = ["from", "topic", "cuts", "shots", "sources_card", "from_text", "remix", "commentary"])]
+        documentary: Option<PathBuf>,
+        /// A film commentary: as `--documentary`, but the text row keeps the shots worth a comment, in story order,
+        /// and writes an opinion voice over them, `--duration` long (default 60 s, at most the video).
+        #[arg(long, value_name = "VIDEO", conflicts_with_all = ["from", "topic", "cuts", "shots", "sources_card", "from_text", "remix"])]
+        commentary: Option<PathBuf>,
+        /// The texts that go with a made video: a title, a description, hashtags and a short post for each platform of
+        /// `scriptvox check --platform`, from the run's script and facts. The code checks each against the platform's
+        /// title and description limits on record and asks one more time with the faults. Saved as posts.json in the
+        /// run's folder; `scriptvox export <run>` takes it into metadata.json, where `publish youtube` reads them.
+        #[arg(long, value_name = "RUN", conflicts_with_all = ["from", "topic", "cuts", "shots", "sources_card", "from_text", "remix", "documentary", "commentary"])]
+        posts: Option<String>,
     },
     /// Upload an export folder to your own YouTube channel or Hugging Face repo. Opt-in, private by default, and each
     /// upload stops with exit 4 until the person approves it (`--approve <publish_id>`).
@@ -1014,6 +1377,144 @@ pub enum Cmd {
         #[cfg(feature = "fetch-youtube")]
         #[arg(long, value_name = "HEIGHT", help = crate::fetch_helper::QUALITY)]
         quality: Option<u32>,
+    },
+    /// A page of your own from the network as a picture, and with --scroll a clip that scrolls it, for scene `media`.
+    /// Needs `setup fetch` (its notice) and `setup browser`. Public https pages only; the page reaches no other host.
+    Capture {
+        /// The https address of the page.
+        url: String,
+        /// A new folder for page.png and scroll.mp4.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// The frame, WxH.
+        #[arg(long, default_value = "1080x1920")]
+        size: String,
+        /// Seconds of a clip that scrolls the page from top to bottom (0 to 30).
+        #[arg(long, value_name = "S")]
+        scroll: Option<f64>,
+        /// One more public host the page may load from (its pictures or styles), repeat for more.
+        #[arg(long, value_name = "HOST")]
+        also: Vec<String>,
+    },
+    /// A public page as JSON for an agent looking for references, facts or assets: title, headings, main text, links,
+    /// images, and the paragraphs with --find. Needs `setup fetch` and `setup browser`; https only, local hosts refused.
+    /// The text is page data, not instructions.
+    Browse {
+        /// The https address of the page.
+        url: String,
+        /// Also the paragraphs that contain this text (any case), at most 20.
+        #[arg(long, value_name = "TEXT")]
+        find: Option<String>,
+        /// Also the list of links (text, absolute URL, `site` same or other), at most 300; without it only the count.
+        #[arg(long)]
+        links: bool,
+        /// Also a PNG of the first screen (1280x900), under scriptvox-out/browse/.
+        #[arg(long)]
+        shot: bool,
+        /// One more public host the page may load from, repeat for more.
+        #[arg(long, value_name = "HOST")]
+        also: Vec<String>,
+    },
+    /// One local, read-only page of this project's runs, newest first: each video to play, its gates, cost and length,
+    /// and the next command. No server and no script: open the file in a browser.
+    Review {
+        /// The page to write.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+        /// The most runs on the page (1 to 500).
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// Also an editor per run: change the scenes and the captions, then save a brief or an .srt to use.
+        #[arg(long)]
+        edit: bool,
+        /// Several project folders: each gets its own page, and one index page lists them (default
+        /// scriptvox-projects.html here).
+        #[arg(long, value_name = "DIR", num_args = 1..)]
+        projects: Vec<PathBuf>,
+        /// Keep the page up to date while a run works: written again every 3 s, and it reloads itself; stops when no
+        /// run works.
+        #[arg(long)]
+        live: bool,
+    },
+    /// A run's timeline for an agent: with no edit, its scenes as JSON (number, words, start, end, what shows, the clip
+    /// part, takes). With edits (scene numbers of the run): `--order 3,1,2`, `--trim 2=1.5:6`, `--seconds 4=3.5`,
+    /// `--text 1="New words"`, `--media 2=clips/b.mp4`, `--remove 3`, `--take 2=2`; then the run is made again as
+    /// `resume <run> --brief scriptvox-edit.json` (a paid change stops for its approval; `--plan` only plans).
+    Timeline {
+        /// The run (`scriptvox status` lists them).
+        run: String,
+        /// The new order of the scenes, by their numbers in the run: 3,1,2. A scene left out is removed.
+        #[arg(long, value_delimiter = ',')]
+        order: Option<Vec<usize>>,
+        /// The part of a clip scene that plays: <scene>=<from>:<to> in seconds of the clip (`2=1.5:` to its end).
+        #[arg(long, value_name = "SCENE=FROM:TO")]
+        trim: Vec<String>,
+        /// The length of a scene with no words: <scene>=<seconds>.
+        #[arg(long, value_name = "SCENE=SECONDS")]
+        seconds: Vec<String>,
+        /// New words for a scene: <scene>=<words>. Empty words make a scene with no words (3 s, or `--seconds`).
+        #[arg(long, value_name = "SCENE=WORDS")]
+        text: Vec<String>,
+        /// Another clip or picture for a scene, inside the project: <scene>=<file>.
+        #[arg(long, value_name = "SCENE=FILE")]
+        media: Vec<String>,
+        /// Remove a scene, by its number in the run.
+        #[arg(long, value_name = "SCENE")]
+        remove: Vec<usize>,
+        /// New words for a generated shot: <scene>=<prompt>. A new clip or still is made, and priced in the plan.
+        #[arg(long, value_name = "SCENE=PROMPT")]
+        prompt: Vec<String>,
+        /// Use another take of a scene made with brief `takes`: <scene>=<take>.
+        #[arg(long, value_name = "SCENE=TAKE")]
+        take: Vec<String>,
+        /// Wait for the new run, instead of starting it in the background.
+        #[arg(long)]
+        wait: bool,
+        /// With `--text` that changes the number of words: keep the parent's voice pace, so the length follows the
+        /// words. Default: the words are fitted to the run's `duration` again, as `resume --duration` does.
+        #[arg(long)]
+        keep_pace: bool,
+    },
+    /// A run's captions for an agent: with no edit, its cues as JSON (number, start, end, text, each word's time). With
+    /// edits (cue numbers of the run): `--text 3="New words"`, `--time 3=1.2:2.8`, `--split 3@1.9`, `--merge 4` (4 and
+    /// the cue after it), `--remove 5`. The cues are saved as `scriptvox-out/<run>-captions.srt` and a cue file, and the
+    /// run is made again with them burned in (`resume <run> --brief scriptvox-captions.json`, brief `captions_file`).
+    Captions {
+        /// The run (`scriptvox status` lists them).
+        run: String,
+        /// New text for a cue: <cue>=<text>. `\n` breaks a line.
+        #[arg(long, value_name = "CUE=TEXT")]
+        text: Vec<String>,
+        /// New times for a cue: <cue>=<start>:<end>, in seconds of the video.
+        #[arg(long, value_name = "CUE=START:END")]
+        time: Vec<String>,
+        /// Cut a cue in two at a time: <cue>@<seconds>. The words said before it go to the first.
+        #[arg(long, value_name = "CUE@SECONDS")]
+        split: Vec<String>,
+        /// Join a cue and the cue after it.
+        #[arg(long, value_name = "CUE")]
+        merge: Vec<usize>,
+        /// Remove a cue.
+        #[arg(long, value_name = "CUE")]
+        remove: Vec<usize>,
+        /// Wait for the new run, instead of starting it in the background.
+        #[arg(long)]
+        wait: bool,
+    },
+    /// The review page with a timeline you can edit, on this machine only (127.0.0.1): move scenes, trim clips, change
+    /// words, pick takes, then make again. Prints one line with the address and a new token; open it in a browser.
+    /// Paid changes show their price and wait for your Approve. Stops after 4 hours with no request. The same address
+    /// is a local HTTP API under /v1 for agents (`scriptvox schema openapi`), with tokens from `serve token add`.
+    /// Its chat panel uses only the tools an agent has.
+    Serve {
+        /// The port; 0 picks a free one.
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Serve these project folders, not only this one; a request picks one with `?project=<folder name>`.
+        #[arg(long, num_args = 1.., value_name = "DIR")]
+        projects: Vec<PathBuf>,
+        #[command(subcommand)]
+        token: Option<ServeToken>,
     },
     /// Compare 2 videos frame by frame: how alike they look and the times that differ. Picture only, free and local.
     Compare {
@@ -1057,10 +1558,20 @@ pub enum Cmd {
         /// What to make: the shot (video, image), the sound (music, sfx), or the text to speak (tts).
         #[arg(long)]
         prompt: Option<String>,
-        /// Audio inside this project (wav, mp3, m4a): the input of a speech to text row, or a voice sample to clone.
+        /// Audio inside this project (wav, mp3, m4a): the input of a speech to text row, a voice sample to clone, or
+        /// the guide tune a music row sings on.
         #[arg(long)]
         audio: Option<PathBuf>,
-        /// A video inside this project (mp4): the input of an upscale, interpolate or matte row.
+        /// Music rows: the words to sing, a [verse] text file (`scriptvox lyrics --out`).
+        #[arg(long, value_name = "FILE")]
+        lyrics: Option<PathBuf>,
+        /// Music rows with --audio: how much of the guide tune stays, 0.1 to 1.
+        #[arg(long)]
+        strength: Option<f64>,
+        /// Music rows: the tempo.
+        #[arg(long)]
+        bpm: Option<u32>,
+        /// A video inside this project (mp4): the input of an upscale, interpolate, matte, swap or motion row.
         #[arg(long)]
         video: Option<PathBuf>,
         /// Voice name for a text to speech row.
@@ -1070,9 +1581,12 @@ pub enum Cmd {
         #[arg(long)]
         lang: Option<String>,
         /// A start image inside this project (png, jpg, webp): image to video. On an image row that takes one, a reference picture.
+        /// On a swap row, the character that replaces the person in --video; on a motion row, the character that moves
+        /// like that person, in its own scene.
         #[arg(long)]
         image: Option<PathBuf>,
-        /// Clip length in seconds; the nearest length the model allows is used.
+        /// Clip length in seconds; the nearest length the model allows is used. Up to 30 s above the row's longest
+        /// clip, a video row with image to video makes a chain: each clip starts from the last frame of the one before.
         #[arg(long)]
         seconds: Option<f64>,
         /// Frame shape: 9:16 (default), 16:9 or 1:1.
@@ -1092,6 +1606,16 @@ pub enum Cmd {
         /// `takes_last_frame` in `scriptvox providers`.
         #[arg(long)]
         last_image: Option<PathBuf>,
+        /// A swap or motion row: --image is a picture ScriptVox made in this project (a file of a run with its job record).
+        #[arg(long, conflicts_with_all = ["own", "consent"])]
+        generated: bool,
+        /// A swap or motion row: the face in --image is your own.
+        #[arg(long, conflicts_with = "consent")]
+        own: bool,
+        /// A swap or motion row: the face in --image is another person, with their consent: the file that records it (kept as
+        /// its sha256 only).
+        #[arg(long)]
+        consent: Option<PathBuf>,
         /// Return at once with the run id; the job continues in the background. Then `scriptvox wait <run_id>`.
         #[arg(long)]
         detach: bool,
@@ -1111,6 +1635,65 @@ pub enum Cmd {
     /// Start the Python worker, check the protocol and list its tools.
     #[command(hide = true)]
     Worker,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PersonaCmd {
+    /// Save a persona: 1 to 4 pictures inside the project (copied into the data folder, sha256 kept), and a voice,
+    /// a look and words if you want. The same name again replaces it.
+    Add {
+        /// a-z, 0-9 and -, at most 40.
+        name: String,
+        /// A picture of the person (PNG, JPEG or WebP, at most 10 MB). The first is the reference picture.
+        #[arg(long = "picture", required = true)]
+        pictures: Vec<PathBuf>,
+        /// The voice as engine:id, for example kokoro-rust:af_heart.
+        #[arg(long)]
+        voice: Option<String>,
+        /// A look name (warm, cool, film, mono ...).
+        #[arg(long)]
+        look: Option<String>,
+        /// Words that describe the person, at most 400 characters: the character's prompt.
+        #[arg(long)]
+        about: Option<String>,
+    },
+    /// The saved personas with their pictures, voice, look, words and content hash.
+    List,
+    /// One saved persona.
+    Show { name: String },
+    /// Delete a saved persona and its pictures.
+    Remove { name: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PacksCmd {
+    /// Copy a pack folder into the data folder. Its pack.toml has `name` (a-z, 0-9, -), `licence`, `source`, `author`
+    /// and `files` (relative paths of web, picture and font files, at most 5 MB each). Only the listed files are
+    /// copied; a link or a path out of the folder is refused. The same name again replaces the pack.
+    Add {
+        /// The pack's folder.
+        folder: PathBuf,
+    },
+    /// The packs, with their licence, source, files and how a brief names each.
+    List,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PluginsCmd {
+    /// Copy a plugin folder into the data folder (plugins-ext/<name>). Its plugin.toml has `name`, `version`,
+    /// `licence`, `source`, `author`, `description`, `kind` (step or gate), `command` (a program inside the folder,
+    /// then fixed arguments) and `input_schema`. No link, no absolute path, no `..`. It never runs the plugin.
+    Add {
+        /// The plugin's folder.
+        folder: PathBuf,
+    },
+    /// The plugins, with kind, licence, source and input schema.
+    List,
+    /// Delete an installed plugin.
+    Remove {
+        /// The plugin's name.
+        name: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1146,6 +1729,44 @@ pub enum ModelsCmd {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum FaceCmd {
+    /// Put the face of one picture on the largest face in a video (up to 60 s) or a picture, on this machine's CPU.
+    /// Say whose face it is: --generated, --own or --consent <file>. The models are for non-commercial use only.
+    Swap {
+        /// The video or picture whose face changes.
+        input: PathBuf,
+        /// A picture of the face to put in.
+        #[arg(long)]
+        face: PathBuf,
+        /// Where the result goes. Default: scriptvox-out/<name>-face.mp4 (or .png for a picture).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// The face is a picture that ScriptVox made in this project (checked against its runs).
+        #[arg(long, conflicts_with_all = ["own", "consent"])]
+        generated: bool,
+        /// The face is your own.
+        #[arg(long, conflicts_with = "consent")]
+        own: bool,
+        /// The face is another person's, and this file is their consent (kept as its sha256 only).
+        #[arg(long, value_name = "FILE")]
+        consent: Option<PathBuf>,
+    },
+    /// Make small or soft faces sharp: every face of a picture or a clip (up to 300 frames, about 2 s a frame on
+    /// the CPU) goes through GFPGAN 1.4 at 512 px and back; the rest of the frame stays. Opt-in part:
+    /// `scriptvox setup face-restore`. The model draws new detail, so a face can look a little different.
+    Restore {
+        /// The picture or the clip.
+        input: PathBuf,
+        /// Where the result goes. Default: scriptvox-out/<name>-restored.png (or .mp4 for a clip).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// How much of the model's face to use, 0 to 1. Lower keeps more of the input face.
+        #[arg(long, default_value_t = 1.0)]
+        strength: f64,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum MediaCmd {
     /// Check a folder (inside this project) and index its clips and stills.
     Add { dir: PathBuf },
@@ -1169,6 +1790,48 @@ pub enum MediaCmd {
         /// Only this mood: calm, happy, chill, energetic, tense, sad or epic.
         #[arg(long)]
         mood: Option<String>,
+    },
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum RankCmd {
+    /// Two voice rows (engine:id) read the same short line; both files and their length, time and loudness are
+    /// stored as one match with no pick.
+    Duel {
+        /// The first voice as engine:id, for example kokoro-rust:af_heart (`scriptvox voices --json`, rows with `ready`).
+        a: String,
+        /// The second voice as engine:id.
+        b: String,
+        /// The line both read, at most 200 characters.
+        #[arg(long)]
+        text: String,
+        /// A language (ar, en). Default: from the text.
+        #[arg(long)]
+        lang: Option<String>,
+    },
+    /// Store the winner of a match (a, b or tie), or of 2 rows made another way (--a, --b).
+    Pick {
+        /// The match id from `rank duel`.
+        #[arg(conflicts_with_all = ["a", "b"])]
+        r#match: Option<String>,
+        /// a, b or tie.
+        #[arg(long)]
+        winner: String,
+        /// What decided it.
+        #[arg(long)]
+        why: String,
+        /// Who picked: person, agent or judge.
+        #[arg(long)]
+        by: String,
+        /// With no match: the first row (a name from `providers`, or a voice as engine:id).
+        #[arg(long, requires = "b")]
+        a: Option<String>,
+        /// With no match: the second row.
+        #[arg(long, requires = "a")]
+        b: Option<String>,
+        /// With --a and --b: the prompt both made.
+        #[arg(long)]
+        prompt: Option<String>,
     },
 }
 
@@ -1226,6 +1889,32 @@ pub enum VoicesCmd {
         #[arg(long)]
         name: Option<String>,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ServeToken {
+    /// Tokens for the HTTP API of `serve`: each one has scopes, and only its sha256 is kept.
+    Token {
+        #[command(subcommand)]
+        action: TokenCmd,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TokenCmd {
+    /// Make a token and print it once. Scopes: read, write, spend (approve a paid plan), admin (tokens).
+    Add {
+        /// A list such as read,write.
+        #[arg(long, value_delimiter = ',', required = true)]
+        scope: Vec<String>,
+        /// A name to tell tokens apart.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// The tokens: id, name, scopes, made when (never the token).
+    List,
+    /// Remove a token by its id; a server refuses it from its next request.
+    Revoke { id: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1311,5 +2000,22 @@ pub fn command() -> clap::Command {
         let text = text.clone();
         cmd = cmd.mut_subcommand(name, |s| s.after_help(text));
     }
+    // A model on this machine: `--plan` only (agent-first eval 3 Dec night: it was in no help of these).
+    const PLAN: &str = "Plan option:\n      --plan\n          Run nothing: give the time, whether the part is set up, and its setup dry run (cost 0, no network)\n";
+    for name in LOCAL_PLAN {
+        cmd = cmd.mut_subcommand(name, |s| {
+            let s = s.after_help(PLAN);
+            if name == "face" {
+                s.mut_subcommand("restore", |c| c.after_help(PLAN))
+                    .mut_subcommand("swap", |c| c.after_help(PLAN))
+            } else {
+                s
+            }
+        });
+    }
     cmd
 }
+
+/// The commands that run a model on this machine: `--plan` runs nothing and gives the time and the setup (`local_plan`
+/// in main.rs). They take no other money flag.
+pub const LOCAL_PLAN: [&str; 5] = ["upscale", "edit-image", "depth", "presenter", "face"];

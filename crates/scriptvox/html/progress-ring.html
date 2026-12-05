@@ -1,0 +1,9 @@
+.p{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3vmin}
+svg{width:52vmin;height:52vmin;transform:rotate(-90deg)}.bg{stroke:rgba(255,255,255,.18)}.fg{stroke:var(--accent);stroke-linecap:round}
+.v{position:absolute;font-weight:800;font-size:12vmin}.l{font-weight:700;font-size:5.5vmin;max-width:84vw;text-align:center}
+.w{position:relative;display:flex;align-items:center;justify-content:center}
+</style></head><body><div class="p sh"><div class="w"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="42" fill="none" stroke-width="8"/><circle id="fg" class="fg" cx="50" cy="50" r="42" fill="none" stroke-width="8" stroke-dasharray="263.9" stroke-dashoffset="263.9"/></svg><div class="v" id="v"></div></div><div class="l" id="l"></div></div><script>
+/*BOOT*/
+const val = Math.max(0, Math.min(100, Number(D.value ?? 75))); document.getElementById("l").textContent = D.label || "";
+onFrame((t) => { const k = ease(t / Number(D.seconds ?? 1.4)); document.getElementById("fg").setAttribute("stroke-dashoffset", String(263.9 * (1 - (val / 100) * k))); document.getElementById("v").textContent = num(val * k) + "%"; });
+</script></body></html>

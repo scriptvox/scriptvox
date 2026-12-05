@@ -1,0 +1,31 @@
+.v{position:absolute;inset:0;overflow:hidden}
+.v img{position:absolute;left:0;top:0;transform-origin:0 0;box-shadow:0 3vmin 8vmin rgba(0,0,0,.45);border-radius:1.6vmin}
+.hl{position:absolute;border:.7vmin solid var(--accent);border-radius:1.2vmin;opacity:0}
+.cur{position:absolute;width:5vmin;height:5vmin;opacity:0}
+.cap{position:absolute;bottom:30vh;left:50%;transform:translateX(-50%);width:max-content;max-width:84vw;text-align:center;font-weight:800;font-size:6vmin;opacity:0;background:rgba(0,0,0,.66);padding:1.4vmin 3vmin;border-radius:2vmin}
+</style></head><body><div class="v" id="v"><img id="img" alt=""><div class="hl" id="hl"></div><svg class="cur" id="cur" viewBox="0 0 24 24"><path d="M3 2l7 19 2.5-7.5L20 11z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg></div><div class="cap sh" id="cap"></div><script>
+/*BOOT*/
+const img = document.getElementById("img"), hl = document.getElementById("hl"), cur = document.getElementById("cur");
+document.getElementById("cap").textContent = D.label || "";
+// The region to show, as fractions of the picture: [x, y, w, h].
+const R = Array.isArray(D.zoom) && D.zoom.length === 4 ? D.zoom.map(Number) : [0.1, 0.1, 0.5, 0.3];
+let iw = 1, ih = 1;
+window.scriptvoxReady = new Promise((ok, bad) => { img.onload = () => { iw = img.naturalWidth; ih = img.naturalHeight; ok(); }; img.onerror = () => bad(new Error("no picture")); img.src = "/" + String(D.image || "").replace(/^\/+/, ""); });
+const lerp = (a, b, k) => a + (b - a) * k;
+onFrame((t) => {
+  const W = innerWidth, H = innerHeight;
+  // Start: the whole picture fits with a margin. End: the region fills 84% of the width (or 70% of the height).
+  const s0 = Math.min((W * 0.86) / iw, (H * 0.8) / ih), s1 = Math.min((W * 0.84) / (R[2] * iw), (H * 0.7) / (R[3] * ih));
+  const k = ease((t - Number(D.hold ?? 0.6)) / Number(D.zoom_s ?? 1.4));
+  const s = lerp(s0, s1, k);
+  const cx0 = iw / 2, cy0 = ih / 2, cx1 = (R[0] + R[2] / 2) * iw, cy1 = (R[1] + R[3] / 2) * ih;
+  const cx = lerp(cx0, cx1, k), cy = lerp(cy0, cy1, k);
+  const x = W / 2 - cx * s, y = H * 0.45 - cy * s;
+  img.style.transform = `translate(${x}px, ${y}px) scale(${s})`;
+  const kb = ease((t - Number(D.hold ?? 0.6) - Number(D.zoom_s ?? 1.4) - 0.1) / 0.35);
+  Object.assign(hl.style, { left: `${x + R[0] * iw * s - 8}px`, top: `${y + R[1] * ih * s - 8}px`, width: `${R[2] * iw * s + 16}px`, height: `${R[3] * ih * s + 16}px`, opacity: kb });
+  const kc = ease((t - 0.3) / 1.6);
+  Object.assign(cur.style, { left: `${lerp(W * 0.8, x + (R[0] + R[2] * 0.8) * iw * s, kc)}px`, top: `${lerp(H * 0.85, y + (R[1] + R[3] * 0.8) * ih * s, kc)}px`, opacity: D.cursor === false ? 0 : Math.min(1, t / 0.3) });
+  document.getElementById("cap").style.opacity = kb;
+});
+</script></body></html>

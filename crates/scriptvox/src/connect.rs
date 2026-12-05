@@ -21,6 +21,8 @@ pub struct Args {
     pub text: bool,
     pub usd_in: Option<f64>,
     pub usd_out: Option<f64>,
+    /// With `text`: `think = false` in the row.
+    pub no_think: bool,
 }
 
 /// (exit, what is wrong, the fix)

@@ -3,12 +3,11 @@
 //! grid. One steady tempo is assumed: a track that changes tempo gets a low `confidence`, not a wrong grid sold as right.
 use crate::engine_ffmpeg::Ffmpeg;
 use std::path::Path;
-use std::process::Command;
 
 /// Samples a second of the mono signal read for beats. Low on purpose: a beat is in the envelope, not in the treble.
 pub const RATE: u32 = 11025;
-const HOP: usize = 110; // 10 ms at RATE
-const HOP_S: f64 = HOP as f64 / RATE as f64;
+pub(crate) const HOP: usize = 110; // 10 ms at RATE
+pub(crate) const HOP_S: f64 = HOP as f64 / RATE as f64;
 /// Tempo range searched, beats a minute.
 const BPM: (f64, f64) = (60.0, 200.0);
 /// How late the rise curve shows the start of a sound, in seconds.
@@ -27,7 +26,8 @@ pub struct Beats {
 
 /// Mono f32 samples of the first audio stream at `RATE`. At most `max_s` seconds are read.
 pub fn read(ff: &Ffmpeg, input: &Path, max_s: f64) -> Result<Vec<f32>, String> {
-    let out = Command::new(&ff.ffmpeg)
+    let out = ff
+        .command()
         .args(["-hide_banner", "-nostdin", "-loglevel", "error"])
         .args(crate::media_gate::input(input)?)
         .args(["-vn", "-ac", "1", "-ar", &RATE.to_string(), "-t"])
@@ -57,7 +57,7 @@ pub fn read(ff: &Ffmpeg, input: &Path, max_s: f64) -> Result<Vec<f32>, String> {
 /// - a smoother that starts at zero: one false rise at the start, larger than every real one;
 /// - one reading per hop: the 100 BPM swell of `pulse` read as 97, because the ripple of its 55 Hz tone (110 Hz in
 ///   the power) and the 100 Hz hop made a slow pattern of their own.
-fn rise(pcm: &[f32]) -> Vec<f64> {
+pub(crate) fn rise(pcm: &[f32]) -> Vec<f64> {
     let sq = |s: &f32| (*s as f64) * (*s as f64);
     let alpha = 1.0 - (-1.0 / (RATE as f64 * 0.03)).exp();
     let head = &pcm[..pcm.len().min(HOP * 5)];

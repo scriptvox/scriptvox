@@ -113,6 +113,26 @@ fn a_black_first_frame_and_a_strobe_are_warnings() {
     let (_, v) = clip("clean.mp4", "testsrc2=s=320x240:r=30:d=4");
     assert_eq!(gate(&v, "flashes")["status"], "pass", "{v}");
     assert_eq!(gate(&v, "first_frame")["status"], "pass", "{v}");
+    assert_eq!(gate(&v, "blank_cut")["status"], "pass", "{v}");
+    // A hard cut to black for 3 frames and a hard cut back: a gap in the edit.
+    let (_, v) = clip(
+        "gap.mp4",
+        "testsrc2=s=320x240:r=30:d=4,geq=lum='if(between(N,60,62),0,lum(X,Y))':cb='if(between(N,60,62),128,cb(X,Y))':cr='if(between(N,60,62),128,cr(X,Y))'",
+    );
+    assert_eq!(gate(&v, "blank_cut")["status"], "warn", "{v}");
+    assert!(
+        gate(&v, "blank_cut")["detail"]
+            .as_str()
+            .unwrap()
+            .contains("2.00 s"),
+        "{v}"
+    );
+    // A fade through black, 1 s down and 1 s up: no hard cut, so no gap.
+    let (_, v) = clip(
+        "fade.mp4",
+        "testsrc2=s=320x240:r=30:d=4,fade=t=out:st=1:d=1,fade=t=in:st=2:d=1",
+    );
+    assert_eq!(gate(&v, "blank_cut")["status"], "pass", "{v}");
 }
 
 #[test]

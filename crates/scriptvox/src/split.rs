@@ -222,7 +222,7 @@ impl Shots {
         inputs.extend(["-filter_complex", &graph, "-map", out].map(String::from));
         inputs.extend(["-frames:v", "1", "-f", "null", "-"].map(String::from));
         let args = crate::media_gate::guard(cwd, &inputs).ok()?;
-        let mut cmd = std::process::Command::new(&ff.ffmpeg);
+        let mut cmd = ff.command();
         cmd.current_dir(cwd)
             .args(["-hide_banner", "-nostdin", "-nostats", "-loglevel", "error"])
             // One frame needs no worker threads, and each thread of each input costs address space.
@@ -486,7 +486,8 @@ pub fn render(
         a.extend(store.iter().map(|x| x.to_string()));
         a.extend(["-frames:v", &frames.to_string(), "-f", "matroska"].map(String::from));
         a.push(part.to_string_lossy().into_owned());
-        ff.run_watched(run_dir, &a, None, crate::engine_ffmpeg::watchdog())?;
+        let secs = *frames as f64 / f64::from(fps);
+        ff.run_watched(run_dir, &a, None, crate::engine_ffmpeg::watchdog(secs))?;
         if !whole(ff, &dir, &part, *frames, exact) {
             let got = ff.readback(&part).map_or(0, |r| r.frames);
             return Err(RunError::Failed(format!(
@@ -530,17 +531,17 @@ pub fn failure(e: RunError) -> (crate::exit::Exit, String, &'static str) {
     const AGAIN: &str =
         "Run the same command again: finished groups of scenes are kept and the render resumes.";
     match e {
-        RunError::Stalled(s) => (
-            Exit::WatchdogKill,
-            format!("FFmpeg made no progress for {s} s and was stopped"),
-            AGAIN,
-        ),
         RunError::Failed(e) if e.contains("Cannot allocate memory") || e.contains("malloc of size") => (
             Exit::Error,
             format!("{e} (a group of scenes ran out of memory)"),
             "Set SCRIPTVOX_SPLIT_SCENES=1 for groups of one scene and run the same command again, or use a smaller `size`.",
         ),
         RunError::Failed(e) => (Exit::Error, e, AGAIN),
+        w => (
+            Exit::WatchdogKill,
+            w.watchdog_message().unwrap_or_default(),
+            AGAIN,
+        ),
     }
 }
 

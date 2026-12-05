@@ -408,3 +408,349 @@ strip = 0
 raw = true
 bins = ["am_michael.pt"]
 
+
+# Local face swap (`scriptvox setup faces`, docs/specs/face-swap.md). YuNet from OpenCV's model zoo (MIT). ArcFace
+# w600k_r50 and inswapper_128 from InsightFace: weights for non-commercial research only (InsightFace README), here
+# from FaceFusion's mirror at one revision. sha256 = the Git LFS hash Hugging Face lists, checked on download 19 Nov.
+[[tool]]
+name = "faces-yunet"
+version = "3cc26e7"
+target = "any"
+url = "https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx"
+sha256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+size = 232589
+licence = "MIT"
+strip = 0
+raw = true
+bins = ["face_detection_yunet_2023mar.onnx"]
+
+[[tool]]
+name = "faces-arcface"
+version = "728b965"
+target = "any"
+url = "https://huggingface.co/facefusion/models-3.0.0/resolve/728b9659bd9691bf32cbf7f61af478d94b7ba81e/arcface_w600k_r50.onnx"
+sha256 = "f1f79dc3b0b79a69f94799af1fffebff09fbd78fd96a275fd8f0cbbea23270d1"
+size = 174388474
+licence = "LicenseRef-InsightFace-non-commercial-research"
+strip = 0
+raw = true
+bins = ["arcface_w600k_r50.onnx"]
+
+[[tool]]
+name = "faces-inswapper"
+version = "728b965"
+target = "any"
+url = "https://huggingface.co/facefusion/models-3.0.0/resolve/728b9659bd9691bf32cbf7f61af478d94b7ba81e/inswapper_128.onnx"
+sha256 = "a290273ed497312095dac48cdef20feec9d5208298223dd01288ab202b54bea7"
+size = 555303150
+licence = "LicenseRef-InsightFace-non-commercial-research"
+strip = 0
+raw = true
+bins = ["inswapper_128.onnx"]
+
+# Face restore (`scriptvox setup face-restore`, docs/specs/face-restore.md): GFPGAN 1.4 (Tencent ARC, Apache-2.0; its
+# repository lists StyleGAN2 code under the NVIDIA licence and DFDNet code under CC BY-NC-SA 4.0), the ONNX export in
+# FaceFusion's mirror (no licence named there) at the same revision as the swap models. sha256 = the Git LFS hash
+# Hugging Face lists, checked on download 3 Dec 2026.
+[[tool]]
+name = "faces-gfpgan"
+version = "728b965"
+target = "any"
+url = "https://huggingface.co/facefusion/models-3.0.0/resolve/728b9659bd9691bf32cbf7f61af478d94b7ba81e/gfpgan_1.4.onnx"
+sha256 = "accc4757b26bdb89b32b4d3500d4f79c9dff97c1dd7c7104bf9dcb95e3311385"
+size = 340299087
+licence = "Apache-2.0"
+strip = 0
+raw = true
+bins = ["gfpgan_1.4.onnx"]
+
+# Depth maps and depth layers (`scriptvox setup depth`, docs/specs/depth.md). Depth Anything V2 Small (Apache-2.0, the
+# Small model only; Base and Large are CC BY-NC 4.0), the ONNX export of onnx-community at one revision, fp32.
+# sha256 = the Git LFS hash Hugging Face lists, checked on download 3 Dec 2026.
+[[tool]]
+name = "depth-anything-v2-small"
+version = "4472b73"
+target = "any"
+url = "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx"
+sha256 = "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c"
+size = 99060839
+licence = "Apache-2.0"
+strip = 0
+raw = true
+bins = ["depth_anything_v2_small.onnx"]
+
+# Presenter, a talking head from one picture (`scriptvox setup presenter`, docs/specs/presenter.md). SadTalker: the code
+# at one commit (Apache-2.0, Tencent; run unchanged in its own process), the 256 px model and the mapping net of the
+# full-picture mode from the authors' Hugging Face repo at one revision (card: MIT), and the face finder and landmark
+# weights of facexlib's releases (RetinaFace R50 from Pytorch_Retinaface, MIT; AdaptiveWingLoss, Apache-2.0).
+# sha256 = the Git LFS hash Hugging Face lists, or measured on download (the archive and facexlib), 3 Dec 2026.
+[[tool]]
+name = "presenter-sadtalker-code"
+version = "cd4c046"
+target = "any"
+url = "https://github.com/OpenTalker/SadTalker/archive/cd4c0465ae0b54a6f85af57f5c65fec9fe23e7f8.tar.gz"
+sha256 = "9c1aae35196fce73ca90add95744f60ceb0b0b6aa2895f1dfad04382642adea7"
+size = 70561077
+licence = "Apache-2.0"
+strip = 1
+bins = ["inference.py", "src/config/facerender_still.yaml"]
+
+[[tool]]
+name = "presenter-sadtalker-256"
+version = "df6f230"
+target = "any"
+url = "https://huggingface.co/vinthony/SadTalker-V002rc/resolve/df6f230f2fbec618d69e47229ea32dd224fc9c5c/SadTalker_V0.0.2_256.safetensors"
+sha256 = "c211f5d6de003516bf1bbda9f47049a4c9c99133b1ab565c6961e5af16477bff"
+size = 725066984
+licence = "MIT"
+strip = 0
+raw = true
+bins = ["SadTalker_V0.0.2_256.safetensors"]
+
+[[tool]]
+name = "presenter-sadtalker-mapping"
+version = "df6f230"
+target = "any"
+url = "https://huggingface.co/vinthony/SadTalker-V002rc/resolve/df6f230f2fbec618d69e47229ea32dd224fc9c5c/mapping_00109-model.pth.tar"
+sha256 = "84a8642468a3fcfdd9ab6be955267043116c2bec2284686a5262f1eaf017f64c"
+size = 155779231
+licence = "MIT"
+strip = 0
+raw = true
+bins = ["mapping_00109-model.pth.tar"]
+
+[[tool]]
+name = "presenter-face-detection"
+version = "0.1.0"
+target = "any"
+url = "https://github.com/xinntao/facexlib/releases/download/v0.1.0/detection_Resnet50_Final.pth"
+sha256 = "6d1de9c2944f2ccddca5f5e010ea5ae64a39845a86311af6fdf30841b0a5a16d"
+size = 109497761
+licence = "MIT"
+strip = 0
+raw = true
+bins = ["detection_Resnet50_Final.pth"]
+
+[[tool]]
+name = "presenter-face-landmarks"
+version = "0.1.0"
+target = "any"
+url = "https://github.com/xinntao/facexlib/releases/download/v0.1.0/alignment_WFLW_4HG.pth"
+sha256 = "bbfd137307a4c7debd5c283b9b0ce539466cee417ac0a155e184d857f9f2899c"
+size = 193670248
+licence = "Apache-2.0"
+strip = 0
+raw = true
+bins = ["alignment_WFLW_4HG.pth"]
+
+[[tool]]
+name = "chrome-headless-shell"
+version = "158.0.8127.88"
+target = "linux-x86_64"
+url = "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/linux64/chrome-headless-shell-linux64.zip"
+sha256 = "63401333cc587645bfaeea7f0c90958b327d249251e23954a47f30112ca23d5b"
+size = 132091593
+licence = "BSD-3-Clause (Chromium), third-party notices in LICENSE.headless_shell"
+strip = 0
+bins = ["chrome-headless-shell-linux64/chrome-headless-shell"]
+
+[[tool]]
+name = "three"
+version = "0.187.0"
+target = "any"
+url = "https://registry.npmjs.org/three/-/three-0.187.0.tgz"
+sha256 = "ff540832ded0cfe919764d24a3d88f3e2a05f23303f876423e4f893841e90728"
+size = 4795351
+licence = "MIT (three.js authors)"
+strip = 1
+bins = ["build/three.module.js", "build/three.core.js"]
+
+# Caption fonts for scripts the bundled fonts lack (docs/specs/languages-cjk.md): fetched on the first video in the
+# language, or by `scriptvox setup fonts`. Noto Sans CJK region subsets (Sans2.004) and Noto Sans Devanagari, SIL OFL
+# 1.1 (the LICENSE file of notofonts/noto-cjk and the OFL.txt of notofonts/devanagari). sha256 and size measured on
+# download 2 Dec 2026.
+[[tool]]
+name = "font-sc"
+version = "Sans2.004"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/SubsetOTF/SC/NotoSansSC-Bold.otf"
+sha256 = "c6cb5a93abaa9edc8ee7463b7ebb7f42d618d40e6ed2f7a5371c97b0b64767c0"
+size = 8543168
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansSC-Bold.otf"]
+
+[[tool]]
+name = "font-jp"
+version = "Sans2.004"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/SubsetOTF/JP/NotoSansJP-Bold.otf"
+sha256 = "1b0edfb500b73a4fa8a4fcaae1bbbd403994e08e73e3e0da37e70d3853f42c5f"
+size = 4656448
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansJP-Bold.otf"]
+
+[[tool]]
+name = "font-kr"
+version = "Sans2.004"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/SubsetOTF/KR/NotoSansKR-Bold.otf"
+sha256 = "5a6ceb287ed2fc6cfc6213144ebea68cbd94b20fc9eb873d8486493bf02d9bda"
+size = 4816044
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansKR-Bold.otf"]
+
+[[tool]]
+name = "font-deva"
+version = "4272183"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/4272183ef30d39ced259afe9a8bc647ede14ceaf/fonts/NotoSansDevanagari/hinted/ttf/NotoSansDevanagari-Bold.ttf"
+sha256 = "6a09c8d797cfc803d32cdc731e809424d74cbaff59f503de34ade421a08e5bc2"
+size = 250176
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansDevanagari-Bold.ttf"]
+
+# More caption fonts (docs/specs/languages-more.md), the same repository and commit as font-deva: Noto Sans Bengali,
+# Gujarati, Tamil, Telugu, Kannada, Malayalam, Sinhala, Hebrew, Ethiopic and Georgian, hinted TTF, Bold. SIL OFL 1.1 (the
+# OFL.txt of each notofonts script repository, and the licence entry in each file). sha256 and size measured on
+# download 3 Dec 2026.
+[[tool]]
+name = "font-beng"
+version = "4272183"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/4272183ef30d39ced259afe9a8bc647ede14ceaf/fonts/NotoSansBengali/hinted/ttf/NotoSansBengali-Bold.ttf"
+sha256 = "923c6a4c2eb618a57ed83f4bca855b4f5287b87906a4d9df40a2ffa8ebd8c2e8"
+size = 144828
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansBengali-Bold.ttf"]
+
+[[tool]]
+name = "font-gujr"
+version = "4272183"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/4272183ef30d39ced259afe9a8bc647ede14ceaf/fonts/NotoSansGujarati/hinted/ttf/NotoSansGujarati-Bold.ttf"
+sha256 = "7c1da9cad53f83804a330bad413b015987f4b6520da54263b0e39b7b8736525b"
+size = 201032
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansGujarati-Bold.ttf"]
+
+[[tool]]
+name = "font-taml"
+version = "4272183"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/4272183ef30d39ced259afe9a8bc647ede14ceaf/fonts/NotoSansTamil/hinted/ttf/NotoSansTamil-Bold.ttf"
+sha256 = "683682d585698b8b44da066d4903762d8aaa471bdffb919ac869753689ba3950"
+size = 77176
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansTamil-Bold.ttf"]
+
+[[tool]]
+name = "font-telu"
+version = "4272183"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/4272183ef30d39ced259afe9a8bc647ede14ceaf/fonts/NotoSansTelugu/hinted/ttf/NotoSansTelugu-Bold.ttf"
+sha256 = "ec98c4f82abfe52ebe00be298d39c469deb86cf027929987759ba1eab361fbb4"
+size = 243412
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansTelugu-Bold.ttf"]
+
+[[tool]]
+name = "font-knda"
+version = "4272183"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/4272183ef30d39ced259afe9a8bc647ede14ceaf/fonts/NotoSansKannada/hinted/ttf/NotoSansKannada-Bold.ttf"
+sha256 = "3db1507b3f856185fc7c00dc0addfd4797a8ea6955b86d1d21fa659cc9d5e849"
+size = 187208
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansKannada-Bold.ttf"]
+
+[[tool]]
+name = "font-mlym"
+version = "4272183"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/4272183ef30d39ced259afe9a8bc647ede14ceaf/fonts/NotoSansMalayalam/hinted/ttf/NotoSansMalayalam-Bold.ttf"
+sha256 = "d5c52d4fdf019feb21cdb748573308fa5fdd94a81d5bc71c603c076207039590"
+size = 118480
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansMalayalam-Bold.ttf"]
+
+[[tool]]
+name = "font-sinh"
+version = "4272183"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/4272183ef30d39ced259afe9a8bc647ede14ceaf/fonts/NotoSansSinhala/hinted/ttf/NotoSansSinhala-Bold.ttf"
+sha256 = "e1f8867effb18940b02173a120641e526e5aaa8efc176870e62b2d49b1e6fd3f"
+size = 192976
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansSinhala-Bold.ttf"]
+
+[[tool]]
+name = "font-hebr"
+version = "4272183"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/4272183ef30d39ced259afe9a8bc647ede14ceaf/fonts/NotoSansHebrew/hinted/ttf/NotoSansHebrew-Bold.ttf"
+sha256 = "da9226e886c245a7e11673c24dec82bded64d8574c1e1f03983bf89297d2aaa8"
+size = 26860
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansHebrew-Bold.ttf"]
+
+[[tool]]
+name = "font-ethi"
+version = "4272183"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/4272183ef30d39ced259afe9a8bc647ede14ceaf/fonts/NotoSansEthiopic/hinted/ttf/NotoSansEthiopic-Bold.ttf"
+sha256 = "b45f16db963a94ccb6590b65d3b0e48f55cde011f7c0d4f3c00531e6b8500d6f"
+size = 375172
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansEthiopic-Bold.ttf"]
+
+[[tool]]
+name = "font-geor"
+version = "4272183"
+target = "any"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/4272183ef30d39ced259afe9a8bc647ede14ceaf/fonts/NotoSansGeorgian/hinted/ttf/NotoSansGeorgian-Bold.ttf"
+sha256 = "a7f6bc365b7c33372e9ff0b0422f35dad52df501a8fcd4e8766cefa430508693"
+size = 54748
+licence = "OFL-1.1"
+strip = 0
+raw = true
+bins = ["NotoSansGeorgian-Bold.ttf"]
+
+# `setup upscale-image` (docs/specs/upscale-image.md): Real-ESRGAN x4plus, a release file of xinntao/Real-ESRGAN
+# (tag v0.1.0, commit 4c05b20), BSD-3-Clause like the repository. A pickle: the plugin reads it with weights_only=True.
+[[tool]]
+name = "upscale-realesrgan-x4plus"
+version = "v0.1.0"
+target = "any"
+url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth"
+sha256 = "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1"
+size = 67040989
+licence = "BSD-3-Clause"
+strip = 0
+raw = true
+bins = ["RealESRGAN_x4plus.pth"]

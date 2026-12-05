@@ -1,0 +1,7 @@
+.t{position:absolute;inset:0;display:flex;flex-wrap:wrap;align-content:center;justify-content:center;gap:0 2.2vmin;padding:0 8vw;font-weight:800;font-size:9vmin;line-height:1.15;text-align:center}
+.t span{display:inline-block}
+</style></head><body><div class="t sh" id="t"></div><script>
+/*BOOT*/
+const words = String(D.text || "").split(/\s+/).filter(Boolean).map((w, i) => { const s = el("span", i === (D.mark ?? -1) ? "m" : "", w); if (i === (D.mark ?? -1)) s.style.color = "var(--accent)"; document.getElementById("t").append(s); return s; });
+onFrame((t) => words.forEach((s, i) => { const k = ease((t - i * 0.18) / 0.45); s.style.opacity = k; s.style.transform = `translateY(${(1 - k) * 4}vmin)`; }));
+</script></body></html>

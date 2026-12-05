@@ -235,8 +235,10 @@ fn foreground_run_keeps_stderr_short() {
     assert!(String::from_utf8_lossy(&out.stderr).lines().count() <= 15);
 }
 
-/// A run row in the state of a process that is at `pid`, with no result yet.
-fn running_row(e: &Env, pid: u32) -> String {
+/// A finished run, made into the row of a run with no result yet. Its process is set after, with `set_pid`: a process
+/// started before the `make` can end before the test reads it when the machine is busy (a `sleep 20` did, 4 Dec 2026,
+/// and `cancel` then rightly answered "cancelled" for a run whose process was gone).
+fn running_row(e: &Env) -> String {
     let (code, v) = e.make("A run for the state tests.", "ok", &[]);
     assert_eq!(code, 0, "{v}");
     let run = v["run_id"].as_str().unwrap().to_string();
@@ -245,11 +247,21 @@ fn running_row(e: &Env, pid: u32) -> String {
     rusqlite::Connection::open(p.join(".scriptvox/state.db"))
         .unwrap()
         .execute(
-            "UPDATE runs SET status = 'running', finished = NULL, exit = NULL, pid = ?1 WHERE id = ?2",
-            rusqlite::params![pid, run],
+            "UPDATE runs SET status = 'running', finished = NULL, exit = NULL WHERE id = ?1",
+            [&run],
         )
         .unwrap();
     run
+}
+
+fn set_pid(e: &Env, run: &str, pid: u32) {
+    rusqlite::Connection::open(e.dir.path().join(".scriptvox/state.db"))
+        .unwrap()
+        .execute(
+            "UPDATE runs SET pid = ?1 WHERE id = ?2",
+            rusqlite::params![pid, run],
+        )
+        .unwrap();
 }
 
 /// make-6: a dead supervisor no longer reports running, in the list and for one run.
@@ -257,10 +269,10 @@ fn running_row(e: &Env, pid: u32) -> String {
 fn status_says_died_when_the_process_is_gone() {
     let Some(ff) = ready() else { return };
     let e = Env::new(&ff);
+    let run = running_row(&e);
     let mut gone = std::process::Command::new("true").spawn().unwrap();
-    let pid = gone.id();
+    set_pid(&e, &run, gone.id());
     gone.wait().unwrap();
-    let run = running_row(&e, pid);
     let v = json(
         &e.cmd("ok")
             .args(["status", &run, "--json"])
@@ -271,11 +283,12 @@ fn status_says_died_when_the_process_is_gone() {
     let v = json(&e.cmd("ok").args(["status", "--json"]).output().unwrap());
     assert_eq!(v["runs"][0]["status"], "died", "{v}");
     // A live process is still running.
+    let run = running_row(&e);
     let mut live = std::process::Command::new("sleep")
-        .arg("20")
+        .arg("600")
         .spawn()
         .unwrap();
-    let run = running_row(&e, live.id());
+    set_pid(&e, &run, live.id());
     let v = json(
         &e.cmd("ok")
             .args(["status", &run, "--json"])
@@ -301,11 +314,12 @@ fn cancel_finds_a_renamed_supervisor_and_reports_a_process_it_cannot_stop() {
     };
 
     // Not this run: nothing is signalled, and the answer is not "cancelled".
+    let run = running_row(&e);
     let mut other = std::process::Command::new("sleep")
-        .arg("20")
+        .arg("600")
         .spawn()
         .unwrap();
-    let run = running_row(&e, other.id());
+    set_pid(&e, &run, other.id());
     let out = e
         .cmd("ok")
         .args(["cancel", &run, "--json"])
@@ -319,25 +333,13 @@ fn cancel_finds_a_renamed_supervisor_and_reports_a_process_it_cannot_stop() {
     assert!(still, "the other process was left alone");
     assert!(!result(&run).exists(), "{v}");
 
-    // Another file name, started with its run id, as a supervisor is. The id is only known after the row exists.
-    let mut named = std::process::Command::new("sleep")
-        .arg("20")
-        .spawn()
-        .unwrap();
-    let run = running_row(&e, named.id());
-    let _ = named.kill();
-    let _ = named.wait();
+    // Another file name, started with its run id, as a supervisor is.
+    let run = running_row(&e);
     let mut renamed = std::process::Command::new("bash")
         .args(["-c", "while :; do sleep 0.2; done", "--run-id", &run])
         .spawn()
         .unwrap();
-    rusqlite::Connection::open(e.dir.path().join(".scriptvox/state.db"))
-        .unwrap()
-        .execute(
-            "UPDATE runs SET pid = ?1 WHERE id = ?2",
-            rusqlite::params![renamed.id(), run],
-        )
-        .unwrap();
+    set_pid(&e, &run, renamed.id());
     let out = e
         .cmd("ok")
         .args(["cancel", &run, "--json"])
@@ -355,6 +357,52 @@ fn cancel_finds_a_renamed_supervisor_and_reports_a_process_it_cannot_stop() {
     let _ = renamed.wait();
     assert_eq!(out.status.code(), Some(8), "{}", json(&out));
     assert!(stopped, "the renamed supervisor was stopped");
+}
+
+/// A run that ends while `cancel` stops it keeps its own result: cancel says it had already finished, never "cancelled".
+/// The fake supervisor writes its result when the TERM comes, the latest moment a real run can finish.
+#[test]
+fn cancel_keeps_the_result_of_a_run_that_finished_first() {
+    let Some(ff) = ready() else { return };
+    let e = Env::new(&ff);
+    let run = running_row(&e);
+    let result = e
+        .dir
+        .path()
+        .join(".scriptvox/runs")
+        .join(&run)
+        .join("result.json");
+    let done =
+        r#"{"schema":"scriptvox.result/v1","ok":true,"status":"ok","command":"make","exit":0}"#;
+    std::fs::write(e.dir.path().join("done.json"), done).unwrap();
+    let mut sup = std::process::Command::new("bash")
+        .args([
+            "-c",
+            r#"trap 'cp done.json "$0"; exit 0' TERM; while :; do sleep 0.2; done"#,
+        ])
+        .arg(&result)
+        .args(["--run-id", &run])
+        .current_dir(e.dir.path())
+        .spawn()
+        .unwrap();
+    set_pid(&e, &run, sup.id());
+    let out = e
+        .cmd("ok")
+        .args(["cancel", &run, "--json"])
+        .output()
+        .unwrap();
+    let _ = sup.kill();
+    let _ = sup.wait();
+    let v = json(&out);
+    assert_eq!(out.status.code(), Some(2), "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already finished"),
+        "{v}"
+    );
+    assert_eq!(std::fs::read_to_string(&result).unwrap(), done);
 }
 
 #[test]
@@ -456,7 +504,19 @@ fn a_foreground_make_killed_by_its_shell_is_resumed_under_its_out_name() {
         .output()
         .unwrap();
     let v = json(&out);
-    assert_eq!(out.status.code(), Some(0), "{v}");
+    // The child's worker stderr is in its supervisor.log, in a temp folder that goes with the test. Show it: on 4 Dec
+    // 2026 this step once got "worker_crashed: the worker exited" under load, and nothing told why.
+    let log = |f: &str| std::fs::read_to_string(e.dir.path().join(f)).unwrap_or_default();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{v}\nchild supervisor.log:\n{}\nkilled run stderr:\n{}",
+        log(&format!(
+            ".scriptvox/runs/{}/supervisor.log",
+            v["run_id"].as_str().unwrap_or("none")
+        )),
+        log("err.txt")
+    );
     assert!(
         v["artifacts"]["video"]
             .as_str()
@@ -465,6 +525,27 @@ fn a_foreground_make_killed_by_its_shell_is_resumed_under_its_out_name() {
         "{v}"
     );
     assert!(e.dir.path().join("named.mp4").is_file());
+}
+
+/// The cause of the 4 Dec flake above ("worker_crashed: the worker exited" on the resume): the kill can land while uv
+/// builds the worker env of the first run. A kill in the first milliseconds leaves `.venv` with uv's first files and no
+/// Python, and every later `uv run` refuses it; a kill a little later leaves packages half installed, which `uv run`
+/// and `uv sync` both trust (5 Dec, killed `uv run` at 0.5 ms steps). Here that state is made by hand: the next run
+/// builds the env again and works.
+#[test]
+fn a_worker_env_left_half_built_by_a_kill_is_built_again() {
+    let Some(ff) = ready() else { return };
+    let e = Env::new(&ff);
+    let venv = e.dir.path().join("worker/.venv");
+    std::fs::create_dir_all(&venv).unwrap();
+    std::fs::write(venv.join(".gitignore"), "*\n").unwrap();
+    std::fs::write(
+        venv.join("CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    )
+    .unwrap();
+    let (code, v) = e.make("A worker env a kill left half built.", "ok", &[]);
+    assert_eq!(code, 0, "{v}");
 }
 
 /// A resume of a run that has its video writes next to it, and the answer says where.

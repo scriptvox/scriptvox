@@ -25,6 +25,85 @@ pub struct Page {
     pub said_end: f64,
 }
 
+/// Han and kana: Chinese and Japanese write no space between words (docs/specs/languages-cjk.md). Hangul is not here:
+/// Korean puts spaces between its words.
+pub fn cjk(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30FF}' | '\u{31F0}'..='\u{31FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}'
+        | '\u{F900}'..='\u{FAFF}' | '\u{FF66}'..='\u{FF9F}' | '\u{20000}'..='\u{2FFFF}')
+}
+
+/// A CJK mark (`。`, `、`, `「`, `！`). Not the full width digits and letters: `２０２６` stays one word.
+fn cjk_mark(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{303F}' | '\u{FF01}'..='\u{FF0F}' | '\u{FF1A}'..='\u{FF20}' | '\u{FF3B}'..='\u{FF40}' | '\u{FF5B}'..='\u{FF65}')
+}
+
+/// A character that stays with the one before it: closing marks, and the kana that never start a word.
+fn stays_back(c: char) -> bool {
+    "、。，．！？：；）」』】〕〉》〗〙〛’”…‥・ー々ゝゞヽヾぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ％.,!?;:)]}%"
+        .contains(c)
+}
+
+/// A character that stays with the one after it: opening marks.
+fn stays_on(c: char) -> bool {
+    "「『（【〔〈《〖〘〚‘“([{".contains(c)
+}
+
+/// No space between `a` and `b` when they are side by side in a script with no spaces: one of them is Han, kana or a
+/// CJK mark, and no mark ties them.
+fn cjk_break(a: char, b: char) -> bool {
+    (cjk(a) || cjk_mark(a) || cjk(b) || cjk_mark(b)) && !stays_on(a) && !stays_back(b)
+}
+
+/// A script with no spaces as words: a space before each Han or kana character, so every count and caption page that
+/// splits on spaces sees one word per character. Marks stay with their character. Text with no Han or kana is
+/// returned as it is.
+/// ponytail: one character is one word; a word list (jieba, MeCab) would give real words if a review asks for them.
+pub fn cjk_space(text: &str) -> String {
+    if !text.chars().any(|c| cjk(c) || cjk_mark(c)) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() * 2);
+    let mut prev: Option<char> = None;
+    for c in text.chars() {
+        if prev.is_some_and(|p| !p.is_whitespace() && !c.is_whitespace() && cjk_break(p, c)) {
+            out.push(' ');
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+    out
+}
+
+/// What a voice or a reader gets back from [`cjk_space`]: no space between two CJK words. Text with no Han or kana is
+/// returned as it is, so the cache keys of other languages do not change.
+pub fn cjk_unspace(text: &str) -> String {
+    if !text.chars().any(|c| cjk(c) || cjk_mark(c)) {
+        return text.to_string();
+    }
+    let ws: Vec<&str> = text.split(' ').collect();
+    join_words(&ws)
+}
+
+/// Words joined for the screen: a space between two words, but none between two CJK words.
+pub fn join_words<S: AsRef<str>>(words: &[S]) -> String {
+    let mut out = String::new();
+    for w in words {
+        let w = w.as_ref();
+        out.push_str(gap(&out, w));
+        out.push_str(w);
+    }
+    out
+}
+
+/// The space that goes between `a` and the word `b` after it: `""` in a script with no spaces.
+fn gap(a: &str, b: &str) -> &'static str {
+    match (a.chars().last(), b.chars().next()) {
+        (None, _) => "",
+        (Some(x), Some(y)) if cjk_break(x, y) || (stays_back(y) && (cjk(x) || cjk_mark(x))) => "",
+        _ => " ",
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Layout {
     pub max_width: f32,
@@ -141,7 +220,9 @@ fn norm(s: &str) -> String {
 fn split_events(events: &[Word]) -> Vec<Word> {
     let mut out = Vec::with_capacity(events.len());
     for e in events {
-        let parts: Vec<&str> = e.text.split_whitespace().collect();
+        // Edge sends "雨水" as one event: one event per character, as the script is split.
+        let spaced = cjk_space(&e.text);
+        let parts: Vec<&str> = spaced.split_whitespace().collect();
         if parts.len() < 2 {
             out.push(e.clone());
             continue;
@@ -168,6 +249,7 @@ fn split_events(events: &[Word]) -> Vec<Word> {
 /// ponytail: a full table, 160 MB at 9000 words a side; a band if a script gets that long.
 pub fn align(script: &str, events: &[Word]) -> Vec<Word> {
     let events = &split_events(events);
+    let script = cjk_space(script);
     let tokens: Vec<&str> = script.split_whitespace().collect();
     let a: Vec<String> = tokens.iter().map(|t| norm(t)).collect();
     let b: Vec<String> = events.iter().map(|e| norm(&e.text)).collect();
@@ -263,7 +345,11 @@ pub fn em_factor(font_bytes: &[u8]) -> Option<f32> {
 /// an initial ("W. H. Auden"), letters with periods ("U.S.", "e.g.") and a title ("Dr.", "Mr.").
 pub fn ends_sentence(w: &str) -> bool {
     let w = w.trim_end_matches(['"', '\'', ')', '»', '”']);
-    w.ends_with(['.', '!', '?', '؟', '۔']) && !short_form(w)
+    let w = w.trim_end_matches(['」', '』', '）', '”']);
+    // The danda of Devanagari and Bengali and the full stop and question mark of Ethiopic (docs/specs/languages-more.md).
+    w.ends_with([
+        '.', '!', '?', '؟', '۔', '。', '！', '？', '।', '॥', '።', '፧',
+    ]) && !short_form(w)
 }
 
 /// "W.", "U.S.", "e.g.", "Dr.": a period that belongs to the word. ASCII letters only, so no other script changes.
@@ -510,16 +596,20 @@ pub fn paginate(words: &[Word], layout: &Layout, width: impl Fn(&str) -> f32) ->
         .map(|w| w.text.as_str())
         .collect::<Vec<_>>()
         .join(" ");
-    LATIN.set(!matches!(crate::make::detect_lang(&all), "en" | "ar"));
+    LATIN.set(matches!(
+        crate::make::detect_lang(&all),
+        "es" | "fr" | "de" | "pt" | "id"
+    ));
     let mut pages: Vec<Page> = Vec::new();
     let mut lines: Vec<Vec<usize>> = Vec::new();
     let mut line: Vec<usize> = Vec::new();
 
     let text = |idx: &[usize]| {
-        idx.iter()
-            .map(|&i| words[i].text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ")
+        join_words(
+            &idx.iter()
+                .map(|&i| words[i].text.as_str())
+                .collect::<Vec<_>>(),
+        )
     };
     let flush = |lines: &mut Vec<Vec<usize>>, line: &mut Vec<usize>, pages: &mut Vec<Page>| {
         if !line.is_empty() {
@@ -729,10 +819,11 @@ const FLASH_S: f64 = 0.25;
 /// page's first line when that still fits and no pause lies between, else the last line of the page before.
 fn no_flash(pages: &mut Vec<Page>, words: &[Word], layout: &Layout, width: &impl Fn(&str) -> f32) {
     let text = |l: &[usize]| {
-        l.iter()
-            .map(|&i| words[i].text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ")
+        join_words(
+            &l.iter()
+                .map(|&i| words[i].text.as_str())
+                .collect::<Vec<_>>(),
+        )
     };
     let mut k = 0;
     while k < pages.len() {
@@ -900,11 +991,12 @@ fn no_short_tail(
             let moved = &pl[pl.len() - m..];
             let mut trial = moved.to_vec();
             trial.extend(&cur.lines[0]);
-            let text = trial
-                .iter()
-                .map(|&i| words[i].text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
+            let text = join_words(
+                &trial
+                    .iter()
+                    .map(|&i| words[i].text.as_str())
+                    .collect::<Vec<_>>(),
+            );
             // Keep a lean group ("pi r squared") whole and a page ended by time inside its time.
             !moved
                 .iter()
@@ -943,17 +1035,17 @@ fn hold_through_pauses(pages: &mut [Page]) {
     }
 }
 
-/// A right-to-left mark for a line with Arabic letters. Renderers and players pick a line's direction from its
+/// A right-to-left mark for a line with Arabic or Hebrew letters. Renderers and players pick a line's direction from its
 /// start, so a line that opens with a number ("2026 بسعر") would otherwise be laid out left to right.
 pub fn rtl_mark(text: &str) -> &'static str {
-    if text.chars().any(is_arabic) {
+    if text.chars().any(is_rtl) {
         "\u{200F}"
     } else {
         ""
     }
 }
 
-/// True when the whole script is mostly Arabic. A page takes its direction from this, not from one Arabic word.
+/// True when the whole script is mostly Arabic or Hebrew. A page takes its direction from this, not from one Arabic word.
 fn rtl_script(words: &[Word]) -> bool {
     let letters = || {
         words
@@ -961,7 +1053,23 @@ fn rtl_script(words: &[Word]) -> bool {
             .flat_map(|w| w.text.chars())
             .filter(|c| c.is_alphabetic())
     };
-    letters().filter(|c| is_arabic(*c)).count() * 2 >= letters().count()
+    letters().filter(|c| is_rtl(*c)).count() * 2 >= letters().count()
+}
+
+/// A letter of a right-to-left script: Arabic or Hebrew (docs/specs/languages-more.md).
+fn is_rtl(c: char) -> bool {
+    is_arabic(c) || matches!(c, '\u{0590}'..='\u{05FF}' | '\u{FB1D}'..='\u{FB4F}')
+}
+
+/// A language written in Arabic letters: Arabic, Persian, Urdu, Pashto, Uyghur and South Azerbaijani take the Arabic
+/// caption font.
+pub fn arabic_script_lang(lang: &str) -> bool {
+    matches!(lang, "ar" | "fa" | "ur" | "ps" | "ug" | "azb")
+}
+
+/// A language written right to left: its transitions run the other way.
+pub fn rtl_lang(lang: &str) -> bool {
+    arabic_script_lang(lang) || lang == "he"
 }
 
 /// The direction mark of a caption line: none without Arabic, else the direction of the script around it.
@@ -977,11 +1085,11 @@ fn page_text(p: &Page, words: &[Word], sep: &str, rtl: bool) -> String {
     p.lines
         .iter()
         .map(|l| {
-            let line = l
-                .iter()
-                .map(|&i| words[i].text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
+            let line = join_words(
+                &l.iter()
+                    .map(|&i| words[i].text.as_str())
+                    .collect::<Vec<_>>(),
+            );
             format!("{}{line}", page_mark(&line, rtl))
         })
         .collect::<Vec<_>>()
@@ -1188,14 +1296,20 @@ Style: Cap,{},{},{ACCENT},&H00FFFFFF,{},&H59000000,1,0,0,0,100,100,0,0,{},{},0,{
                     })
                     .zip(l)
                     .map(|(s, &i)| {
-                        if tag_arabic && words[i].text.chars().any(is_arabic) {
+                        let s = if tag_arabic && words[i].text.chars().any(is_arabic) {
                             format!("{{\\fn{ARABIC_FAMILY}}}{s}{{\\fn{}}}", st.font)
                         } else {
                             s
-                        }
+                        };
+                        (s, i)
                     })
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                    .fold((String::new(), None::<usize>), |(mut acc, prev), (s, i)| {
+                        if let Some(p) = prev {
+                            acc.push_str(gap(&words[p].text, &words[i].text));
+                        }
+                        (acc + &s, Some(i))
+                    })
+                    .0;
                 format!("{}{line}", page_mark(&plain, rtl))
             })
             .collect();
@@ -1234,13 +1348,30 @@ pub fn size_scale(name: Option<&str>) -> Result<(u32, u32), String> {
     }
 }
 
+/// The caption words in brief `caption_case`: `upper`, `lower`, or as written (`mixed` or none).
+pub fn cased(words: &[Word], case: Option<&str>) -> Vec<Word> {
+    let f: fn(&str) -> String = match case {
+        Some("upper") => str::to_uppercase,
+        Some("lower") => str::to_lowercase,
+        _ => return words.to_vec(),
+    };
+    words
+        .iter()
+        .map(|w| Word {
+            text: f(&w.text),
+            ..w.clone()
+        })
+        .collect()
+}
+
 /// Breaks a headline into lines no wider than `max_width` (measured, greedy).
 pub fn wrap(text: &str, max_width: f32, width: impl Fn(&str) -> f32) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
+    let text = cjk_space(text);
     for w in text.split_whitespace() {
         match lines.last_mut() {
-            Some(l) if width(&format!("{l} {w}")) <= max_width => {
-                l.push(' ');
+            Some(l) if width(&format!("{l}{}{w}", gap(l, w))) <= max_width => {
+                l.push_str(gap(l, w));
                 l.push_str(w);
             }
             _ => lines.push(w.to_string()),
@@ -2214,6 +2345,255 @@ mod tests {
             wrap("one two three four", 90.0, chars),
             ["one two", "three", "four"]
         );
+    }
+
+    const ZH: [&str; 2] = [
+        "城市里的雨水需要很快流走。工程师每天检查管道和泵站，确保道路在暴雨之后保持畅通。",
+        "居民也可以帮助，把垃圾放进垃圾桶，不要堵住排水口。2026年，城市新建了12座泵站！",
+    ];
+    const JA: [&str; 2] = [
+        "都市の雨水は早く流れなければなりません。技術者は毎日パイプとポンプを点検しています。",
+        "「大雨の後も道路が使えるように」とエンジニアは言います。ショッピングセンターも安全です。",
+    ];
+
+    /// Words of a script as `make` times them: one per character after [`cjk_space`], a third of a second each.
+    fn timed(scenes: &[&str]) -> Vec<Word> {
+        let spaced: Vec<String> = scenes.iter().map(|s| cjk_space(s)).collect();
+        spaced
+            .iter()
+            .flat_map(|s| s.split_whitespace())
+            .enumerate()
+            .map(|(i, t)| w(t, i as f64 * 0.3, i as f64 * 0.3 + 0.28))
+            .collect()
+    }
+
+    #[test]
+    fn a_script_with_no_spaces_is_a_word_per_character_and_comes_back_whole() {
+        assert_eq!(cjk_space("雨水需要流走。"), "雨 水 需 要 流 走。");
+        assert_eq!(cjk_space("「大雨」と言う"), "「大 雨」 と 言 う");
+        assert_eq!(cjk_space("ショッピング"), "ショッ ピ ン グ");
+        assert_eq!(cjk_space("2026年有12座AI泵站"), "2026 年 有 12 座 AI 泵 站");
+        assert_eq!(cjk_space("２０２６年"), "２０２６ 年");
+        // Korean, Arabic and Latin text is not touched, so their counts and cache keys stay as they were.
+        for t in ["도시의 빗물은 빨리", "Hello, world. 3.5%", "مرحبا بكم"] {
+            assert_eq!(cjk_space(t), t);
+            assert_eq!(cjk_unspace(t), t);
+        }
+        for t in ZH.iter().chain(&JA) {
+            assert_eq!(cjk_unspace(&cjk_space(t)), *t);
+            assert_eq!(cjk_space(&cjk_space(t)), cjk_space(t));
+        }
+        assert!(ends_sentence("走。") && ends_sentence("站！") && ends_sentence("す。」"));
+        assert!(!ends_sentence("城"));
+    }
+
+    /// Chinese and Japanese pages, two scenes each: every line fits the width (one em per character, as CJK fonts
+    /// draw them), a page has no space between two characters, and every character is shown once, in order.
+    #[test]
+    fn chinese_and_japanese_pages_stay_inside_the_frame() {
+        let em = |t: &str| {
+            t.chars()
+                .map(|c| if c.is_ascii() { 0.55 } else { 1.0 })
+                .sum::<f32>()
+        };
+        let l = Layout {
+            max_width: 14.0,
+            max_lines: 2,
+            max_gap: 0.6,
+            max_page: 4.0,
+        };
+        for script in [&ZH[..], &JA[..]] {
+            let words = timed(script);
+            let pages = paginate(&words, &l, em);
+            assert!(pages.len() > 2, "{script:?}");
+            let srt = to_srt(&pages, &words);
+            let mut shown = String::new();
+            for p in &pages {
+                assert!(p.lines.len() <= 2);
+                for line in &p.lines {
+                    let text = join_words(
+                        &line
+                            .iter()
+                            .map(|&i| words[i].text.as_str())
+                            .collect::<Vec<_>>(),
+                    );
+                    assert!(em(&text) <= l.max_width, "line too wide: {text}");
+                    assert!(
+                        !text.chars().next().is_some_and(stays_back),
+                        "a line starts with a closing mark: {text}"
+                    );
+                    assert!(srt.contains(&text), "{text} not in {srt}");
+                    shown.push_str(&text);
+                }
+            }
+            assert_eq!(shown, script.concat());
+            // Karaoke ASS: the tags, and no space between the characters.
+            let ass = to_ass(
+                &pages,
+                &words,
+                &AssStyle {
+                    font: "Noto Sans SC",
+                    size: 84,
+                    play_res: (1080, 1920),
+                    alignment: 2,
+                    margin_v: 200,
+                    pop: false,
+                    reveal: false,
+                    emphasis: vec![],
+                    second_speaker: vec![],
+                },
+            );
+            assert!(ass.contains("\\k") && !ass.contains("} {\\k"), "{ass}");
+        }
+    }
+
+    /// Edge sends "雨水" as one event: it is shared out over its characters, and the script's marks come back.
+    #[test]
+    fn align_shares_a_cjk_event_over_its_characters() {
+        let events = vec![
+            w("城市", 0.0, 0.4),
+            w("里", 0.4, 0.6),
+            w("的", 0.6, 0.7),
+            w("雨水", 0.7, 1.1),
+        ];
+        let out = align("城市里的雨水。", &events);
+        let texts: Vec<&str> = out.iter().map(|x| x.text.as_str()).collect();
+        assert_eq!(texts, ["城", "市", "里", "的", "雨", "水。"]);
+        assert!((out[1].start - 0.2).abs() < 1e-9 && (out[5].end - 1.1).abs() < 1e-9);
+    }
+
+    /// The real fonts: Chinese and Japanese captions measured with their pinned font, then the `text_bounds` gate on
+    /// a tall and a wide frame. It needs the fonts (`scriptvox setup fonts`); without them it says so and passes.
+    #[test]
+    fn cjk_captions_with_the_real_fonts_pass_the_bounds_gate() {
+        for (lang, script, pin) in [("zh", &ZH[..], "font-sc"), ("ja", &JA[..], "font-jp")] {
+            if crate::provision::pin_file(pin).is_none() {
+                eprintln!("SKIPPED: {pin} is not installed here; run `scriptvox setup fonts` to run this test");
+                continue;
+            }
+            let (family, _) = crate::template::font_for(lang);
+            assert!(
+                family == "Noto Sans SC" || family == "Noto Sans JP",
+                "{family}"
+            );
+            let words = timed(script);
+            for size in [(1080, 1920), (1920, 1080)] {
+                let (_, _, _, pages, style) =
+                    crate::make::caption_pages(&words, lang, size, "", (1, 1));
+                let ass = to_ass(&pages, &words, &style);
+                let v = crate::gates::text_bounds(&ass, size, &[0.0]).unwrap();
+                assert_eq!(v.status, "pass", "{lang} {size:?}: {}", v.detail);
+            }
+        }
+    }
+
+    #[test]
+    fn the_caption_font_has_the_letters_of_italian_russian_and_turkish() {
+        let font = crate::template::font_bytes("Noto Sans").unwrap();
+        for c in "àèéìòùÀÈÉÌÒÙАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюяçğıİöşüÇĞÖŞÜ"
+            .chars()
+        {
+            assert!(covers(font, c), "Noto Sans has no glyph for {c:?}");
+        }
+    }
+
+    /// Every language of docs/specs/languages-more.md: its letters are in the bundled fonts or in its pinned font, the
+    /// script languages are found by their letters, and with the pinned fonts here, two pages of its sentence stay inside
+    /// the frame at 9:16 and 16:9 (without the fonts that part prints SKIPPED).
+    #[test]
+    fn more_languages_have_their_letters_and_are_found() {
+        use crate::template::{font_bytes, font_for, script_pins};
+        let bundled = [
+            font_bytes("Noto Sans").unwrap(),
+            font_bytes("Noto Sans Arabic").unwrap(),
+        ];
+        // Found by the script or its own letters; the others need `lang` (Marathi and Nepali are taken as Hindi, and
+        // this Serbian, Macedonian and Mongolian sentence as Russian: they have none of the letters of their own).
+        let found = "el he bn gu ta te kn ml si ka am uk kk bg fa ur ps vi";
+        for &(lang, text) in crate::voices::MORE_SAMPLES {
+            let got = crate::make::detect_lang(text);
+            if found.split(' ').any(|l| l == lang) {
+                assert_eq!(got, lang, "{text}");
+            }
+            let pins = script_pins(lang, text);
+            let own = crate::template::SCRIPT_FONTS.iter().find(|f| f.0 == lang);
+            assert_eq!(
+                pins,
+                own.map(|f| f.1).into_iter().collect::<Vec<_>>(),
+                "{lang}"
+            );
+            if let Some((_, pin, family)) = own {
+                if crate::provision::pin_file(pin).is_none() {
+                    eprintln!("SKIPPED: {pin} is not installed here; run `scriptvox setup fonts` to run this part");
+                    continue;
+                }
+                assert_eq!(font_for(lang).0, *family);
+                let font = font_for(lang).1;
+                for c in text.chars().filter(|c| c.is_alphabetic()) {
+                    assert!(covers(font, c), "{family} has no glyph for {c:?} ({lang})");
+                }
+                let words = timed(&[text, text]);
+                for size in [(1080, 1920), (1920, 1080)] {
+                    let (_, _, _, pages, style) =
+                        crate::make::caption_pages(&words, lang, size, "", (1, 1));
+                    let ass = to_ass(&pages, &words, &style);
+                    let v = crate::gates::text_bounds(&ass, size, &[0.0]).unwrap();
+                    assert_eq!(v.status, "pass", "{lang} {size:?}: {}", v.detail);
+                }
+            } else {
+                for c in text
+                    .chars()
+                    .filter(|c| !c.is_whitespace() && *c != '\u{200C}')
+                {
+                    assert!(
+                        bundled.iter().any(|f| covers(f, c)),
+                        "no bundled glyph for {c:?} ({lang})"
+                    );
+                }
+            }
+        }
+        // Detection of the Cyrillic and Arabic-script languages by their own letters; Arabic and Russian stay.
+        for (text, want) in [
+            ("Ако је киша јака, улице се пуне водом.", "sr"),
+            ("Ѕидот е висок и ќе остане.", "mk"),
+            ("Хотын гудамж бүгдэд аюулгүй.", "mn"),
+            ("Дождевая вода в городе должна быстро уходить.", "ru"),
+            ("Подъезд закрыт на ремонт до понедельника.", "ru"),
+            ("مياه الأمطار في المدينة يجب أن تجري بسرعة.", "ar"),
+            ("چاي گهوة وايد زين في الشتا.", "ar"),
+        ] {
+            assert_eq!(crate::make::detect_lang(text), want, "{text}");
+        }
+    }
+
+    /// Every MMS language (docs/specs/voice-mms.md): each letter of its sample line has a glyph in its caption font, and
+    /// its pages stay inside the frame at 9:16 and 16:9. A pinned font not installed here prints SKIPPED.
+    #[test]
+    fn mms_languages_have_their_letters_and_fit_the_frame() {
+        use crate::template::{font_for, SCRIPT_FONTS};
+        for l in crate::mms::langs() {
+            let pin = SCRIPT_FONTS.iter().find(|f| f.0 == l.code).map(|f| f.1);
+            if pin.is_some_and(|p| crate::provision::pin_file(p).is_none()) {
+                eprintln!(
+                    "SKIPPED: {} needs {pin:?}; run `scriptvox setup fonts`",
+                    l.code
+                );
+                continue;
+            }
+            assert_eq!(rtl_lang(&l.code), l.script == "Arabic", "{}", l.code);
+            let font = font_for(&l.code).1;
+            for c in l.sample.chars().filter(|c| c.is_alphabetic()) {
+                assert!(covers(font, c), "no glyph for {c:?} ({})", l.code);
+            }
+            let words = timed(&[&l.sample]);
+            for size in [(1080, 1920), (1920, 1080)] {
+                let (_, _, _, pages, style) =
+                    crate::make::caption_pages(&words, &l.code, size, "", (1, 1));
+                let ass = to_ass(&pages, &words, &style);
+                let v = crate::gates::text_bounds(&ass, size, &[0.0]).unwrap();
+                assert_eq!(v.status, "pass", "{} {size:?}: {}", l.code, v.detail);
+            }
+        }
     }
 
     #[test]

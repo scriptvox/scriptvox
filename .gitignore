@@ -1,6 +1,7 @@
 /target
 *.snap.new
 .venv/
+.scriptvox-prepare.lock
 __pycache__/
 .pytest_cache/
 .ruff_cache/
@@ -9,3 +10,4 @@ __pycache__/
 scriptvox-out/
 /.env
 site/media/
+.playwright-mcp/

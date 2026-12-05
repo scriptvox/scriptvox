@@ -1,0 +1,15 @@
+.w{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:3vmin}
+.lg{position:relative;width:34vmin;height:34vmin;overflow:hidden;border-radius:4vmin}.lg img{width:100%;height:100%;object-fit:contain;display:block}
+.sh2{position:absolute;top:-20%;bottom:-20%;width:30%;background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.65),rgba(255,255,255,0));transform:skewX(-20deg)}
+.ti{font-weight:900;font-size:7vmin;letter-spacing:.3vmin;opacity:0}.st{font-weight:600;font-size:4.2vmin;opacity:0;color:var(--accent)}
+</style></head><body><div class="w"><div class="lg" id="lg"><img id="im" alt=""><div class="sh2" id="sh"></div></div><div class="ti sh" id="ti"></div><div class="st sh" id="st"></div></div><script>
+/*BOOT*/
+// A logo sting or end card: the `image` (a logo of the project) springs in, a shine passes over it, then the
+// `title` and the `subtitle` (a site, a handle) come in under it.
+document.getElementById("ti").textContent = D.title || ""; document.getElementById("st").textContent = D.subtitle || "";
+window.scriptvoxReady = new Promise((ok, bad) => { const i = document.getElementById("im"); i.onload = ok; i.onerror = () => bad(new Error("no picture " + D.image)); i.src = "/" + String(D.image || "").replace(/^\/+/, ""); });
+onFrame((t) => { const k = clamp(t / 0.6), s = k < 1 ? 1.08 * ease(k) - 0.08 * Math.sin(k * Math.PI) : 1;
+  Object.assign(document.getElementById("lg").style, { transform: `scale(${s})`, opacity: ease(t / 0.3) });
+  document.getElementById("sh").style.left = `${-40 + 180 * clamp((t - 0.6) / 0.7)}%`;
+  for (const [id, at] of [["ti", 0.9], ["st", 1.2]]) { const e = ease((t - at) / 0.4); Object.assign(document.getElementById(id).style, { opacity: e, transform: `translateY(${(1 - e) * 3}vmin)` }); } });
+</script></body></html>

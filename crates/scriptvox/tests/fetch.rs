@@ -254,7 +254,19 @@ fn fetch_is_off_until_setup() {
     assert_eq!(code, 2, "{v}");
     assert_eq!(code_of(&v), "SVX_FETCH_SETUP");
     assert!(v["error"]["fix"].as_str().unwrap().contains("setup fetch"));
+    assert_eq!(v["next"][0], "scriptvox setup fetch --dry-run", "{v}");
     assert!(log.lock().unwrap().is_empty(), "a request went out");
+    // `browse` reads the same marker: a part not set up, exit 10, the notice by dry run first (eval 3 Dec evening).
+    let (code, v, _) = h.run(&base, &["browse", "https://example.com/"]);
+    assert_eq!(code, 10, "{v}");
+    assert_eq!(v["next"][0], "scriptvox setup fetch --dry-run", "{v}");
+    assert!(
+        v["error"]["fix"]
+            .as_str()
+            .unwrap()
+            .contains("Ask the person"),
+        "{v}"
+    );
 }
 
 #[test]

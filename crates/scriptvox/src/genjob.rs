@@ -57,32 +57,58 @@ fn err(exit: Exit, message: impl Into<String>, fix: impl Into<String>) -> JobErr
     }
 }
 
-/// The queue base and the hosts its returned URLs may use: the row's `base` (selfhost rows), else the fal queue.
-/// `SCRIPTVOX_FAL_BASE` (tests) must be loopback http.
+/// The queue base and the hosts its returned URLs may use: the row's `base` (selfhost rows), else the fal queue. The
+/// hosts are those of all the row's servers (`bases`), so a job sent to one server resumes when `base` names another.
+/// `SCRIPTVOX_FAL_BASE` (tests) is loopback http, or a comma list of them: the row's `base` when it is in the list
+/// (`make` picks one per job), else the first.
 fn queue_base(g: &Generator) -> Result<(String, Vec<String>), JobErr> {
     match std::env::var("SCRIPTVOX_FAL_BASE") {
-        Ok(b) if crate::generators::loopback_base_ok(&b) => Ok((
-            b.trim_end_matches('/').to_string(),
-            vec!["127.0.0.1".into()],
-        )),
-        Ok(b) => Err(err(
-            Exit::Usage,
-            format!("SCRIPTVOX_FAL_BASE={b} is not allowed"),
-            "Unset it: only loopback test servers may replace queue.fal.run.",
-        )),
+        Ok(env) => {
+            let list = g.bases();
+            if list.is_empty() || !list.iter().all(|b| crate::generators::loopback_base_ok(b)) {
+                return Err(err(
+                    Exit::Usage,
+                    format!("SCRIPTVOX_FAL_BASE={env} is not allowed"),
+                    "Unset it: only loopback test servers may replace queue.fal.run.",
+                ));
+            }
+            let own = g.base.as_deref().map(|b| b.trim_end_matches('/'));
+            let b = list
+                .iter()
+                .find(|b| Some(b.as_str()) == own)
+                .unwrap_or(&list[0]);
+            Ok((live(&list, b), vec!["127.0.0.1".into()]))
+        }
         Err(_) => match g.base.as_deref() {
             Some(b) => {
-                let host = b
-                    .trim_start_matches("https://")
-                    .split(['/', ':'])
-                    .next()
-                    .unwrap_or("")
-                    .to_string();
-                Ok((b.trim_end_matches('/').to_string(), vec![host]))
+                let host = |b: &str| {
+                    b.trim_start_matches("https://")
+                        .split(['/', ':'])
+                        .next()
+                        .unwrap_or("")
+                        .to_string()
+                };
+                let mut hosts: Vec<String> = g.bases().iter().map(|b| host(b)).collect();
+                hosts.push(host(b));
+                hosts.dedup();
+                Ok((live(&g.bases(), b.trim_end_matches('/')), hosts))
             }
             None => Ok((FAL_BASE.into(), vec!["queue.fal.run".into()])),
         },
     }
+}
+
+/// `b`, or when it does not answer and the row has other servers, the first of them that may answer.
+fn live(bases: &[String], b: &str) -> String {
+    if bases.len() > 1 && crate::generators::base_answers(b) == Some(false) {
+        if let Some(up) = bases
+            .iter()
+            .find(|x| crate::generators::base_answers(x) != Some(false))
+        {
+            return up.clone();
+        }
+    }
+    b.to_string()
 }
 
 /// The row's agent; `run_clip` checked first that its CA file loads.
@@ -980,7 +1006,7 @@ pub fn run_priced(
         .ok_or_else(|| {
             err(
                 Exit::Error,
-                format!("no video URL at {} in the result", g.output),
+                format!("no file URL at {} in the result", g.output),
                 "The row's `output` path may be wrong; check the model's API page.",
             )
         })?;
@@ -1061,6 +1087,8 @@ fn run_local(input: &Value, dir: &Path, shot: &str) -> Result<PathBuf, JobErr> {
     }
     std::fs::create_dir_all(dir).map_err(|e| failed(e.to_string()))?;
     // ponytail: the callers build a data URI for every row, so the bytes go through base64 and back; small next to the model.
+    // Absolute: the plugin starts in its own folder.
+    let dir = &std::path::absolute(dir).map_err(|e| failed(e.to_string()))?;
     let wav = dir.join(format!("{shot}.input.wav"));
     let data = input["audio_url"]
         .as_str()
@@ -1069,7 +1097,7 @@ fn run_local(input: &Value, dir: &Path, shot: &str) -> Result<PathBuf, JobErr> {
         .ok_or_else(|| failed("no audio in the request".into()))?
         .map_err(|e| failed(e.to_string()))?;
     std::fs::write(&wav, data).map_err(|e| failed(e.to_string()))?;
-    let tmp = out.with_extension("tmp");
+    let tmp = std::path::absolute(out.with_extension("tmp")).map_err(|e| failed(e.to_string()))?;
     let mut c = crate::provision::whisper_command(folder).map_err(failed)?;
     c.arg(&wav).arg(&tmp);
     if let Some(l) = input["language"].as_str() {
@@ -1197,11 +1225,30 @@ fn run_local_image(
         return Err(failed(format!("{} {}", done.status, tail.join(" | "))));
     }
     std::fs::rename(&tmp, &out).map_err(|e| failed(e.to_string()))?;
+    // The record beside the picture, as a network row leaves one: `face swap --generated` and `presenter --generated`
+    // know a picture made here by it, and `export` names the row.
+    let now = crate::run::now_utc();
+    let job = Job {
+        generator: g.name.clone(),
+        request_id: "local".into(),
+        status_url: String::new(),
+        response_url: String::new(),
+        cancel_url: None,
+        est_usd: 0.0,
+        reservation: 0,
+        submitted: now.clone(),
+        done: Some(now),
+        input: Some(input_id(input)),
+    };
+    let _ = std::fs::write(
+        dir.join(format!("{shot}.job.json")),
+        serde_json::to_string_pretty(&job).unwrap_or_default(),
+    );
     Ok(out)
 }
 
 /// Killed by the system's memory limit, or the process or its card said so.
-fn out_of_memory(status: &std::process::ExitStatus, stderr: &str) -> bool {
+pub(crate) fn out_of_memory(status: &std::process::ExitStatus, stderr: &str) -> bool {
     #[cfg(unix)]
     let killed = std::os::unix::process::ExitStatusExt::signal(status) == Some(9);
     #[cfg(not(unix))]
@@ -1388,4 +1435,200 @@ fn submit(
     })?;
     let _ = std::fs::remove_file(&f.marker);
     Ok(job)
+}
+
+/// The longest chained clip (`docs/specs/chain.md`): drift grows with each segment.
+pub const CHAIN_MAX_S: f64 = 30.0;
+/// Added to the prompt of each segment after the first.
+const CHAIN_NOTE: &str = "The same shot continues from this frame.";
+
+/// One shot longer than its row's longest clip: `segments` clips of `seg_s`, each after the first made by image to
+/// video from the last frame of the one before, joined and cut to `total` seconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chain {
+    pub segments: usize,
+    pub seg_s: f64,
+    pub total: f64,
+}
+
+impl Chain {
+    /// The job names of the segments, in order (`<shot>_seg1` ...).
+    pub fn jobs(&self, shot: &str) -> Vec<String> {
+        (1..=self.segments)
+            .map(|k| format!("{shot}_seg{k}"))
+            .collect()
+    }
+
+    pub fn json(&self, shot: &str) -> Value {
+        serde_json::json!({"segments": self.segments, "seconds_each": self.seg_s, "seconds": self.total,
+            "jobs": self.jobs(shot), "at_once": false,
+            "time": format!("{} x one clip: each segment starts from the last frame of the one before, so they run one after another", self.segments)})
+    }
+
+    /// The warning of every chain: the picture drifts a little more with each segment.
+    pub fn finding(&self, what: &str) -> Value {
+        serde_json::json!({"gate": "chain", "status": "warn",
+            "detail": format!("{what}: {} segments of {} s joined; drift (face, colour, detail) grows with each segment", self.segments, self.seg_s),
+            "fix": "Look at the end of the clip (`scriptvox snapshot <run> --sheet 9`). Fewer segments drift less: ask fewer seconds, or a row with longer clips."})
+    }
+}
+
+/// `Ok(None)`: the row makes `want` seconds in one clip. `Err((why, fix))`: it cannot make them.
+pub fn chain_for(
+    g: &Generator,
+    want: f64,
+    last_frame: bool,
+) -> Result<Option<Chain>, (String, String)> {
+    let Some(max) = g.durations.iter().copied().reduce(f64::max) else {
+        return Ok(None);
+    };
+    if g.kind != "video.gen" || want <= max + 0.01 {
+        return Ok(None);
+    }
+    let longer = "Ask for at most that, or use a row with longer clips (`scriptvox providers --kind video` lists `durations`)";
+    let stop = |why: String, fix: String| Err((why, fix));
+    if g.i2v.is_none() {
+        return stop(
+            format!("{} gives {max} s at most and has no image to video mode, so it cannot chain {want} s", g.name),
+            format!("{longer}, or a row with image to video (`takes_start_picture`): it makes {want} s as a chain of clips."),
+        );
+    }
+    if want > CHAIN_MAX_S + 1e-9 {
+        return stop(
+            format!("{want} s is over the {CHAIN_MAX_S} s a chain makes"),
+            format!("{longer}, or make two scenes."),
+        );
+    }
+    if g.unknown_price() {
+        return stop(
+            format!(
+                "{} has no known price, so a chain of its clips cannot be priced",
+                g.name
+            ),
+            format!("{longer}, or add its price to the row."),
+        );
+    }
+    if last_frame {
+        return stop(
+            format!("a chain of {} clips takes no last frame", g.name),
+            "Drop the last frame, or ask for at most the row's longest clip.".into(),
+        );
+    }
+    let n = (want / max).ceil() as usize;
+    Ok(Some(Chain {
+        segments: n,
+        seg_s: g.duration_for(want / n as f64),
+        total: want,
+    }))
+}
+
+/// Runs (or resumes) a chain: one job per segment, one after another, then the join. `first` is the request of
+/// segment 1 (with its own first picture when `image`). `est` is the price of one segment. Returns the joined clip at
+/// `<dir>/<shot>.mp4` and the cost committed.
+// ponytail: segments must share size and frame rate (same row, same aspect); a row that changes size on image to
+// video fails the join. Upgrade: scale each part to segment 1 first. The sound of the parts is dropped (`-an`).
+#[allow(clippy::too_many_arguments)]
+pub fn run_chain(
+    g: &Generator,
+    first: &Value,
+    image: bool,
+    c: &Chain,
+    prompt: &str,
+    aspect: &str,
+    seed: Option<u64>,
+    ff: &crate::engine_ffmpeg::Ffmpeg,
+    project: &Path,
+    dir: &Path,
+    shot: &str,
+    run: &str,
+    cap: f64,
+    wait_s: u64,
+    est: Option<f64>,
+) -> Result<(PathBuf, f64), JobErr> {
+    let ffail = |e: String| {
+        err(
+            Exit::Error,
+            format!("{shot}: {e}"),
+            "Run the same command again: the segments made are not paid again.",
+        )
+    };
+    // Before any call: a chain that cannot be joined must not be paid for.
+    let (enc, _) = ff.pick_encoder().map_err(ffail)?;
+    let next_prompt = format!("{}. {CHAIN_NOTE}", prompt.trim_end_matches(['.', ' ']));
+    let (mut input, mut with_image, mut spent, mut parts) = (first.clone(), image, 0.0, vec![]);
+    for (k, job) in c.jobs(shot).iter().enumerate() {
+        let (clip, cost) = run_priced(
+            g, &input, with_image, project, dir, job, run, cap, wait_s, est,
+        )?;
+        spent += cost;
+        parts.push(clip.display().to_string());
+        if k + 1 == c.segments {
+            break;
+        }
+        // The true last frame: each frame of the last second overwrites the one before.
+        let png = dir.join(format!("{job}_last.png"));
+        let args: Vec<String> = ["-sseof", "-1", "-i", &parts[k], "-update", "1"]
+            .iter()
+            .map(|s| s.to_string())
+            .chain([png.display().to_string()])
+            .collect();
+        ff.run(Path::new("."), &args, None).map_err(ffail)?;
+        let uri = crate::generate::image_uri(&png)
+            .map_err(|e| ffail(e.error.map(|x| x.message).unwrap_or_default()))?;
+        input = g.with_seed(g.input(&next_prompt, c.seg_s, aspect, Some(&uri.0)), seed);
+        with_image = true;
+    }
+    // A cut on the shared frame: each later segment drops its first frame, which is the last of the one before.
+    let mut args = Vec::new();
+    let mut graph = String::new();
+    for (k, p) in parts.iter().enumerate() {
+        args.extend(["-i".to_string(), p.clone()]);
+        let drop = if k == 0 { "" } else { "trim=start_frame=1," };
+        graph += &format!("[{k}:v]{drop}setpts=PTS-STARTPTS[v{k}];");
+    }
+    for k in 0..parts.len() {
+        graph += &format!("[v{k}]");
+    }
+    graph += &format!(
+        "concat=n={}:v=1:a=0,trim=duration={},setpts=PTS-STARTPTS[v]",
+        parts.len(),
+        c.total
+    );
+    let out = dir.join(format!("{shot}.mp4"));
+    args.extend([
+        "-filter_complex".into(),
+        graph,
+        "-map".into(),
+        "[v]".into(),
+        "-an".into(),
+    ]);
+    args.extend(enc.args());
+    args.push(out.display().to_string());
+    ff.run(Path::new("."), &args, None).map_err(ffail)?;
+    Ok((out, spent))
+}
+
+#[cfg(test)]
+mod chain_tests {
+    use super::*;
+
+    #[test]
+    fn a_long_ask_on_a_short_row_is_a_chain_only_with_image_to_video() {
+        let rows =
+            crate::generators::parse(include_str!("../../../registry/generators.toml")).unwrap();
+        let row = |n: &str| rows.iter().find(|g| g.name == n).unwrap().clone();
+        let fast = row("fastwan22-self");
+        assert_eq!(chain_for(&fast, 5.0, false), Ok(None));
+        let c = chain_for(&fast, 20.0, false).unwrap().unwrap();
+        assert_eq!((c.segments, c.seg_s, c.total), (4, 5.0, 20.0));
+        assert_eq!(c.jobs("clip")[3], "clip_seg4");
+        assert!(chain_for(&fast, 31.0, false).is_err());
+        assert!(chain_for(&fast, 20.0, true).is_err());
+        let mut t2v_only = fast.clone();
+        t2v_only.i2v = None;
+        assert!(chain_for(&t2v_only, 20.0, false)
+            .unwrap_err()
+            .0
+            .contains("no image to video"));
+    }
 }

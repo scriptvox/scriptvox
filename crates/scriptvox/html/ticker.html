@@ -1,0 +1,13 @@
+.bar{position:absolute;left:0;right:0;top:7vh;height:8vmin;display:flex;align-items:stretch;background:rgba(0,0,0,.78);overflow:hidden}
+.tag{flex:none;display:flex;align-items:center;padding:0 2.4vmin;background:var(--accent);color:#111;font-weight:900;font-size:4.2vmin;z-index:1}
+.run{position:relative;flex:1;overflow:hidden}.txt{position:absolute;top:50%;white-space:nowrap;font-weight:700;font-size:4.4vmin;transform:translateY(-50%)}
+</style></head><body><div class="bar" id="bar"><div class="tag" id="tag"></div><div class="run"><div class="txt" id="txt"></div></div></div><script>
+/*BOOT*/
+// A news bar near the top (the captions keep the bottom): the `label` box, then `text` (or `items`) that runs by at `speed` frame widths each 10 s.
+document.getElementById("tag").textContent = D.label || ""; if (!D.label) document.getElementById("tag").style.display = "none";
+document.getElementById("txt").textContent = Array.isArray(D.items) ? D.items.join("   •   ") : D.text || "";
+const speed = Number(D.speed ?? 1.5);
+onFrame((t) => { const W = innerWidth, k = ease(t / 0.4), x = W * 0.6 - (t - 0.3) * W * speed / 10;
+  document.getElementById("bar").style.clipPath = RTL ? `inset(0 0 0 ${(1 - k) * 100}%)` : `inset(0 ${(1 - k) * 100}% 0 0)`;
+  document.getElementById("txt").style[RTL ? "right" : "left"] = `${Math.min(W * 0.6, x)}px`; });
+</script></body></html>

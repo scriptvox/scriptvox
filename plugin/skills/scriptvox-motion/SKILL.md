@@ -18,13 +18,14 @@ pulses tells the viewer to wait.
 | A still photo | slow push-in, 100 to 110 percent | `media` or `stock` with a photo |
 | A generated clip | whatever the prompt asks for, but Wan barely moves its camera (measured): add a scene `camera` for a sure move | `generate.prompt` |
 | Frame rate | 30 by default; `24` for a film feel and when most scenes are generated clips (they are 24 fps, so no blending); `60` only for fast screen content | `fps` |
-| A scene camera move | `push_in`, `pull_out`, `pan_left`, `pan_right`: about 12 percent over the scene, smooth, on any video scene (generated, stock, own). On a scene with no picture it does nothing, and `plan` does not warn (11 Nov: the frames were the same with and without it) | `camera` on a scene |
+| A scene camera move | 36 moves, one line each in `scriptvox recipes --motion --json`: zooms (`push_in`, `slow_push`, `ken_burns`, `crash_zoom`, `punch_in`, `pull_back_reveal`, ...), pans and tilts, `crane_up`, `orbit_left`, whips (`whip_left`, ...), `shake`, `handheld`, turns (`dutch_angle`, `spin_settle`), focus (`rack_focus`, `split_diopter`), layers (`parallax`, `float`, `dolly_zoom`). A zoom takes a focus point: `ken_burns@0.7,0.3`. On a scene with no picture it does nothing, and `plan` does not warn | `camera` on a scene |
+| A motion preset | a camera move, a transition into the scene and a look under one name: `documentary`, `trailer`, `vlog`, `noir`, `dream`, `action`, `tech`, `luxury`, `news`, `horror`, `nature`, `sports`, `music_video`, `memory`, `product`, `suspense`, `travel`, `reveal`, `impact`, `calm`. The scene's own fields win | `motion` on a scene |
 | Captions | the word being said lights up; with `"captions": "pop"` 1 to 3 big words at a time, each page pops in; with `"reveal"` each word appears on its spoken time, up to 3 lines, no box (use over a calm picture; it can move with `caption_at`) | `captions` (`karaoke` default, `pop`, `reveal`); `emphasis` for key words |
 | Card | see section 3 | `card` on a scene |
 | The plain background | a slow gradient behind text and cards when a scene has no picture: `dusk` (default), `night`, `ocean`, `forest`, `sand`, `slate`, or your colours. Use a dark one when the accent is yellow | `background` |
 | A picture in picture | a clip or photo in a corner of one scene, with a thin white edge; its own sound is not used | `inset` on a scene: `file`, `corner` (`top_right`, `top_left`, `bottom_right`, `bottom_left`), `width` 0.2 to 0.6 |
 | A layer of your own | a transparent WebM, MOV (ProRes 4444) or PNG over one scene, for example a Manim render. It starts with the scene, the captions stay on top, and its sound is not used. A file with no alpha is refused | `overlay` on a scene |
-| Colour look | the whole picture, not the text: `warm`, `cool`, `film` (softer colour, more contrast, a vignette), `punchy`, `mono`, or a `.cube` LUT file from the user's colourist. One look per video. Pick it from the mood of the script, not by default | `look` (`natural` default) |
+| Colour look | the whole picture, not the text: `warm`, `cool`, `film` (softer colour, more contrast, a vignette), `punchy`, `mono`, `sketch` (pencil on paper), `lineart` (dark lines on white), `teal_orange`, `bleach`, `noir`, `sepia`, `faded`, `neon`, `golden`, `day_for_night`, `muted`, `high_key`, `low_key`, `duotone`, or a `.cube` LUT file from the user's colourist. One look per video. Pick it from the mood of the script, not by default | `look` (`natural` default) |
 
 ScriptVox has no spin transition, no custom eases, no per-letter animated type, and no
 animated 3D or map cards. When the user asks for one of these, say so and offer the nearest card.
@@ -41,7 +42,7 @@ Then check these rules on the list:
 3. Hold facts back and pay them off on the word: a list card shows each item when the voice says it.
 4. Before a payoff line, put a short pause in the script (`[pause 0.5]`). The still beat makes the result land.
 5. Do not give every scene a card. Plain footage with captions is the rest between cards.
-6. A card stays from its scene's start to its end (a title 2.5 s). Put a number card in the scene whose words say
+6. A card stays from its scene's start to its end (a lower third 4 s; `hold` makes any card shorter). Put a number card in the scene whose words say
    that number: in one long scene "3.8 million" sat under the 2005 line (4 Nov 2026 eval). Split the script into
    scenes so each card meets its own line. A `stat` counts up for 0.8 s, so a frame in that time shows a smaller
    number.
@@ -50,7 +51,7 @@ Then check these rules on the list:
 
 | `kind` | On screen | Rules |
 |---|---|---|
-| `title` | headline in the middle, pops in, 2.5 s | only at a change of part; at most one per 15 to 20 s |
+| `title` | headline in the middle, pops in, stays to the scene's end (`hold` to shorten) | only at a change of part; at most one per 15 to 20 s |
 | `stat` | a number counts up in 0.8 s, label under it | the one number to remember; at most one per 20 s; it counts in the digits you write (`90%` or `٩٠٪`). `from` is the number the count starts at (default 0); a `from` above the number counts down |
 | `lower_third` | name and role slide in at the side, 4 s | only over footage of that person; over a plain background the judge scored it 1 of 5 |
 | `list` | 1 to 5 points, each appears on its spoken word | write each item with the narration's own words, in the same order |

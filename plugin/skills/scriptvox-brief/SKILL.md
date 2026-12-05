@@ -113,7 +113,7 @@ On a `title`, `stat`, `quote` or `list` card, `"mark": [{"part": "forty percent"
 
 | `kind` | Fields | Use it for |
 |---|---|---|
-| `title` | `text` (at most 60 characters) | a section start; it pops in for 2.5 s |
+| `title` | `text` (at most 60 characters) | a section start; it pops in and stays to the scene's end (or its `hold`) |
 | `stat` | `text` with the number and unit (`"90%"`, `"$1.2 billion"`), `label` | one number the viewer must keep; it counts up in 0.8 s |
 | `lower_third` | `text` (a name), `label` (a role) | the first time a person speaks or is named; it slides in for 4 s |
 | `quote` | `text` (at most 160 characters), `label` (the speaker) | a real quotation you can source |

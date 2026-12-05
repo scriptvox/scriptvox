@@ -1,6 +1,6 @@
 ---
 name: scriptvox-genres
-description: Pick the right kind of scriptvox video and start from its recipe - explainer, short explainer, product demo, ad, news brief, tutorial, data story, top 5 list, quote short, micro-drama with two voices, and Arabic explainers. Use when the user names a kind of video ("make an ad", "a news short", "a tutorial", "a top 5", "a reel with a quote", "a product video from this page", "ad variants"), or gives a topic and you must choose the shape, the scene count, the cards, the music and the caption style before you write the brief.
+description: Pick the right kind of scriptvox video and start from its recipe - explainer, short explainer, product demo, ad, news brief, tutorial, data story, top 5 list, quote short, podcast clip (audiogram), micro-drama with two voices, talking head from one picture, and Arabic explainers. Use when the user names a kind of video ("make an ad", "a news short", "a tutorial", "a top 5", "a reel with a quote", "a product video from this page", "ad variants"), or gives a topic and you must choose the shape, the scene count, the cards, the music and the caption style before you write the brief.
 ---
 
 # scriptvox-genres
@@ -26,7 +26,7 @@ scriptvox recipes show news-brief --json # recipe.brief, recipe.shape, recipe.ad
    a number that is in no source.
 5. Then the usual loop of the `scriptvox` skill: make, wait, look at a sheet, fix.
 
-Every recipe runs free: the local voice, or no voice, and no picture. A recipe has no picture on purpose, so it
+Every recipe runs free: the local voice, or no voice, and no picture (but `talking-head`, which needs one face picture). A recipe has no picture on purpose, so it
 works in any folder. Add pictures after the words are right: `media`, `stock` or `generate` on a scene.
 
 ## 2. Which recipe
@@ -43,7 +43,9 @@ works in any folder. Add pictures after the words are right: `media`, `stock` or
 | to say what some numbers mean | `data-story` | 40 s, 16:9 |
 | five tips, places or things | `listicle` | 30 s, 9:16 |
 | one line to remember, text and music | `quote-short` | 10 s, 9:16 |
+| a voice with no footage, a podcast moment | `podcast-clip` | 30 s, 9:16 |
 | a tiny story in dialogue | `micro-drama` | 25 s, 9:16 |
+| a person who speaks to the camera, from one picture | `talking-head` | 12 s, 9:16 |
 
 Near misses: a product with a story of numbers is a `data-story` with an outro, not a `product-demo`. A "how
 to" with no keyboard is an `explainer` with a `steps` card. A news item with an opinion is not a `news-brief`:
@@ -135,6 +137,13 @@ tell the user, and write it as an explainer in the user's own name.
 - A line from a real person needs the name in `label` and a source. An invented line has no name.
 - Slow transition, dark background, calm music. Nothing else moves.
 
+### Podcast clip (`podcast-clip`)
+
+- One voice and no footage: `waveform: true` follows the sound on the plain background.
+- The surprise of the talk comes first; end on one thing to try.
+- No cards. Captions `karaoke` at `middle`, clear of the platform's own buttons (`check --platform tiktok`).
+- A real recording: `narration` with the file, scene scripts as the words said, no `duration`.
+
 ### Micro-drama (`micro-drama`)
 
 - Two people, one conflict, one turn. The turn is a fact that changes what the first line meant.
@@ -143,6 +152,15 @@ tell the user, and write it as an explainer in the user's own name.
 - Names come out in the lines ("I had to, Mira"), not on cards.
 - Plain cuts and quiet music. End on a short line that answers the first one.
 - It needs pictures to work: a clip for each line, or `generate` shots with `characters`.
+
+### Talking head (`talking-head`)
+
+- One face speaks to the camera: scene `presenter` with the user's picture (`face.jpg`, one face that looks at the
+  camera) and whose face it is (`consent`: `own`, `generated` or a consent file). Ask the user; never guess it.
+- The presenter opens and closes. The middle scene carries the point on a card, with the face off screen.
+- Keep each presenter scene to one or two short sentences: the face is made on the CPU, about 2 minutes of work
+  for each second of voice. `plan` gives the time per scene.
+- It needs `scriptvox setup presenter` once. It is the one recipe that needs a picture from the user.
 
 ## 4. Before `plan`
 

@@ -82,3 +82,13 @@ fn unknown_brief_fields_are_refused() {
     std::fs::write(&p, r#"{"script": "x", "voise": "typo"}"#).unwrap();
     assert!(Brief::load(&p).unwrap_err().contains("voise"));
 }
+
+/// `caption_case` takes 3 words, and the schema says which (agent-first eval 3 Dec night).
+#[test]
+fn caption_case_has_its_values_in_the_schema() {
+    let s = schema("brief").unwrap();
+    assert_eq!(
+        s["properties"]["caption_case"]["enum"],
+        serde_json::json!(["upper", "lower", "mixed", null])
+    );
+}

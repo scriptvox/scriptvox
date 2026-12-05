@@ -1,0 +1,15 @@
+.c{position:absolute;inset-inline:8vw;top:50%;transform:translateY(-50%);background:rgba(10,10,14,.82);border-radius:3vmin;padding:6vmin 6vmin 5vmin;border-inline-start:1.4vmin solid var(--accent)}
+.m{font-weight:900;font-size:22vmin;line-height:.6;color:var(--accent);height:10vmin}
+.q{font-weight:700;font-size:6vmin;line-height:1.25}.q span{opacity:0}
+.r{height:.6vmin;background:var(--accent);margin:4vmin 0 2.6vmin;width:0}.a{font-weight:600;font-size:4.4vmin;opacity:0}
+</style></head><body><div class="c sh" id="c"><div class="m" id="m">&ldquo;</div><div class="q" id="q"></div><div class="r" id="r"></div><div class="a" id="a"></div></div><script>
+/*BOOT*/
+// A quote card: the card rises in, the `text` comes word by word, then a rule and the `author`.
+const words = String(D.text || "").split(/\s+/).filter(Boolean).map((w) => el("span", "", w + " "));
+document.getElementById("q").append(...words); document.getElementById("a").textContent = D.author || "";
+const per = Math.min(0.12, 1.6 / Math.max(words.length, 1));
+onFrame((t) => { const k = ease(t / 0.45); Object.assign(document.getElementById("c").style, { opacity: k, transform: `translateY(calc(-50% + ${(1 - k) * 6}vmin))` });
+  words.forEach((w, i) => { w.style.opacity = ease((t - 0.4 - i * per) / 0.25); });
+  const end = 0.4 + words.length * per; document.getElementById("r").style.width = `${ease((t - end) / 0.4) * 30}%`;
+  document.getElementById("a").style.opacity = ease((t - end - 0.2) / 0.4); });
+</script></body></html>

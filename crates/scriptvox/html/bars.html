@@ -1,0 +1,11 @@
+.b{position:absolute;left:8vw;right:8vw;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:3vmin}
+.h{font-weight:800;font-size:6.5vmin;margin-bottom:1vmin}
+.r{display:flex;flex-direction:column;gap:1vmin}.r .k{display:flex;justify-content:space-between;font-weight:700;font-size:4.2vmin}
+.r .bar{height:3.2vmin;border-radius:1.6vmin;background:rgba(255,255,255,.18);overflow:hidden}.r .f{height:100%;border-radius:1.6vmin;background:var(--accent);width:0}
+</style></head><body><div class="b sh" id="b"></div><script>
+/*BOOT*/
+const b = document.getElementById("b"); if (D.title) b.append(el("div", "h", D.title));
+const items = (D.items || []).slice(0, 8); const max = Math.max(...items.map((x) => Number(x.value) || 0), 1);
+const rows = items.map((x) => { const r = el("div", "r"), k = el("div", "k"), v = el("span", "", ""), f = el("div", "f"), bar = el("div", "bar"); k.append(el("span", "", x.label), v); bar.append(f); r.append(k, bar); b.append(r); return { v, f, x }; });
+onFrame((t) => rows.forEach((r, i) => { const k = ease((t - 0.3 - i * 0.15) / 0.9); r.f.style.width = `${(100 * k * (Number(r.x.value) || 0)) / max}%`; r.v.textContent = num((Number(r.x.value) || 0) * k, D.decimals) + (D.unit || ""); }));
+</script></body></html>

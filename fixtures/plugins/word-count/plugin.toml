@@ -1,0 +1,20 @@
+name = "word-count"
+version = "0.1.0"
+licence = "Apache-2.0"
+source = "fixtures/plugins/word-count in the ScriptVox repo"
+author = "ScriptVox"
+description = "A gate: warns when a caption page (one cue of captions.srt) has more than max_words words."
+kind = "gate"
+command = ["gate.py"]
+
+[input_schema]
+type = "object"
+required = ["run_dir"]
+
+[input_schema.properties.run_dir]
+type = "string"
+description = "The run folder, relative to the project (check --plugin gives it)."
+
+[input_schema.properties.max_words]
+type = "integer"
+description = "The most words a caption page may have (default 8)."

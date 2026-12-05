@@ -30,6 +30,103 @@ pub struct Args {
     pub seed: Option<u64>,
     /// The picture the clip ends on (G074): needs `image` and a row with `takes_last_frame`.
     pub last_image: Option<PathBuf>,
+    /// A song (`music.gen` rows): the words to sing and how closely to follow the guide tune given as `audio`.
+    pub song: Option<SongIn>,
+    /// A swap or motion row: whose face `image` is, as for `presenter` and `face swap` (`faces::consent_of`).
+    pub generated: bool,
+    pub own: bool,
+    pub consent: Option<PathBuf>,
+    /// Internal (`providers test`): `image` is ScriptVox's own test pattern with no face, so a swap or motion row asks
+    /// no consent.
+    pub test_pattern: bool,
+}
+
+/// The sung part of a music request (`docs/specs/melody-first.md`).
+#[derive(Debug, Clone, Default)]
+pub struct SongIn {
+    /// A lyrics file: `[verse]` text, as `scriptvox lyrics --out` writes it.
+    pub lyrics: Option<PathBuf>,
+    /// 0.1 to 1: how much of the guide tune stays (0.4 to 0.6 kept the tune best on 21 Nov 2026).
+    pub strength: Option<f64>,
+    pub bpm: Option<u32>,
+}
+
+/// The sung part of a music request: `lyrics`, `guide_url` (the guide tune), `strength`, `bpm`, and the row's caption
+/// rule: a row with `caption_prefix` gets its prompt started with it, so an adapter hears the words it was trained on.
+fn song_input(
+    input: &mut serde_json::Value,
+    g: &crate::generators::Generator,
+    song: Option<&SongIn>,
+    guide: Option<&str>,
+) -> Result<(), Box<Envelope>> {
+    if let Some(pre) = g.caption_prefix.as_deref() {
+        let p = input["prompt"]
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if !p.to_lowercase().starts_with(&pre.to_lowercase()) {
+            input["prompt"] = json!(if p.is_empty() {
+                pre.to_string()
+            } else {
+                format!("{pre}, {p}")
+            });
+        }
+    }
+    if let Some(u) = guide {
+        if !g.takes_guide {
+            return Err(Box::new(fail(
+                Exit::Usage,
+                format!(
+                    "{} takes no guide tune: it would make the song without it",
+                    g.name
+                ),
+                "Drop --audio, or use a row with `takes_guide` (acestep-xl-sft-self).",
+            )));
+        }
+        input["guide_url"] = json!(u);
+    }
+    let Some(s) = song else { return Ok(()) };
+    if let Some(p) = &s.lyrics {
+        // Its text goes to the row's service: only a .txt file inside this project, like every other input file.
+        let inside = std::env::current_dir()
+            .and_then(std::fs::canonicalize)
+            .ok()
+            .zip(std::fs::canonicalize(p).ok())
+            .is_some_and(|(cwd, full)| full.starts_with(cwd));
+        let txt = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+        if !inside || !txt {
+            return Err(Box::new(fail(
+                Exit::Usage,
+                format!("{} is not a .txt file inside this project", p.display()),
+                "Copy the lyrics into the project folder as a .txt file first.",
+            )));
+        }
+        match std::fs::read_to_string(p) {
+            Ok(t) if !t.trim().is_empty() && t.len() <= 4096 => input["lyrics"] = json!(t),
+            _ => {
+                return Err(Box::new(fail(
+                    Exit::Usage,
+                    format!("{} is not a lyrics file of 1 to 4096 bytes", p.display()),
+                    "Give [verse] text, for example from `scriptvox lyrics --out song.txt`.",
+                )))
+            }
+        }
+    }
+    if let Some(x) = s.strength {
+        if !(0.1..=1.0).contains(&x) || guide.is_none() {
+            return Err(Box::new(fail(
+                Exit::Usage,
+                "--strength is 0.1 to 1 and needs the guide tune as --audio",
+                "Give --audio guide.wav --strength 0.5.",
+            )));
+        }
+        input["strength"] = json!(x);
+    }
+    if let Some(b) = s.bpm {
+        input["bpm"] = json!(b);
+    }
+    Ok(())
 }
 
 fn fail(exit: Exit, msg: impl Into<String>, fix: impl Into<String>) -> Envelope {
@@ -79,7 +176,10 @@ fn file_uri(
             "Give a file inside this project.",
         )
     })?;
-    if !full.starts_with(std::fs::canonicalize(&cwd).unwrap_or(cwd)) {
+    // A saved persona's picture: checked when it was added and when the brief loaded.
+    if !full.starts_with(std::fs::canonicalize(&cwd).unwrap_or(cwd))
+        && !crate::persona::is_stored(&full)
+    {
         return Err(bad(
             Exit::Usage,
             format!("{} is outside this project", p.display()),
@@ -202,10 +302,10 @@ pub fn provider_test(
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return say(Exit::Error, e.to_string(), "Check the folder is writable.");
     }
-    let needs_audio = matches!(g.kind.as_str(), "stt" | "stems" | "lipsync");
+    let needs_audio = matches!(g.kind.as_str(), "stt" | "stems" | "master" | "lipsync");
     let needs_video = matches!(
         g.kind.as_str(),
-        "lipsync" | "upscale" | "interpolate" | "matte"
+        "lipsync" | "upscale" | "interpolate" | "matte" | "swap" | "motion"
     ) || (g.kind == "sfx.gen"
         && g.t2v.as_deref().is_some_and(|t| t.ends_with("/v2a")));
     let lavfi = |args: &[&str], to: &Path| -> Result<(), String> {
@@ -214,7 +314,12 @@ pub fn provider_test(
         args.push(to.display().to_string());
         ff.run(Path::new("."), &args, None)
     };
-    let (wav, clip) = (dir.join("test.wav"), dir.join("test.mp4"));
+    let needs_image = g.takes_character();
+    let (wav, clip, pic) = (
+        dir.join("test.wav"),
+        dir.join("test.mp4"),
+        dir.join("test.png"),
+    );
     if needs_audio || needs_video {
         if let Err(e) = crate::engine_ffmpeg::Ffmpeg::locate(use_system, true) {
             return crate::engine_ffmpeg::locate_failure("providers", e);
@@ -238,6 +343,12 @@ pub fn provider_test(
             return say(Exit::Error, e, "Run `scriptvox setup`.");
         }
     }
+    if needs_image {
+        let args = ["-f", "lavfi", "-i", "testsrc2=s=256x256", "-frames:v", "1"];
+        if let Err(e) = lavfi(&args, &pic) {
+            return say(Exit::Error, e, "Run `scriptvox setup`.");
+        }
+    }
     let prompt = match g.kind.as_str() {
         "tts" => "This is a test.",
         "music.gen" => "A short calm piano phrase.",
@@ -250,6 +361,11 @@ pub fn provider_test(
     let terms = json!(g.terms);
     let mut env = run(Args {
         last_image: None,
+        song: None,
+        generated: false,
+        own: false,
+        consent: None,
+        test_pattern: needs_image,
         model: row.to_string(),
         kind: None,
         prompt: prompt.to_string(),
@@ -257,7 +373,7 @@ pub fn provider_test(
         video: needs_video.then(|| clip.clone()),
         voice: None,
         lang: (g.kind == "tts").then(|| "en".to_string()),
-        image: None,
+        image: needs_image.then(|| pic.clone()),
         seconds,
         aspect,
         out: None,
@@ -479,7 +595,15 @@ fn run_row(a: Args) -> Envelope {
     }
     if !matches!(
         g.kind.as_str(),
-        "stt" | "stems" | "upscale" | "interpolate" | "matte" | "lipsync"
+        "stt"
+            | "stems"
+            | "master"
+            | "upscale"
+            | "interpolate"
+            | "matte"
+            | "lipsync"
+            | "swap"
+            | "motion"
     ) && a.prompt.trim().is_empty()
     {
         return fail(
@@ -488,7 +612,7 @@ fn run_row(a: Args) -> Envelope {
             "Give --prompt: the shot, the sound, or the text to speak.",
         );
     }
-    if matches!(g.kind.as_str(), "stt" | "stems") && a.audio.is_none() {
+    if matches!(g.kind.as_str(), "stt" | "stems" | "master") && a.audio.is_none() {
         return fail(
             Exit::Usage,
             format!("a {} row needs --audio", g.kind),
@@ -502,6 +626,32 @@ fn run_row(a: Args) -> Envelope {
             "Give --video <mp4 inside this project> and --audio <the new voice>.",
         );
     }
+    if g.takes_character() && (a.video.is_none() || a.image.is_none()) {
+        return fail(
+            Exit::Usage,
+            format!("a {} row needs --video and --image", g.kind),
+            "Give --video <mp4 with the person to replace or follow> and --image <one picture of the character>.",
+        );
+    }
+    // A swap or motion row puts the face of --image into a clip: say whose face it is first, before any money (and in
+    // --plan).
+    let swap_consent = match (g.takes_character(), &a.image) {
+        (true, Some(_)) if a.test_pattern => Some(json!({"kind": "test_pattern"})),
+        (true, Some(img)) => {
+            match crate::faces::consent_of(
+                "generate",
+                &format!("a {} row", g.kind),
+                img,
+                a.generated,
+                a.own,
+                a.consent.as_deref(),
+            ) {
+                Ok(c) => Some(c),
+                Err(env) => return *env,
+            }
+        }
+        _ => None,
+    };
     if matches!(g.kind.as_str(), "upscale" | "interpolate" | "matte") && a.video.is_none() {
         return fail(
             Exit::Usage,
@@ -548,7 +698,7 @@ fn run_row(a: Args) -> Envelope {
         },
         None => (None, None),
     };
-    if image.is_some() && g.i2v.is_none() && !g.takes_reference {
+    if image.is_some() && g.i2v.is_none() && !g.takes_reference && !g.takes_character() {
         return fail(
             Exit::Usage,
             format!("{} has no image to video endpoint", g.name),
@@ -599,33 +749,58 @@ fn run_row(a: Args) -> Envelope {
         .or_else(clip_len)
         .unwrap_or_else(|| g.durations.first().copied().unwrap_or(0.0));
     let seconds = g.duration_for(want);
+    // Longer than the row's longest clip: a chain of clips, each from the last frame of the one before (chain.md).
+    let chain = match a
+        .seconds
+        .map(|s| crate::genjob::chain_for(g, s, last.is_some()))
+    {
+        Some(Err((why, fix))) => return fail(Exit::Usage, why, fix),
+        Some(Ok(c)) => c,
+        None => None,
+    };
     // A row gives its own lengths: a shorter clip than `--seconds` asked is said, not silent (`--seconds 10` on a row
     // of 5 s planned 5 s with no word, 11 Nov 2026).
-    let short = a.seconds.filter(|s| seconds + 0.01 < *s).map(|s| {
+    let short = a.seconds.filter(|s| chain.is_none() && seconds + 0.01 < *s).map(|s| {
         json!({"gate": "length", "status": "warn",
             "detail": format!("--seconds {s} was asked; {} gives {seconds} s at most", g.name),
             "fix": "Pick a row with that length: `scriptvox providers --json` lists `durations` for each row."})
     });
+    let audio_for_guide = audio.clone();
     let input = g.with_seed(
         g.request(&crate::generators::GenInput {
             prompt: a.prompt.clone(),
             seconds,
             aspect: a.aspect.clone(),
             image: image.clone(),
-            audio,
+            audio: audio.clone(),
             video,
             voice: a.voice.clone(),
             lang: a.lang.clone(),
         }),
         a.seed,
     );
-    let Some(input) = g.with_last_frame(input, last.as_deref()) else {
+    let Some(mut input) = g.with_last_frame(input, last.as_deref()) else {
         return fail(
             Exit::Usage,
             format!("{} takes no last frame", g.name),
             "Drop --last-image, or pick a row with `takes_last_frame` in `scriptvox providers`.",
         );
     };
+    // A song: the words, the guide tune (`--audio`) and how closely to follow it, and the row's caption rule.
+    if g.kind == "music.gen" {
+        if let Err(env) = song_input(&mut input, g, a.song.as_ref(), audio_for_guide.as_deref()) {
+            return *env;
+        }
+    } else if a.song.is_some() {
+        return fail(
+            Exit::Usage,
+            format!(
+                "{} is a {} row: --lyrics, --strength and --bpm are for music rows",
+                g.name, g.kind
+            ),
+            "Pick a music row: `scriptvox providers --kind music`.",
+        );
+    }
     let input_s =
         if g.usd_per_input_s > 0.0 {
             let measured = crate::engine_ffmpeg::Ffmpeg::locate(false, false)
@@ -645,11 +820,13 @@ fn run_row(a: Args) -> Envelope {
         };
     let references = usize::from(a.image.is_some() && g.takes_reference);
     // A user's row with no known price costs at most what the user allows: no cap, no call.
-    let cost = if g.unknown_price() {
+    let one = if g.unknown_price() {
         a.max_spend.unwrap_or_default()
     } else {
         g.cost_for(seconds, input_s, references)
     };
+    let segments = chain.as_ref().map_or(1, |c| c.segments);
+    let cost = one * segments as f64;
     // The plan id covers everything that decides the cost and the clip; the image by its hash, not its bytes.
     let mut id_input = input.clone();
     // Files count by their hash in the plan id, never by their bytes.
@@ -659,43 +836,67 @@ fn run_row(a: Args) -> Envelope {
         (last_field.as_str(), &last_hash),
         ("audio_url", &audio_hash),
         ("reference_audio_url", &audio_hash),
+        ("guide_url", &audio_hash),
         ("video_url", &video_hash),
     ] {
         if let (Some(h), Some(_)) = (h, id_input.get(k)) {
             id_input[k] = json!(format!("blake3:{h}"));
         }
     }
-    let plan = Plan {
-        plan_id: plan::plan_id(
-            &json!({"command": "generate", "model": g.name, "input": id_input, "usd_per_s": g.usd_per_s, "usd_each": g.usd_each, "audio_s": audio_len, "cost": cost, "base": g.base, "key": g.key}),
+    let mut id_json = json!({"command": "generate", "model": g.name, "input": id_input, "usd_per_s": g.usd_per_s, "usd_each": g.usd_each, "audio_s": audio_len, "cost": cost, "base": g.base, "key": g.key});
+    // Only a chain: a single clip keeps its old id.
+    if let Some(c) = &chain {
+        id_json["chain"] = json!({"segments": c.segments, "seconds": c.total});
+    }
+    let mut stages = vec![Stage {
+        stage: "generate",
+        tool: format!("video.gen.{}", g.name),
+        cost_usd: one,
+        network: g.gateway != "local",
+        explain: format!(
+            "{}{} through {}, {} {}{}",
+            if segments > 1 {
+                format!("segment 1 of {segments}: ")
+            } else {
+                String::new()
+            },
+            g.name,
+            g.gateway,
+            g.cost_words(seconds),
+            if g.unknown_price() {
+                format!("(at most your --max-spend of ${cost:.2})")
+            } else {
+                format!(
+                    "({} price, read {} from {})",
+                    g.price, g.price_checked, g.price_source
+                )
+            },
+            g.stale_note()
+                + &g.takes_s.map_or(String::new(), |t| {
+                    format!("; takes about {t:.0} s, measured")
+                })
+                + &g.external_note()
+                + &g.seed_note(a.seed)
         ),
-        cost_usd: cost,
-        stages: vec![Stage {
-            stage: "generate",
+    }];
+    // Each later segment waits for the one before: its first picture is that segment's last frame.
+    for k in 2..=segments {
+        stages.push(Stage {
+            stage: "chain",
             tool: format!("video.gen.{}", g.name),
-            cost_usd: cost,
+            cost_usd: one,
             network: g.gateway != "local",
             explain: format!(
-                "{} through {}, {} {}{}",
-                g.name,
-                g.gateway,
-                g.cost_words(seconds),
-                if g.unknown_price() {
-                    format!("(at most your --max-spend of ${cost:.2})")
-                } else {
-                    format!(
-                        "({} price, read {} from {})",
-                        g.price, g.price_checked, g.price_source
-                    )
-                },
-                g.stale_note()
-                    + &g.takes_s.map_or(String::new(), |t| {
-                        format!("; takes about {t:.0} s, measured")
-                    })
-                    + &g.external_note()
-                    + &g.seed_note(a.seed)
+                "segment {k} of {segments}: {seconds} s by image to video from the last frame of segment {}, after it, not at once; {}",
+                k - 1,
+                g.cost_words(seconds)
             ),
-        }],
+        });
+    }
+    let plan = Plan {
+        plan_id: plan::plan_id(&id_json),
+        cost_usd: cost,
+        stages,
         downloads: vec![],
     };
     // Before any approval: a row that cannot run says so first. Nothing is called and nothing is spent.
@@ -730,6 +931,13 @@ fn run_row(a: Args) -> Envelope {
         env.metrics.insert("cost_usd".into(), json!(cost));
         env.findings.extend(crate::generators::plan_finding());
         env.findings.extend(short);
+        if let Some(c) = &swap_consent {
+            env = env.with("consent", c.clone());
+        }
+        if let Some(c) = &chain {
+            env.findings.push(c.finding("the clip"));
+            env = env.with("chain", c.json("clip"));
+        }
         return env.with("stages", json!(plan.stages));
     }
     if let Some(why) = plan::needs_approval(&plan.plan_id, plan.cost_usd, a.approve.as_deref()) {
@@ -756,20 +964,46 @@ fn run_row(a: Args) -> Envelope {
     let project = Path::new(".");
     let dir = project.join(".scriptvox/runs").join(&run_id);
     let cap = a.max_spend.unwrap_or(cost);
-    match crate::genjob::run_priced(
-        g,
-        &input,
-        // A reference picture on an image row stays on the row's text endpoint.
-        image.is_some() && g.i2v.is_some(),
-        project,
-        &dir,
-        "clip",
-        &run_id,
-        cap,
-        a.wait_s,
-        // The plan's own price: the reserve must hold what was approved, whatever the request shows of it.
-        g.paid().then_some(cost),
-    ) {
+    // A reference picture on an image row stays on the row's text endpoint.
+    let with_image = image.is_some() && g.i2v.is_some();
+    let made = match &chain {
+        Some(c) => match crate::engine_ffmpeg::Ffmpeg::locate(false, false) {
+            // Before any call: the segments are joined by FFmpeg.
+            Err(e) => return crate::engine_ffmpeg::locate_failure("generate", e),
+            Ok(ff) => crate::genjob::run_chain(
+                g,
+                &input,
+                with_image,
+                c,
+                &a.prompt,
+                &a.aspect,
+                a.seed,
+                &ff,
+                project,
+                &dir,
+                "clip",
+                &run_id,
+                cap,
+                a.wait_s,
+                g.paid().then_some(one),
+            ),
+        },
+        None => crate::genjob::run_priced(
+            g,
+            &input,
+            with_image,
+            project,
+            &dir,
+            "clip",
+            &run_id,
+            cap,
+            a.wait_s,
+            // The plan's own price: the reserve must hold what was approved, whatever the request shows of it.
+            g.paid().then_some(cost),
+        ),
+    };
+    let seconds = chain.as_ref().map_or(seconds, |c| c.total);
+    match made {
         Ok((video, spent)) => {
             let out = a.out.unwrap_or_else(|| {
                 PathBuf::from("scriptvox-out").join(format!("{run_id}-{}.{}", g.name, g.ext()))
@@ -791,7 +1025,10 @@ fn run_row(a: Args) -> Envelope {
             let findings = match crate::engine_ffmpeg::Ffmpeg::locate(false, false) {
                 _ if g.kind != "video.gen" => vec![],
                 Ok(ff) => {
-                    crate::gates::clip_check(&ff, &out, seconds, &a.aspect, a.image.is_some())
+                    let f =
+                        crate::gates::clip_check(&ff, &out, seconds, &a.aspect, a.image.is_some());
+                    crate::row_score::record(&g.name, !f.iter().any(|f| f.status == "fail"));
+                    f
                 }
                 Err(e) => vec![crate::gates::Finding {
                     gate: "clip_check",
@@ -811,11 +1048,16 @@ fn run_row(a: Args) -> Envelope {
             };
             env.findings = findings.iter().map(|f| json!(f)).collect();
             env.findings.extend(short);
+            if let Some(c) = &chain {
+                env.findings.push(c.finding("the clip"));
+                env = env.with("chain", c.json("clip"));
+            }
             env.run_id = Some(run_id);
             env.plan_id = Some(plan.plan_id);
             env.artifacts.insert(
                 match g.kind.as_str() {
-                    "video.gen" | "upscale" | "interpolate" | "matte" | "lipsync" => "video",
+                    "video.gen" | "upscale" | "interpolate" | "matte" | "lipsync" | "swap"
+                    | "motion" => "video",
                     "image.gen" => "image",
                     "stt" => "transcript",
                     _ => "audio",
@@ -825,6 +1067,9 @@ fn run_row(a: Args) -> Envelope {
             );
             env.metrics.insert("cost_usd".into(), json!(spent));
             env.metrics.insert("seconds".into(), json!(seconds));
+            if let Some(c) = swap_consent {
+                env = env.with("consent", c);
+            }
             env.with("terms", json!(g.terms))
         }
         Err(e) => {
@@ -841,6 +1086,83 @@ fn run_row(a: Args) -> Envelope {
             env.run_id = Some(run_id);
             env.plan_id = Some(plan.plan_id);
             env
+        }
+    }
+}
+
+#[cfg(test)]
+mod song_tests {
+    use super::*;
+
+    fn row(prefix: Option<&str>) -> crate::generators::Generator {
+        let text = include_str!("../../../registry/generators.toml");
+        let mut g = crate::generators::parse(text)
+            .unwrap()
+            .into_iter()
+            .find(|g| g.name == "acestep-xl-sft-self")
+            .unwrap();
+        g.caption_prefix = prefix.map(String::from);
+        g
+    }
+
+    #[test]
+    fn a_song_request_gets_words_guide_strength_and_the_caption_prefix() {
+        // Inside the project (the test runs in the crate folder); a file outside it is refused.
+        let d = tempfile::tempdir_in(".").unwrap();
+        let lyr = d.path().join("song.txt");
+        std::fs::write(&lyr, "[chorus]\nوايد اشتقت لك").unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let far = out.path().join("song.txt");
+        std::fs::write(&far, "x").unwrap();
+        let bad = SongIn {
+            lyrics: Some(far),
+            ..Default::default()
+        };
+        assert!(song_input(&mut json!({}), &row(None), Some(&bad), None).is_err());
+        let song = SongIn {
+            lyrics: Some(lyr),
+            strength: Some(0.5),
+            bpm: Some(96),
+        };
+        let mut input = json!({"prompt": "Emirati Khaleeji song music, romantic, oud"});
+        song_input(
+            &mut input,
+            &row(Some("house-style")),
+            Some(&song),
+            Some("data:audio/wav;base64,AA=="),
+        )
+        .unwrap();
+        assert_eq!(
+            input["prompt"],
+            "house-style, Emirati Khaleeji song music, romantic, oud"
+        );
+        assert_eq!(input["lyrics"], "[chorus]\nوايد اشتقت لك");
+        assert_eq!(input["guide_url"], "data:audio/wav;base64,AA==");
+        assert_eq!(input["strength"], 0.5);
+        assert_eq!(input["bpm"], 96);
+        // A prompt that already starts with the prefix keeps one; a row with no prefix leaves the prompt.
+        let mut again = json!({"prompt": "House-style, oud"});
+        song_input(&mut again, &row(Some("house-style")), None, None).unwrap();
+        assert_eq!(again["prompt"], "House-style, oud");
+        let mut turbo = row(None);
+        turbo.takes_guide = false;
+        assert!(song_input(
+            &mut json!({}),
+            &turbo,
+            None,
+            Some("data:audio/wav;base64,AA==")
+        )
+        .is_err());
+        let mut plain = json!({"prompt": "oud"});
+        song_input(&mut plain, &row(None), None, None).unwrap();
+        assert_eq!(plain, json!({"prompt": "oud"}));
+        // Strength needs a guide and stays in 0.1 to 1.
+        for (s, guide) in [(0.5, None), (1.5, Some("data:audio/wav;base64,AA=="))] {
+            let bad = SongIn {
+                strength: Some(s),
+                ..Default::default()
+            };
+            assert!(song_input(&mut json!({}), &row(None), Some(&bad), guide).is_err());
         }
     }
 }

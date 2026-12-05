@@ -582,7 +582,7 @@ pub fn local_host(url: &str) -> bool {
 
 /// An address in a private, loopback, link-local, shared, reserved, multicast or unspecified range, also when it is
 /// carried inside an IPv6 form (mapped, compatible, NAT64 64:ff9b::/96 and 64:ff9b:1::/48, 6to4 2002::/16).
-fn local_ip(ip: std::net::IpAddr) -> bool {
+pub(crate) fn local_ip(ip: std::net::IpAddr) -> bool {
     use std::net::{IpAddr, Ipv4Addr};
     match ip {
         IpAddr::V4(a) => {
@@ -636,6 +636,12 @@ pub fn part_name(url: &str) -> String {
     format!("{}.part", &blake3::hash(url.as_bytes()).to_hex()[..20])
 }
 
+/// The part of a download of `url` into `dest`: named by both, so two jobs that fetch one address into two files at
+/// once (make's clip jobs, G201) each keep their own part, and a rerun still finds its part to resume.
+pub fn part_for(url: &str, dest: &Path) -> String {
+    part_name(&format!("{url}\n{}", dest.display()))
+}
+
 /// Downloads `url` to `dest`. An existing `.part` continues with a Range
 /// header; a server that ignores Range restarts from zero.
 pub fn download(url: &str, dir: &Path, dest: &Path, ca: Option<&str>) -> Result<PathBuf, String> {
@@ -665,7 +671,7 @@ fn download_try(
     public: bool,
 ) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let part = dir.join(part_name(url));
+    let part = dir.join(part_for(url, dest));
     let have = std::fs::metadata(&part).map_or(0, |m| m.len());
     // The limit covers the whole body: a keyless 1080p clip took over 60 s here.
     let agent = if public {

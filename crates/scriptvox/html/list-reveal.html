@@ -1,0 +1,9 @@
+.l{position:absolute;inset-inline:8vw;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:2.6vmin}
+.h{font-weight:800;font-size:7vmin;color:var(--accent)}.i{display:flex;gap:2vmin;align-items:baseline;font-weight:700;font-size:5vmin}.i .d{width:2vmin;height:2vmin;border-radius:1vmin;background:var(--accent);flex:none;transform:translateY(-.4vmin)}
+</style></head><body><div class="l sh" id="l"></div><script>
+/*BOOT*/
+const L = document.getElementById("l"); const head = D.title ? el("div", "h", D.title) : null; if (head) L.append(head);
+const each = Number(D.each ?? 0.6);
+const items = (D.items || []).slice(0, 7).map((x) => { const r = el("div", "i"); r.append(el("span", "d"), el("span", "", x)); L.append(r); return r; });
+onFrame((t) => { if (head) head.style.opacity = ease(t / 0.4); items.forEach((r, i) => { const k = ease((t - 0.4 - i * each) / 0.4); r.style.opacity = k; r.style.transform = `translateY(${(1 - k) * 3}vmin)`; }); });
+</script></body></html>

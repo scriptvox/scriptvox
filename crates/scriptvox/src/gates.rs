@@ -215,7 +215,10 @@ pub fn heard_counts(script: &str, heard: &str) -> (usize, usize, usize) {
             .flat_map(|w| w.split('-').map(norm_word).collect::<Vec<_>>())
             .collect()
     };
-    let script = crate::pauses::strip(script);
+    // Chinese and Japanese are compared one character at a time, as the captions count them.
+    let script = crate::captions::cjk_space(&crate::pauses::strip(script));
+    let heard = crate::captions::cjk_space(heard);
+    let heard = heard.as_str();
     let a = split(&script, &plain(heard));
     let b = split(heard, &plain(&script));
     // ponytail: O(n*m) table; fine for a few thousand words, a banded alignment if scripts get longer.
@@ -318,9 +321,92 @@ fn ass_seconds(t: &str) -> f64 {
 
 /// Every text box in an ASS document against its frame, measured with the same shaper that wrapped it (`Measurer`).
 /// `starts`: the time each scene starts. Drawings have no text and are left out. None when there is no text.
-pub fn text_bounds(ass: &str, (w, h): (u32, u32), starts: &[f64]) -> Option<Finding> {
+pub fn text_bounds(ass: &str, size: (u32, u32), starts: &[f64]) -> Option<Finding> {
+    bounds(ass, size, starts, None, None)
+}
+
+/// One measured text box: (left, top, right, bottom) in pixels, its start and end in seconds, and its first words.
+pub type TextBox = (f32, f32, f32, f32, f64, f64, String);
+
+/// Every measured text box of an ASS document (captions and cards), with its times.
+pub fn text_boxes(ass: &str, size: (u32, u32)) -> Vec<TextBox> {
+    let mut v = Vec::new();
+    bounds(ass, size, &[], None, Some(&mut v));
+    v
+}
+
+/// Gate `face_text` (`check`, with the faces part): a caption or card that covers a face at the same moment (the lint
+/// HyperFrames added in November 2026; idea only). `faces`: (time, face boxes in pixels of the video) every half
+/// second. A box counts when the text covers a fifth of the face or more.
+pub fn face_text(boxes: &[TextBox], faces: &[(f64, Vec<[f32; 4]>)]) -> Finding {
+    let mut hits: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (t, list) in faces {
+        for fc in list {
+            let area = (fc[2] * fc[3]).max(1.0);
+            for b in boxes.iter().filter(|b| b.4 <= *t && *t < b.5) {
+                let ix = (b.2.min(fc[0] + fc[2]) - b.0.max(fc[0])).max(0.0);
+                let iy = (b.3.min(fc[1] + fc[3]) - b.1.max(fc[1])).max(0.0);
+                if ix * iy >= area * 0.2 && seen.insert(b.6.clone()) {
+                    hits.push(format!("at {t:.1} s \"{}\"", b.6));
+                }
+            }
+        }
+    }
+    let frames = faces.iter().filter(|f| !f.1.is_empty()).count();
+    if hits.is_empty() {
+        f(
+            "face_text",
+            "pass",
+            format!(
+                "no text over a face ({frames} of {} samples have a face)",
+                faces.len()
+            ),
+            None,
+        )
+    } else {
+        let n = hits.len();
+        hits.truncate(3);
+        f(
+            "face_text",
+            "warn",
+            format!("{n} text boxes cover a face: {}", hits.join(", ")),
+            Some("Move the captions (`caption_at`), or the card, or pick a shot where the face is clear of the text."),
+        )
+    }
+}
+
+/// Gate `safe_area` (`check --platform`): every text box against the zones the platform's own screen covers (its
+/// buttons, its caption and its name). A box in a zone is a warning: it is in the frame, and the platform draws over it.
+pub fn safe_area(
+    ass: &str,
+    size: (u32, u32),
+    starts: &[f64],
+    safe: &crate::platforms::Safe,
+    label: &str,
+) -> Option<Finding> {
+    bounds(ass, size, starts, Some((safe, label)), None)
+}
+
+fn bounds(
+    ass: &str,
+    (w, h): (u32, u32),
+    starts: &[f64],
+    safe: Option<(&crate::platforms::Safe, &str)>,
+    mut sink: Option<&mut Vec<TextBox>>,
+) -> Option<Finding> {
     use std::collections::HashMap;
     let (fw, fh) = (w as f32, h as f32);
+    // Where text must stay: the frame, or the part of it the platform leaves clear.
+    let (x0, y0, x1, y1) = safe.map_or((0.0, 0.0, fw, fh), |(s, _)| {
+        let p = |v: f64| v as f32 / 100.0;
+        (
+            fw * p(s.left),
+            fh * p(s.top),
+            fw * (1.0 - p(s.right)),
+            fh * (1.0 - p(s.bottom)),
+        )
+    });
     let styles: HashMap<&str, Vec<&str>> = ass
         .lines()
         .filter_map(|l| l.strip_prefix("Style: "))
@@ -423,10 +509,10 @@ pub fn text_bounds(ass: &str, (w, h): (u32, u32), starts: &[f64]) -> Option<Find
         let (right, bottom) = (left + wide, top + high);
         // A cut in pixels on each side, largest first. One pixel is rounding.
         let past = [
-            (-left, "left"),
-            (right - fw, "right"),
-            (-top, "top"),
-            (bottom - fh, "bottom"),
+            (x0 - left, "left"),
+            (right - x1, "right"),
+            (y0 - top, "top"),
+            (bottom - y1, "bottom"),
         ]
         .into_iter()
         .max_by(|a, b| a.0.total_cmp(&b.0))
@@ -445,6 +531,17 @@ pub fn text_bounds(ass: &str, (w, h): (u32, u32), starts: &[f64]) -> Option<Find
             Some(n) => format!("scene {n}: \"{shown}\" {d}"),
             None => format!("\"{shown}\" {d}"),
         };
+        if let Some(v) = sink.as_mut().filter(|_| high > 0.0) {
+            v.push((
+                left,
+                top,
+                right,
+                bottom,
+                start,
+                ass_seconds(f[2]),
+                shown.clone(),
+            ));
+        }
         // A formula has no measured height (see above), so it takes no part in the overlap check.
         if high > 0.0 && (f[3] == "Cap" || f[3] == "Card") {
             rects.push((
@@ -462,10 +559,14 @@ pub fn text_bounds(ass: &str, (w, h): (u32, u32), starts: &[f64]) -> Option<Find
         if past.0 > 1.0 {
             out.push((
                 past.0,
-                what(&format!(
-                    "runs {:.0} px past the {} of the {w}x{h} frame",
-                    past.0, past.1
-                )),
+                what(&if safe.is_some() {
+                    format!("runs {:.0} px into the {} zone", past.0, past.1)
+                } else {
+                    format!(
+                        "runs {:.0} px past the {} of the {w}x{h} frame",
+                        past.0, past.1
+                    )
+                }),
             ));
         } else {
             let gap = [
@@ -483,6 +584,33 @@ pub fn text_bounds(ass: &str, (w, h): (u32, u32), starts: &[f64]) -> Option<Find
     }
     if boxes == 0 {
         return None;
+    }
+    if let Some((_, label)) = safe {
+        return Some(if out.is_empty() {
+            f(
+                "safe_area",
+                "pass",
+                format!("{boxes} text boxes clear of the zones the {label} screen covers."),
+                None,
+            )
+        } else {
+            let n = out.len();
+            out.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let more = n.saturating_sub(3);
+            let mut d: Vec<String> = out.into_iter().take(3).map(|x| x.1).collect();
+            if more > 0 {
+                d.push(format!("{more} more"));
+            }
+            f(
+                "safe_area",
+                "warn",
+                format!(
+                    "{n} of {boxes} text boxes lie where the {label} screen draws over the video: {}.",
+                    d.join("; ")
+                ),
+                Some("Brief `caption_at: middle`, or shorter card text; then look at `snapshot --safe`."),
+            )
+        });
     }
     // A card's text over a caption: both on screen for 0.1 s or more, and the two text boxes share pixels. One entry
     // per card text and scene, with the deepest overlap. The boxes are the text itself, without the padding of its
@@ -635,7 +763,7 @@ pub fn not_checked(findings: &[serde_json::Value], want: &[(&str, &str)]) -> Vec
 }
 
 /// What each gate looks at and what a pass from it cannot show. A gate with no row reports only its own finding.
-const GATE_LIMITS: [(&str, &str, &str); 13] = [
+const GATE_LIMITS: [(&str, &str, &str); 14] = [
     (
         "black",
         "every frame",
@@ -692,6 +820,11 @@ const GATE_LIMITS: [(&str, &str, &str); 13] = [
         "other frames and other text boxes are not seen; a title behind the subject is not measured; it does not say the text is easy to read",
     ),
     (
+        "card_shown",
+        "each card's drawn text events against its end in cards.json",
+        "it reads the text layer, not the pixels; a card drawn but hidden under something else passes",
+    ),
+    (
         "loop_seam",
         "the first and the last frame, as small grey pictures",
         "the sound at the seam and the motion across it are not checked",
@@ -712,6 +845,28 @@ pub fn limits(findings: &[serde_json::Value]) -> (Vec<String>, Vec<String>) {
         rows().map(|(g, what, _)| format!("{g}: {what}")).collect(),
         rows().map(|(g, _, why)| format!("{g}: {why}")).collect(),
     )
+}
+
+/// The `words` gate on a transcript of [`crate::analyze::transcribe`]: as [`words_heard`], but a fail in a language
+/// the speech row does not read well (its `reads_well` list) is a warn. The video may be right and the checker cannot
+/// tell (docs/specs/languages-more.md: the small model wrote a Georgian voice as English words).
+pub fn words_heard_by(script: &str, doc: &serde_json::Value, lang: &str) -> Finding {
+    let mut f = words_heard(script, doc["text"].as_str().unwrap_or(""));
+    let list: Vec<&str> = doc["reads_well"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|l| l.as_str()).collect())
+        .unwrap_or_default();
+    let base = lang.split('-').next().unwrap_or(lang);
+    if f.status == "fail" && !list.is_empty() && !list.contains(&base) {
+        let row = doc["row"].as_str().unwrap_or("of this install");
+        f.status = "warn";
+        f.detail = format!(
+            "the speech row {row} does not read {lang} well; check by ear, or `scriptvox setup speech-large` ({})",
+            f.detail
+        );
+        f.fix = Some("scriptvox setup speech-large".into());
+    }
+    f
 }
 
 pub fn words_heard(script: &str, heard: &str) -> Finding {
@@ -751,6 +906,21 @@ pub fn words_heard(script: &str, heard: &str) -> Finding {
         s if s >= 0.75 => f("words", "warn", detail, Some(fix)),
         _ => f("words", "fail", detail, Some(fix)),
     }
+}
+
+/// Gate `cloned_voice` (warn), from `make` and `check`: the voice is an AI clone of a sample, so the user labels it
+/// where the video is shown.
+pub fn cloned_voice(sample: &std::path::Path) -> Finding {
+    f(
+        "cloned_voice",
+        "warn",
+        format!(
+            "the voice is an AI clone of {} (consent record {})",
+            sample.display(),
+            crate::voices::consent_id(sample).unwrap_or_else(|| "missing".into())
+        ),
+        Some("Say that the voice is AI-made where you publish the video."),
+    )
 }
 
 fn f(gate: &'static str, status: &'static str, detail: String, fix: Option<&str>) -> Finding {
@@ -875,7 +1045,8 @@ pub fn clip_check(
     } else {
         f("clip_size", "pass", format!("{w}x{h}"), None)
     });
-    let log = Command::new(&ff.ffmpeg)
+    let log = ff
+        .command()
         .args(["-hide_banner", "-nostdin"])
         .args(crate::media_gate::input(file).unwrap_or_default())
         .args([
@@ -997,7 +1168,7 @@ pub fn check_within(
     }
     let (vd, ad, fps) = probe_durations(ff, file);
     let full = vd.unwrap_or(0.0).max(0.001);
-    let mut cmd = Command::new(&ff.ffmpeg);
+    let mut cmd = ff.command();
     cmd.args(["-hide_banner", "-nostdin"])
         .args(crate::media_gate::input(file)?)
         .args([
@@ -1148,6 +1319,31 @@ pub fn check_within(
             Some("Slow the cuts there, or remove the flash: more than 3 flashes a second can harm a viewer."),
         ),
         _ => f("flashes", "pass", "no 3 hard changes inside 1 s".into(), None),
+    });
+    // A blank stretch under 0.5 s with a hard change of the picture on each side: a cut that left a gap (the lint
+    // HyperFrames added in November 2026; idea only). A fade through black has no hard change, so it does not count;
+    // nor does black at the very start or end.
+    let frame = 1.0 / fps.max(1.0);
+    let cut_at = |t: f64| changes.iter().any(|&c| (c - t).abs() <= 1.5 * frame);
+    let gaps: Vec<&(f64, f64)> = blacks
+        .iter()
+        .filter(|b| b.1 < 0.5 && b.0 > frame && b.0 + b.1 < total - frame)
+        .filter(|b| cut_at(b.0) && cut_at(b.0 + b.1))
+        .collect();
+    out.push(if gaps.is_empty() {
+        f("blank_cut", "pass", "no blank frames between two hard cuts".into(), None)
+    } else {
+        let at: Vec<String> = gaps
+            .iter()
+            .take(3)
+            .map(|b| format!("{:.2} s for {:.2} s", b.0, b.1))
+            .collect();
+        f(
+            "blank_cut",
+            "warn",
+            format!("{} blank stretches between two hard cuts: {}", gaps.len(), at.join(", ")),
+            Some("A cut left a gap: look at those times, and trim the clip with `scriptvox edit --keep` or fill the gap."),
+        )
     });
 
     let (mut frozen, _) = sum_after(&log, "freeze_duration:");
@@ -1362,8 +1558,98 @@ pub fn caption_at(srt: &str, t: f64) -> Option<String> {
     })
 }
 
+/// Gate `card_shown` (`check <run>`): each card of `cards.json` against the text the run drew (`captions.ass` and
+/// `behind.ass`, the `Card` events that start in the card's time). A card whose last event ends more than 0.3 s
+/// before its `end` left the picture early (2 Dec 2026 eval: a title went at 2.5 s, `cards.json` said 10.7 s, and half
+/// the scene was empty). It reads the text layer, not pixels: the moving background makes a pixel test unsure, and
+/// the picture draws exactly these events. None when the run has no cards.
+pub fn card_shown(cards: &serde_json::Value, ass: &str) -> Option<Finding> {
+    let rows = cards.as_array().filter(|r| !r.is_empty())?;
+    let secs = |t: &str| {
+        t.split(':').try_fold(0.0, |sum, p| {
+            Some(sum * 60.0 + p.trim().parse::<f64>().ok()?)
+        })
+    };
+    let events: Vec<(f64, f64)> = ass
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.strip_prefix("Dialogue:")?.splitn(5, ',').collect();
+            (f.get(3)?.trim() == "Card").then_some(())?;
+            Some((secs(f[1])?, secs(f[2])?))
+        })
+        .collect();
+    let early: Vec<String> = rows
+        .iter()
+        .filter_map(|r| {
+            let (start, end) = (r["start"].as_f64()?, r["end"].as_f64()?);
+            let last = events
+                .iter()
+                .filter(|e| e.0 >= start - 0.05 && e.0 < end)
+                .map(|e| e.1)
+                .reduce(f64::max)
+                .unwrap_or(start);
+            (last < end - 0.3).then(|| {
+                format!(
+                    "scene {} {} goes at {last:.1} s, not {end:.1} s",
+                    r["scene"],
+                    r["kind"].as_str().unwrap_or("card")
+                )
+            })
+        })
+        .collect();
+    Some(if early.is_empty() {
+        Finding {
+            gate: "card_shown",
+            status: "pass",
+            detail: format!("{} cards stay on screen for their time", rows.len()),
+            fix: None,
+        }
+    } else {
+        Finding {
+            gate: "card_shown",
+            status: "warn",
+            detail: format!(
+                "a card leaves the picture before its end in cards.json: {}",
+                early.join("; ")
+            ),
+            fix: Some(
+                "Make the video again with this version of scriptvox; if it stays, report it."
+                    .into(),
+            ),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    /// 2 Dec 2026 eval: the title's event ended at 7.11 s, `cards.json` said 10.70 s.
+    #[test]
+    fn a_card_that_leaves_before_its_end_is_named() {
+        let cards = serde_json::json!([
+            {"scene": 2, "kind": "title", "start": 4.6, "end": 10.7},
+            {"scene": 3, "kind": "list", "start": 10.7, "end": 16.85}]);
+        let ass = |title_end: &str| {
+            format!(
+                "Dialogue: 0,0:00:04.00,0:00:12.00,Default,,0,0,0,,a caption\n\
+                 Dialogue: 2,0:00:04.61,{title_end},Card,,0,0,0,,{{\\an5}}Hard ground\n\
+                 Dialogue: 2,0:00:11.25,0:00:16.85,Card,,0,0,0,,{{\\an5}}Fewer floods"
+            )
+        };
+        let f = card_shown(&cards, &ass("0:00:07.11")).unwrap();
+        assert_eq!(f.status, "warn", "{}", f.detail);
+        assert!(
+            f.detail.contains("scene 2 title goes at 7.1 s, not 10.7 s"),
+            "{}",
+            f.detail
+        );
+        assert!(!f.detail.contains("scene 3"), "{}", f.detail);
+        assert_eq!(
+            card_shown(&cards, &ass("0:00:10.70")).unwrap().status,
+            "pass"
+        );
+        assert!(card_shown(&serde_json::json!([]), "").is_none());
+    }
+
     /// make-1: FFmpeg 8 logs a corrupt packet this way, decodes to the end and exits 0.
     #[test]
     fn a_corrupt_packet_in_the_log_is_damage() {
@@ -1517,6 +1803,42 @@ mod tests {
         assert!(v.detail.contains("scene 2"), "{}", v.detail);
     }
 
+    /// HyperFrames-style lint: a caption at the bottom of a tall frame lies under the TikTok buttons and caption; the
+    /// same text in the middle is clear. The frame check of `text_bounds` passes both.
+    /// A caption over a face at the same time warns; the same caption before the face shows passes.
+    #[test]
+    fn face_text_warns_only_when_text_and_face_meet() {
+        let boxes = text_boxes(&one("Noto Sans", 84, 2, "Hello there"), (1080, 1920));
+        assert_eq!(boxes.len(), 1);
+        let (l, t, r, b) = (boxes[0].0, boxes[0].1, boxes[0].2, boxes[0].3);
+        let over = [l + 10.0, t - 20.0, (r - l) * 0.5, (b - t) + 40.0];
+        let v = face_text(&boxes, &[(7.0, vec![over])]);
+        assert_eq!((v.gate, v.status), ("face_text", "warn"), "{}", v.detail);
+        // The caption is on screen from 6 to 8 s: a face there at 9 s is clear.
+        assert_eq!(face_text(&boxes, &[(9.0, vec![over])]).status, "pass");
+        assert_eq!(
+            face_text(&boxes, &[(7.0, vec![[0.0, 0.0, 100.0, 100.0]])]).status,
+            "pass"
+        );
+    }
+
+    #[test]
+    fn safe_area_warns_for_text_under_the_platform_screen() {
+        let tiktok = crate::platforms::find("tiktok").unwrap().safe.unwrap();
+        let low = one("Noto Sans", 84, 2, "Hello there");
+        let v = safe_area(&low, (1080, 1920), &[0.0], &tiktok, "TikTok").unwrap();
+        assert_eq!((v.gate, v.status), ("safe_area", "warn"), "{}", v.detail);
+        assert!(v.detail.contains("into the bottom zone"), "{}", v.detail);
+        assert_eq!(
+            text_bounds(&low, (1080, 1920), &[0.0]).unwrap().status,
+            "pass"
+        );
+        let mid = one("Noto Sans", 84, 2, "{\\an5\\pos(540,960)}Hello there");
+        let v = safe_area(&mid, (1080, 1920), &[0.0], &tiktok, "TikTok").unwrap();
+        assert_eq!(v.status, "pass", "{}", v.detail);
+        assert!(safe_area("", (1080, 1920), &[], &tiktok, "TikTok").is_none());
+    }
+
     #[test]
     fn a_placed_box_resting_outside_fails_and_a_drawing_does_not() {
         let (w, h) = (1080, 1920);
@@ -1596,6 +1918,30 @@ mod tests {
         assert_eq!(
             caption_pages(&[p(0.0, 3.479), p(3.479, 6.9)]).status,
             "pass"
+        );
+    }
+
+    /// Speech to text writes Chinese and Japanese with no spaces: both sides are compared one character at a time, so a
+    /// clean read is all of it and one wrong character is one miss, not the whole sentence.
+    #[test]
+    fn chinese_and_japanese_are_heard_one_character_at_a_time() {
+        let zh = crate::captions::cjk_space("城市里的雨水需要很快流走。有12座泵站。");
+        assert_eq!(
+            heard_counts(&zh, "城市里的雨水需要很快流走，有12座泵站"),
+            (17, 17, 17)
+        );
+        assert_eq!(
+            heard_counts(&zh, "城市里的雨水需要很慢流走。有12座泵站。").0,
+            16
+        );
+        let ja = crate::captions::cjk_space("「大雨の後も道路が使える」とエンジニアは言います。");
+        assert_eq!(
+            heard_counts(&ja, "大雨の後も道路が使えるとエンジニアは言います").0,
+            22
+        );
+        assert_eq!(
+            heard_counts(&ja, "大雨の後も道路が使えるとエンジニアが言います").0,
+            21
         );
     }
 
@@ -1682,6 +2028,33 @@ mod tests {
         assert_eq!(got[0], "words: no speech to text row");
         assert!(got.iter().any(|g| g.starts_with("judge:")));
         assert!(got.iter().any(|g| g.starts_with("person:")));
+    }
+
+    /// A fail in a language the speech row does not read well is a warn that names the row and the way out; in a
+    /// language it reads well, and on a row with no list, it stays a fail.
+    #[test]
+    fn words_gate_warns_where_the_speech_row_cannot_read_the_language() {
+        let doc = |text: &str| serde_json::json!({"text": text, "row": "whisper-small-local", "reads_well": ["en", "ar"]});
+        let ka = "ქალაქში წვიმის წყალი სწრაფად უნდა ჩაედინოს.";
+        let f = words_heard_by(
+            ka,
+            &doc("The city of Kalakshitswimiskali is beautiful."),
+            "ka",
+        );
+        assert_eq!(f.status, "warn", "{}", f.detail);
+        assert!(f.detail.starts_with("the speech row whisper-small-local does not read ka well; check by ear, or `scriptvox setup speech-large`"), "{}", f.detail);
+        assert_eq!(f.fix.as_deref(), Some("scriptvox setup speech-large"));
+        let en = "Rain water must flow away from the city streets fast.";
+        let f = words_heard_by(
+            en,
+            &doc("Cats sleep all day on the warm sofa at home."),
+            "en",
+        );
+        assert_eq!(f.status, "fail");
+        let mut none = doc("Cats sleep all day.");
+        none["reads_well"] = serde_json::json!([]);
+        assert_eq!(words_heard_by(ka, &none, "ka").status, "fail");
+        assert_eq!(words_heard_by(en, &doc(en), "en").status, "pass");
     }
 
     #[test]

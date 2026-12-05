@@ -11,6 +11,8 @@ use std::sync::Arc;
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Normal,
+    /// As Normal, and each submit answers after 150 ms (a job that takes time; this server answers one call at a time).
+    Slow,
     /// Status stays IN_PROGRESS until switched to Normal.
     Busy,
     /// The submit connection closes with no answer.
@@ -48,8 +50,20 @@ struct Fake {
     still: Arc<std::sync::Mutex<Vec<u8>>>,
     /// Submits that carried reference pictures.
     with_refs: Arc<AtomicUsize>,
+    /// All reference pictures sent, summed over the submits (`image_urls` lengths).
+    refs_sent: Arc<AtomicUsize>,
+    /// Each submit's prompt and `image_urls`, in order.
+    prompts_refs: Arc<std::sync::Mutex<Vec<(String, Value)>>>,
     /// Image to video submits that carried a last frame in `tail_image_url`.
     with_last: Arc<AtomicUsize>,
+    /// Calls to the text model on `/v1/chat/completions` (not submits): it answers one translated line.
+    chats: Arc<AtomicUsize>,
+    /// Answers of the text model, in order; when empty, the one translated line.
+    chat_answers: Arc<std::sync::Mutex<Vec<String>>>,
+    /// Each submit's request line and body, in order.
+    sent: Arc<std::sync::Mutex<Vec<(String, Value)>>>,
+    /// Clips to serve: each submit takes the next one as the clip, while there are any.
+    clips: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
 }
 
 fn fake() -> Fake {
@@ -64,9 +78,21 @@ fn fake() -> Fake {
     let with_refs = Arc::new(AtomicUsize::new(0));
     let with_last = Arc::new(AtomicUsize::new(0));
     let last = with_last.clone();
+    let refs_sent = Arc::new(AtomicUsize::new(0));
+    let sent = refs_sent.clone();
+    let prompts_refs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = prompts_refs.clone();
     let still = Arc::new(std::sync::Mutex::new(
         b"\x89PNG\r\n\x1a\nfake-png-bytes".to_vec(),
     ));
+    let chats = Arc::new(AtomicUsize::new(0));
+    let talks = chats.clone();
+    let chat_answers = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let said = chat_answers.clone();
+    let sent_all = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = sent_all.clone();
+    let clips = Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
+    let queue = clips.clone();
     let (s, m, cl, refs, pic) = (
         submits.clone(),
         mode.clone(),
@@ -99,14 +125,51 @@ fn fake() -> Fake {
             let _ = r.read_exact(&mut body);
             let mode = *m.lock().unwrap();
             let base = format!("http://127.0.0.1:{port}");
-            let (code, ctype, out): (u16, &str, Vec<u8>) = if line.starts_with("POST ") {
+            let (code, ctype, out): (u16, &str, Vec<u8>) = if line.starts_with("GET /v1/models") {
+                (
+                    200,
+                    "application/json",
+                    br#"{"data":[{"id":"fake-model"}]}"#.to_vec(),
+                )
+            } else if line.starts_with("POST /v1/chat/completions") {
+                talks.fetch_add(1, Ordering::SeqCst);
+                let next = {
+                    let mut q = said.lock().unwrap();
+                    (!q.is_empty()).then(|| q.remove(0))
+                };
+                let content = next.unwrap_or_else(|| {
+                    "{\"lines\": [\"\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}\"]}".to_string()
+                });
+                let answer = serde_json::json!({"choices": [{"message": {"role": "assistant",
+                    "content": content}}],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 20}});
+                (200, "application/json", answer.to_string().into_bytes())
+            } else if line.starts_with("POST ") {
                 s.fetch_add(1, Ordering::SeqCst);
+                if mode == Mode::Slow {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                }
                 match mode {
                     Mode::Drop => continue, // close without an answer
                     Mode::Refuse => (401, "application/json", br#"{"detail":"bad key"}"#.to_vec()),
                     _ => {
                         assert!(auth_ok, "the key header is sent");
                         let input: Value = serde_json::from_slice(&body).unwrap();
+                        log.lock().unwrap().push((line.clone(), input.clone()));
+                        {
+                            let mut q = queue.lock().unwrap();
+                            if !q.is_empty() {
+                                *cl.lock().unwrap() = q.remove(0);
+                            }
+                        }
+                        sent.fetch_add(
+                            input["image_urls"].as_array().map_or(0, Vec::len),
+                            Ordering::SeqCst,
+                        );
+                        seen.lock().unwrap().push((
+                            input["prompt"].as_str().unwrap_or_default().to_string(),
+                            input["image_urls"].clone(),
+                        ));
                         if input["image_urls"][0]
                             .as_str()
                             .is_some_and(|u| u.starts_with("data:image/"))
@@ -188,8 +251,14 @@ fn fake() -> Fake {
         }
     });
     Fake {
+        sent: sent_all,
+        clips,
+        chats,
+        chat_answers,
         still,
         with_refs,
+        refs_sent,
+        prompts_refs,
         with_last,
         port,
         submits,
@@ -480,10 +549,14 @@ fn the_plan_prices_a_generated_scene_and_picks_the_cheapest_row() {
         .collect();
     assert_eq!(gen.len(), 1, "{v}");
     assert_eq!(gen[0]["tool"], "video.gen.minimax-h3-max-turbo");
-    assert!(gen[0]["explain"]
-        .as_str()
-        .unwrap()
-        .starts_with("scene 2: 5 s"));
+    let why = gen[0]["explain"].as_str().unwrap();
+    assert!(why.starts_with("scene 2: 5 s"), "{why}");
+    // G202: the reason, with the next row the person could name instead.
+    assert!(why.contains("; picked: the cheapest of "), "{why}");
+    assert!(
+        why.contains("rows that fit this scene and can run now; next: "),
+        "{why}"
+    );
     assert_eq!(v["metrics"]["cost_usd"], 0.23);
     // Another prompt is another plan; nothing was sent.
     brief(&e, None, "aerial over a city");
@@ -506,6 +579,23 @@ fn a_generated_scene_without_a_key_or_offline_asks_for_input() {
     brief(&e, Some("no-such-row"), "x");
     let (code, _) = e.make(&["--plan"], true);
     assert_eq!(code, 2);
+    // A row named in the brief says so in the plan (G202).
+    brief(&e, Some("kling-2.6-pro"), "aerial over an oasis");
+    let (code, v) = e.make(&["--plan"], true);
+    assert_eq!(code, 0, "{v}");
+    let gen = v["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["stage"] == "generate")
+        .unwrap();
+    assert!(
+        gen["explain"]
+            .as_str()
+            .unwrap()
+            .ends_with("; picked: named in the brief"),
+        "{gen}"
+    );
 }
 
 #[test]
@@ -551,6 +641,9 @@ fn make_renders_a_generated_scene_once_and_a_rerun_pays_nothing() {
     assert_eq!(code, 0, "{v}");
     assert!(Path::new(v["artifacts"]["video"].as_str().unwrap()).is_file());
     assert_eq!(e.submits(), 1);
+    // One job alone: its times are kept, and nothing ran beside it.
+    assert_eq!(v["metrics"]["generate"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["metrics"]["generate_overlap_s"], 0.0, "{v}");
     let (code, v) = run(&["--approve", &id]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(
@@ -558,6 +651,325 @@ fn make_renders_a_generated_scene_once_and_a_rerun_pays_nothing() {
         1,
         "the rerun is the same run: no second submit"
     );
+}
+
+/// G201: three plain clip scenes on a network row go out together, and a rerun pays nothing.
+#[test]
+fn make_sends_plain_clip_jobs_at_once_and_a_rerun_pays_nothing() {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let w = common::Env::new(&ff);
+    common::copy_dir(&w.dir.path().join("worker"), &e.dir.path().join("worker"));
+    std::fs::copy(
+        w.dir.path().join("voice.mp3"),
+        e.dir.path().join("voice.mp3"),
+    )
+    .unwrap();
+    let g = |p: &str| serde_json::json!({"prompt": p, "model": "kling-2.6-pro"});
+    let b = serde_json::json!({"scenes": [
+        {"script": "The desert is quiet at dawn.", "generate": g("dunes at dawn")},
+        {"script": "Then the oasis comes alive with birds.", "generate": g("birds at an oasis")},
+        {"script": "At night the stars come out.", "generate": g("stars over the sand")},
+    ]});
+    std::fs::write(e.dir.path().join("b.json"), b.to_string()).unwrap();
+    let run = |extra: &[&str]| {
+        let p = e.dir.path();
+        let mut c = common::bin();
+        common::shared_uv(&mut c);
+        c.current_dir(p)
+            .env("SCRIPTVOX_WORKER_SRC", p.join("worker"))
+            .env("SCRIPTVOX_DATA", p.join("data"))
+            .env("STUB_AUDIO", p.join("voice.mp3"))
+            .env("STUB_MODE", "ok")
+            .env("SCRIPTVOX_GENERATORS", p.join("gen.toml"))
+            .env(
+                "SCRIPTVOX_FAL_BASE",
+                format!("http://127.0.0.1:{}", e.fake.port),
+            )
+            .env("SCRIPTVOX_CONFIG", p.join("cfg"))
+            .env("FAL_KEY", "test-fal-key")
+            .env_remove("CLAUDECODE")
+            .args(["make", "--brief", "b.json", "--json"])
+            .args(extra);
+        let o = c.output().unwrap();
+        (
+            o.status.code().unwrap_or(-1),
+            serde_json::from_slice::<Value>(&o.stdout).unwrap_or(Value::Null),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    let (_, plan, _) = run(&["--plan"]);
+    let id = plan["plan_id"].as_str().unwrap().to_string();
+    e.set(Mode::Slow);
+    let (code, v, err) = run(&["--approve", &id]);
+    assert_eq!(code, 0, "{v}");
+    assert!(
+        err.contains("generating 3 scenes, up to 4 at once"),
+        "{err}"
+    );
+    assert_eq!(e.submits(), 3);
+    // The proof that the jobs ran together comes from the run itself: times per scene, and the overlap.
+    let jobs = v["metrics"]["generate"].as_array().unwrap();
+    assert_eq!(jobs.len(), 3, "{v}");
+    for (k, j) in jobs.iter().enumerate() {
+        assert_eq!(j["scene"], k + 1, "{v}");
+        assert_eq!(j["model"], "kling-2.6-pro", "{v}");
+        let (at, done) = (
+            j["submitted_at"].as_str().unwrap(),
+            j["done_at"].as_str().unwrap(),
+        );
+        // RFC 3339 UTC with milliseconds; the same shape sorts as text.
+        assert!(
+            at.len() == 24 && at.ends_with('Z') && &at[19..20] == ".",
+            "{at}"
+        );
+        assert!(at <= done && j["seconds"].as_f64().unwrap() >= 0.0, "{j}");
+        assert!(
+            err.contains(&format!(
+                "scene {} with kling-2.6-pro: sent {at}, back {done}",
+                k + 1
+            )),
+            "{err}"
+        );
+    }
+    // Each job holds at least one 150 ms submit and all 3 went out together: at least the first two overlap that long.
+    assert!(
+        v["metrics"]["generate_overlap_s"].as_f64().unwrap() >= 0.15,
+        "{v}"
+    );
+    let (code, again, _) = run(&["--approve", &id]);
+    assert_eq!(code, 0, "{again}");
+    assert_eq!(
+        e.submits(),
+        3,
+        "the rerun takes the three clips from the run folder"
+    );
+    // The rerun of a finished run answers with its result: the times are those of the jobs, not of the rerun.
+    assert_eq!(
+        again["metrics"]["generate"], v["metrics"]["generate"],
+        "{again}"
+    );
+}
+
+/// `make` of `n` (up to 4) plain clip scenes with the queue at `bases` (a comma list, as a row's `bases`): (exit,
+/// result, stderr, plan).
+fn make_on(e: &Env, bases: &str, n: usize) -> (i32, Value, String, Value) {
+    make_with(e, bases, n, serde_json::json!({}))
+}
+
+/// `make_on` with more brief fields in `more`, and past 4 scenes more of them.
+fn make_with(e: &Env, bases: &str, n: usize, more: Value) -> (i32, Value, String, Value) {
+    let w = common::Env::new(&common::ready().unwrap());
+    common::copy_dir(&w.dir.path().join("worker"), &e.dir.path().join("worker"));
+    std::fs::copy(
+        w.dir.path().join("voice.mp3"),
+        e.dir.path().join("voice.mp3"),
+    )
+    .unwrap();
+    let g = |p: &str| serde_json::json!({"prompt": p, "model": "kling-2.6-pro"});
+    let scenes = [
+        serde_json::json!({"script": "The desert is quiet at dawn.", "generate": g("dunes at dawn")}),
+        serde_json::json!({"script": "Then the oasis comes alive with birds.", "generate": g("birds at an oasis")}),
+        serde_json::json!({"script": "At night the stars come out.", "generate": g("stars over the sand")}),
+        serde_json::json!({"script": "The wind moves the sand again.", "generate": g("wind over dunes")}),
+    ];
+    let mut scenes = scenes.to_vec();
+    for k in scenes.len()..n {
+        scenes.push(
+            serde_json::json!({"script": format!("Shot {} of the dunes.", k + 1),
+            "generate": g(&format!("dunes from the air, shot {}", k + 1))}),
+        );
+    }
+    let mut b = serde_json::json!({"scenes": scenes[..n]});
+    for (k, v) in more.as_object().unwrap() {
+        b[k] = v.clone();
+    }
+    std::fs::write(e.dir.path().join("b.json"), b.to_string()).unwrap();
+    let run = |extra: &[&str]| {
+        let p = e.dir.path();
+        let mut c = common::bin();
+        common::shared_uv(&mut c);
+        c.current_dir(p)
+            .env("SCRIPTVOX_WORKER_SRC", p.join("worker"))
+            .env("SCRIPTVOX_DATA", p.join("data"))
+            .env("STUB_AUDIO", p.join("voice.mp3"))
+            .env("STUB_MODE", "ok")
+            .env("SCRIPTVOX_GENERATORS", p.join("gen.toml"))
+            .env("SCRIPTVOX_FAL_BASE", bases)
+            .env("SCRIPTVOX_CONFIG", p.join("cfg"))
+            .env("FAL_KEY", "test-fal-key")
+            .env_remove("CLAUDECODE")
+            .args(["make", "--brief", "b.json", "--json"])
+            .args(extra);
+        let o = c.output().unwrap();
+        (
+            o.status.code().unwrap_or(-1),
+            serde_json::from_slice::<Value>(&o.stdout).unwrap_or(Value::Null),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        )
+    };
+    let (code, plan, err) = run(&["--plan"]);
+    // A plan that stops (a bad brief) is the answer.
+    let Some(id) = plan["plan_id"].as_str().map(String::from) else {
+        return (code, plan.clone(), err, plan);
+    };
+    let (code, v, err) = run(&["--approve", &id]);
+    (code, v, err, plan)
+}
+
+/// One row on two servers (one per card): 4 clip jobs go out together, 2 to each server, and the jobs on the two
+/// servers overlap in time. The plan and each job's times name the server.
+#[test]
+fn make_spreads_clip_jobs_over_the_servers_of_a_row() {
+    if common::ready().is_none() {
+        return;
+    }
+    let e = env();
+    let two = fake();
+    *two.clip.lock().unwrap() = e.fake.clip.lock().unwrap().clone();
+    *two.still.lock().unwrap() = e.fake.still.lock().unwrap().clone();
+    e.set(Mode::Slow);
+    *two.mode.lock().unwrap() = Mode::Slow;
+    let (a, b) = (
+        format!("http://127.0.0.1:{}", e.fake.port),
+        format!("http://127.0.0.1:{}", two.port),
+    );
+    let (code, v, err, plan) = make_on(&e, &format!("{a},{b}"), 4);
+    assert_eq!(code, 0, "{v}\n{err}");
+    let words = plan["stages"].to_string();
+    assert!(
+        words.contains(&format!("jobs at once spread over 2 servers: 1 {a}, 2 {b}")),
+        "{plan}"
+    );
+    assert_eq!(e.submits(), 2, "{err}");
+    assert_eq!(two.submits.load(Ordering::SeqCst), 2, "{err}");
+    let jobs = v["metrics"]["generate"].as_array().unwrap();
+    assert_eq!(jobs.len(), 4, "{v}");
+    let on = |n: u64| -> Vec<(String, String)> {
+        jobs.iter()
+            .filter(|j| j["server"] == n)
+            .map(|j| {
+                assert_eq!(j["base"], if n == 1 { &a } else { &b }.as_str(), "{j}");
+                (
+                    j["submitted_at"].as_str().unwrap().to_string(),
+                    j["done_at"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let (one, other) = (on(1), on(2));
+    assert_eq!((one.len(), other.len()), (2, 2), "{v}");
+    // A job on server 1 and a job on server 2 ran at the same time (the same RFC 3339 shape sorts as text).
+    assert!(
+        one.iter()
+            .any(|x| other.iter().any(|y| x.0 < y.1 && y.0 < x.1)),
+        "{v}"
+    );
+    assert!(err.contains(&format!("on server 2 ({b})")), "{err}");
+    assert!(
+        v["metrics"]["generate_overlap_s"].as_f64().unwrap() >= 0.15,
+        "{v}"
+    );
+}
+
+/// Brief `parallel` 8: 12 clip jobs over two servers, never more than 8 at once, 8 at once at some time, 6 on each
+/// server. The plan and the result give the count.
+#[test]
+fn make_keeps_parallel_jobs_in_flight_over_two_servers() {
+    if common::ready().is_none() {
+        return;
+    }
+    let e = env();
+    let two = fake();
+    *two.clip.lock().unwrap() = e.fake.clip.lock().unwrap().clone();
+    *two.still.lock().unwrap() = e.fake.still.lock().unwrap().clone();
+    e.set(Mode::Slow);
+    *two.mode.lock().unwrap() = Mode::Slow;
+    let bases = format!(
+        "http://127.0.0.1:{},http://127.0.0.1:{}",
+        e.fake.port, two.port
+    );
+    let (code, v, err, plan) = make_with(&e, &bases, 12, serde_json::json!({"parallel": 8}));
+    assert_eq!(code, 0, "{v}\n{err}");
+    assert_eq!(plan["generate_at_once"], 8, "{plan}");
+    assert_eq!(v["metrics"]["generate_at_once"], 8, "{v}");
+    assert!(
+        err.contains("generating 12 scenes, up to 8 at once"),
+        "{err}"
+    );
+    assert_eq!(
+        (e.submits(), two.submits.load(Ordering::SeqCst)),
+        (6, 6),
+        "{err}"
+    );
+    let jobs = v["metrics"]["generate"].as_array().unwrap();
+    assert_eq!(jobs.len(), 12, "{v}");
+    // Jobs in flight over time: a start counts +1, an end -1, an end first on the same millisecond (only touching).
+    let mut marks: Vec<(String, i32)> = jobs
+        .iter()
+        .flat_map(|j| {
+            [
+                (j["submitted_at"].as_str().unwrap().to_string(), 1),
+                (j["done_at"].as_str().unwrap().to_string(), -1),
+            ]
+        })
+        .collect();
+    marks.sort();
+    let (mut now, mut most) = (0, 0);
+    for (_, d) in &marks {
+        now += d;
+        most = most.max(now);
+    }
+    assert_eq!(most, 8, "{v}");
+    // A brief past 32 stops before any call.
+    let (code, v, _, _) = make_with(&e, &bases, 2, serde_json::json!({"parallel": 33}));
+    assert_eq!(code, 2, "{v}");
+}
+
+/// A server of the row that does not answer is skipped with a finding; the other takes every job.
+#[test]
+fn make_skips_a_server_that_does_not_answer() {
+    if common::ready().is_none() {
+        return;
+    }
+    let e = env();
+    // A port that was free a moment ago: nothing listens there.
+    let gone = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let down = format!("http://127.0.0.1:{gone}");
+    let (code, v, err, _) = make_on(&e, &format!("{down},http://127.0.0.1:{}", e.fake.port), 4);
+    assert_eq!(code, 0, "{v}\n{err}");
+    assert_eq!(e.submits(), 4, "{err}");
+    let f = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["gate"] == "services")
+        .unwrap_or_else(|| panic!("{v}"));
+    assert!(
+        f["detail"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("server 1 ({down}) does not answer")),
+        "{f}"
+    );
+    assert!(v["metrics"]["generate"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|j| j["server"] == 2));
+    // One scene goes out alone, not in the jobs at once: it too goes to the server that answers.
+    let one = env();
+    let (code, v, err, _) = make_on(
+        &one,
+        &format!("{down},http://127.0.0.1:{}", one.fake.port),
+        1,
+    );
+    assert_eq!(code, 0, "{v}\n{err}");
+    assert_eq!(one.submits(), 1, "{err}");
 }
 
 #[test]
@@ -1019,10 +1431,23 @@ fn a_shorter_clip_than_asked_is_said_and_snapshot_finds_a_generate_run() {
         return;
     }
     let e = env();
+    // A video longer than a chain makes (docs/specs/chain.md) stops before any plan.
     let (code, v) = e.cli(&[
         "generate",
         "--prompt",
         "a cat walks",
+        "--seconds",
+        "600",
+        "--plan",
+    ]);
+    assert_eq!(code, 2, "{v}");
+    // A sound row gives its own lengths: a shorter one than asked is said.
+    let (code, v) = e.cli(&[
+        "generate",
+        "--model",
+        "mmaudio-t2a-self",
+        "--prompt",
+        "rain",
         "--seconds",
         "600",
         "--plan",
@@ -1177,6 +1602,420 @@ fn runner_keyed(
     }
 }
 
+/// G065: brief `takes` makes each generated scene twice, with a sheet; `resume --take` picks the other at no cost.
+#[test]
+fn takes_are_made_with_a_sheet_and_resume_picks_one_free() {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let scriptvox = runner(&e, &ff);
+    let b = serde_json::json!({"takes": 2, "scenes": [
+        {"script": "The desert is quiet at dawn.", "generate": {"prompt": "dunes at dawn", "still": true}},
+        {"script": "Then the oasis comes alive with birds.", "generate": {"prompt": "birds at an oasis"}}
+    ]});
+    std::fs::write(e.dir.path().join("b.json"), b.to_string()).unwrap();
+    let (code, plan) = scriptvox(&["plan", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{plan}");
+    let takes: Vec<&Value> = plan["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["stage"] == "takes")
+        .collect();
+    assert_eq!(takes.len(), 2, "{plan}");
+    assert!(takes[0]["explain"]
+        .as_str()
+        .unwrap()
+        .contains("1 more takes (this run uses take 1), 1 to make"));
+    let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{v}");
+    let made = e.submits();
+    let list = v["takes"].as_array().unwrap();
+    assert_eq!(list.len(), 4, "{v}");
+    assert_eq!(list.iter().filter(|t| t["used"] == true).count(), 2, "{v}");
+    let sheet = v["artifacts"]["takes_sheet"].as_str().unwrap();
+    assert!(
+        e.dir.path().join(sheet).is_file() || Path::new(sheet).is_file(),
+        "{v}"
+    );
+    // Take 2 of scene 2: it is in the store, so nothing is made again.
+    let id = v["run_id"].as_str().unwrap();
+    let (code, r) = scriptvox(&["resume", id, "--take", "2=2", "--wait", "--json"]);
+    assert_eq!(code, Some(0), "{r}");
+    assert_eq!(e.submits(), made, "{r}");
+    let used: Vec<u64> = r["takes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["used"] == true)
+        .map(|t| t["take"].as_u64().unwrap())
+        .collect();
+    assert_eq!(used, vec![1, 2], "{r}");
+    // A take the run did not make is refused.
+    let (code, r) = scriptvox(&["resume", id, "--take", "2=3", "--json"]);
+    assert_eq!(code, Some(2), "{r}");
+}
+
+/// Brief `judge_takes`: a fake vision service scores each take; the video uses the best, takes.json keeps the scores
+/// and reasons, a plain resume keeps the pick with no new question, and `resume --take` wins over the judge.
+#[test]
+fn a_vision_judge_picks_the_best_take_and_resume_take_overrides_it() {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let scriptvox = runner(&e, &ff);
+    let cfg = e.dir.path().join("cfg");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let b = serde_json::json!({"takes": 2, "judge_takes": true, "tts": "none", "scenes": [
+        {"script": "The desert is quiet at dawn.", "generate": {"prompt": "dunes at dawn", "still": true}},
+        {"script": "Then the oasis comes alive with birds.", "generate": {"prompt": "birds at an oasis"}}
+    ]});
+    std::fs::write(e.dir.path().join("b.json"), b.to_string()).unwrap();
+    // No vision service: refused before any submit.
+    let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(10), "{v}");
+    // Under --local-only a service on the network is not used.
+    std::fs::write(cfg.join("vision-url"), "https://vision.example.invalid/v1").unwrap();
+    let (code, v) = scriptvox(&["make", "--brief", "b.json", "--local-only", "--json"]);
+    assert_eq!(code, Some(10), "{v}");
+    assert!(
+        v["error"].to_string().contains("vision service is at"),
+        "{v}"
+    );
+    assert_eq!(e.submits(), 0, "{v}");
+    std::fs::write(
+        cfg.join("vision-url"),
+        format!("http://127.0.0.1:{}/v1", e.fake.port),
+    )
+    .unwrap();
+    let (code, plan) = scriptvox(&["plan", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{plan}");
+    let judge: Vec<&Value> = plan["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["stage"] == "judge")
+        .collect();
+    assert_eq!(judge.len(), 2, "{plan}");
+    assert_eq!(judge[0]["network"], false, "{plan}");
+    // Scene 1: take 2 is better. Scene 2: a tie keeps take 1. A thinking part before the JSON is passed over.
+    *e.fake.chat_answers.lock().unwrap() = vec![
+        r#"{"score": 2, "reason": "a city street, not dunes"}"#.into(),
+        r#"I see {sand}. {"score": 9, "reason": "dunes in low morning light"}"#.into(),
+        r#"{"score": 7, "reason": "birds by water"}"#.into(),
+        r#"{"score": 7, "reason": "birds by water too"}"#.into(),
+    ];
+    let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(e.fake.chats.load(Ordering::SeqCst), 4, "{v}");
+    let made = e.submits();
+    assert_eq!(made, 4, "each take is made once: {v}");
+    let used = |r: &Value| -> Vec<(u64, u64)> {
+        r["takes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["used"] == true)
+            .map(|t| (t["scene"].as_u64().unwrap(), t["take"].as_u64().unwrap()))
+            .collect()
+    };
+    assert_eq!(used(&v), vec![(1, 2), (2, 1)], "{v}");
+    let t = &v["takes"][1];
+    assert_eq!(
+        (t["score"].as_u64(), t["reason"].as_str()),
+        (Some(9), Some("dunes in low morning light")),
+        "{v}"
+    );
+    let id = v["run_id"].as_str().unwrap();
+    // A plain resume keeps the pick: no question, no new take.
+    let (code, r) = scriptvox(&["resume", id, "--wait", "--json"]);
+    assert_eq!(code, Some(0), "{r}");
+    assert_eq!(used(&r), vec![(1, 2), (2, 1)], "{r}");
+    assert_eq!(e.fake.chats.load(Ordering::SeqCst), 4, "{r}");
+    assert_eq!(e.submits(), made, "{r}");
+    // The person picks scene 1 take 1: the judge does not ask again.
+    let (code, r) = scriptvox(&["resume", id, "--take", "1=1", "--wait", "--json"]);
+    assert_eq!(code, Some(0), "{r}");
+    assert_eq!(used(&r), vec![(1, 1), (2, 1)], "{r}");
+    assert_eq!(e.fake.chats.load(Ordering::SeqCst), 4, "{r}");
+    assert_eq!(e.submits(), made, "{r}");
+    // judge_takes with no takes is a usage error.
+    std::fs::write(
+        e.dir.path().join("c.json"),
+        serde_json::json!({"judge_takes": true, "scenes": [{"script": "A kite.", "generate": {"prompt": "a kite"}}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (code, v) = scriptvox(&["plan", "--brief", "c.json", "--json"]);
+    assert_eq!(code, Some(2), "{v}");
+    // Under --local-only a vision service on this machine passes: the stop is the generated scene's, not the vision's.
+    let (code, v) = scriptvox(&["plan", "--brief", "b.json", "--local-only", "--json"]);
+    assert_eq!(code, Some(10), "{v}");
+    assert!(!v["error"].to_string().contains("vision"), "{v}");
+    // The vision service answers no score: each scene keeps take 1 with a warning, and no take is made twice.
+    let d = serde_json::json!({"takes": 2, "judge_takes": true, "tts": "none", "scenes": [
+        {"script": "A kite over the sea.", "generate": {"prompt": "a kite over the sea", "still": true}},
+        {"script": "Then the gulls come.", "generate": {"prompt": "gulls over the sea"}}
+    ]});
+    std::fs::write(e.dir.path().join("d.json"), d.to_string()).unwrap();
+    let before = e.submits();
+    let (code, v) = scriptvox(&["make", "--brief", "d.json", "--json"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(used(&v), vec![(1, 1), (2, 1)], "{v}");
+    let warned = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["gate"] == "takes" && f["status"] == "warn")
+        .count();
+    assert_eq!(warned, 2, "{v}");
+    assert_eq!(e.submits(), before + 4, "{v}");
+}
+
+/// G065 on a paid row: the plan prices every take, and a cap below that total stops the run with no submit.
+#[test]
+fn paid_takes_are_all_in_the_plan_and_the_cap_holds_them() {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let scriptvox = paid_runner(&e, &ff);
+    let b = serde_json::json!({"takes": 2, "scenes": [{"script": "A kite over the sea.",
+        "generate": {"prompt": "a kite", "model": "kling-2.6-pro", "seconds": 5}}]});
+    std::fs::write(e.dir.path().join("b.json"), b.to_string()).unwrap();
+    let (code, plan) = scriptvox(&["make", "--brief", "b.json", "--json", "--plan"]);
+    assert_eq!(code, Some(0), "{plan}");
+    assert_eq!(plan["needs_input"][0]["kind"], "approval", "{plan}");
+    let stage = |name: &str| -> f64 {
+        plan["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["stage"] == name)
+            .map(|s| s["cost_usd"].as_f64().unwrap())
+            .sum()
+    };
+    // The second take costs as much as the first.
+    assert!(stage("generate") > 0.0, "{plan}");
+    assert!((stage("takes") - stage("generate")).abs() < 1e-9, "{plan}");
+    let total = plan["metrics"]["cost_usd"].as_f64().unwrap();
+    assert!(total >= stage("generate") * 2.0 - 1e-9, "{plan}");
+    let id = plan["plan_id"].as_str().unwrap().to_string();
+    let cap = format!("{:.2}", stage("generate") * 1.5);
+    let (code, v) = scriptvox(&[
+        "make",
+        "--brief",
+        "b.json",
+        "--json",
+        "--approve",
+        &id,
+        "--max-spend",
+        &cap,
+    ]);
+    assert_eq!(code, Some(4), "{v}");
+    assert_eq!(e.submits(), 0, "the cap holds both takes: {v}");
+}
+
+/// `serve` on a paid fake row: an edit that costs money comes back as 402 with its plan and no submit; a plan id the
+/// server does not hold is refused; the held one, approved once, runs.
+#[test]
+fn serve_holds_a_paid_change_until_its_own_plan_is_approved() {
+    use std::io::{BufRead, Read, Write};
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let scriptvox = paid_runner(&e, &ff);
+    let p = e.dir.path().to_path_buf();
+    std::fs::write(
+        p.join("b.json"),
+        r#"{"scenes": [{"script": "A kite over the sea. The wind is calm.", "generate": {"prompt": "a kite", "model": "kling-2.6-pro", "seconds": 5}}]}"#,
+    )
+    .unwrap();
+    let (_, plan) = scriptvox(&["make", "--brief", "b.json", "--json", "--plan"]);
+    let first = plan["plan_id"].as_str().unwrap().to_string();
+    let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json", "--approve", &first]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(e.submits(), 1, "{v}");
+    let id = v["run_id"].as_str().unwrap().to_string();
+    let mut c = common::std_bin();
+    c.current_dir(&p)
+        .env("SCRIPTVOX_WORKER_SRC", p.join("worker"))
+        .env("SCRIPTVOX_DATA", p.join("data"))
+        .env("STUB_AUDIO", p.join("voice.mp3"))
+        .env("STUB_MODE", "ok")
+        .env("SCRIPTVOX_GENERATORS", p.join("gen.toml"))
+        .env(
+            "SCRIPTVOX_FAL_BASE",
+            format!("http://127.0.0.1:{}", e.fake.port),
+        )
+        .env("SCRIPTVOX_CONFIG", p.join("cfg"))
+        .env("FAL_KEY", "test-fal-key")
+        .env("SCRIPTVOX_FFMPEG", &ff)
+        .args(["serve", "--port", "0"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    if let Some(h) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+        c.env(
+            "UV_CACHE_DIR",
+            std::env::var_os("UV_CACHE_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| h.join(".cache/uv")),
+        );
+        c.env(
+            "UV_PYTHON_INSTALL_DIR",
+            std::env::var_os("UV_PYTHON_INSTALL_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| h.join(".local/share/uv/python")),
+        );
+    }
+    // Killed when the test ends, also on a failed assert: a server left behind holds the shared build lock.
+    struct Kill(std::process::Child);
+    impl Drop for Kill {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut child = Kill(c.spawn().unwrap());
+    let mut line = String::new();
+    std::io::BufReader::new(child.0.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let s: Value = serde_json::from_str(&line).unwrap();
+    let port = s["port"].as_u64().unwrap();
+    let token = s["url"]
+        .as_str()
+        .unwrap()
+        .rsplit_once("#t=")
+        .unwrap()
+        .1
+        .to_string();
+    let post = |path: &str, body: &str| -> (u16, Value) {
+        let mut t = std::net::TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
+        write!(t, "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        let mut out = String::new();
+        let _ = t.read_to_string(&mut out);
+        let code = out
+            .split(' ')
+            .nth(1)
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(0);
+        let body = out.split_once("\r\n\r\n").map_or("", |x| x.1);
+        (code, serde_json::from_str(body).unwrap_or(Value::Null))
+    };
+    // A new prompt for the shot: a new paid clip, through the same edit an agent gives `scriptvox timeline`.
+    let edit = serde_json::json!({"prompt": {"1": "a red kite at dusk"}});
+    let (code, v) = post(&format!("/v1/runs/{id}/timeline"), &edit.to_string());
+    assert_eq!(code, 402, "{v}");
+    let plan = v["plan_id"].as_str().unwrap().to_string();
+    assert_eq!(e.submits(), 1, "nothing paid before the approve: {v}");
+    assert_eq!(post("/v1/plans/p_0000000000000000/approve", "{}").0, 404);
+    let (code, v) = post(&format!("/v1/plans/{plan}/approve"), "{}");
+    assert!(code == 200 || code == 202, "{code} {v}");
+    // Once only.
+    assert_eq!(post(&format!("/v1/plans/{plan}/approve"), "{}").0, 404);
+    let t0 = std::time::Instant::now();
+    while e.submits() < 2 && t0.elapsed().as_secs() < 60 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    assert_eq!(e.submits(), 2, "the approved change ran: {v}");
+    // The HTTP API: a paid brief through `POST /v1/runs` and `POST /v1/tools/make` waits for a spend token.
+    let token_of = |scopes: &str| -> String {
+        let out = common::std_bin()
+            .env("SCRIPTVOX_CONFIG", p.join("cfg"))
+            .args(["serve", "token", "add", "--scope", scopes, "--json"])
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["token"].as_str().unwrap().to_string()
+    };
+    let (rw, spend) = (token_of("read,write"), token_of("spend"));
+    let post_as = |tok: &str, path: &str, body: &str| -> (u16, Value) {
+        let mut t = std::net::TcpStream::connect(("127.0.0.1", port as u16)).unwrap();
+        write!(t, "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {tok}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        let mut out = String::new();
+        let _ = t.read_to_string(&mut out);
+        let code = out
+            .split(' ')
+            .nth(1)
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(0);
+        let body = out.split_once("\r\n\r\n").map_or("", |x| x.1);
+        (code, serde_json::from_str(body).unwrap_or(Value::Null))
+    };
+    let brief = |prompt: &str| {
+        serde_json::json!({"scenes": [{"script": "A kite over the sea. The wind is calm.",
+            "generate": {"prompt": prompt, "model": "kling-2.6-pro", "seconds": 5}}]})
+    };
+    let (code, v) = post_as(&rw, "/v1/runs", &brief("a blue kite").to_string());
+    assert_eq!(code, 402, "{v}");
+    let plan = v["plan_id"].as_str().unwrap().to_string();
+    assert_eq!(e.submits(), 2, "nothing paid before the approve: {v}");
+    let approve = format!("/v1/plans/{plan}/approve");
+    assert_eq!(post_as(&rw, &approve, "{}").0, 403);
+    let (code, v) = post_as(&spend, &approve, "{}");
+    assert!(
+        code == 200 || code == 202,
+        "the plan stayed held: {code} {v}"
+    );
+    assert_eq!(post_as(&spend, &approve, "{}").0, 404);
+    let t0 = std::time::Instant::now();
+    while e.submits() < 3 && t0.elapsed().as_secs() < 60 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    assert_eq!(e.submits(), 3, "the approved run ran: {v}");
+    std::fs::write(p.join("b3.json"), brief("a green kite").to_string()).unwrap();
+    let (code, v) = post_as(&rw, "/v1/tools/make", r#"{"brief": "b3.json"}"#);
+    assert_eq!(code, 402, "{v}");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(e.submits(), 3, "{v}");
+    // A paid edit through `POST /v1/tools/timeline` and through the chat (a free text row on the fake): held as
+    // 402 with its plan, nothing submitted. `timeline` goes to the background, so the server plans it first.
+    let (code, v) = scriptvox(&["wait", &format!("{id}.1"), "--timeout", "60", "--json"]);
+    assert_eq!(code, Some(0), "{v}");
+    let (code, v) = post_as(
+        &rw,
+        "/v1/tools/timeline",
+        &serde_json::json!({"run": id, "prompt": ["1=a kite at dawn"]}).to_string(),
+    );
+    assert_eq!(code, 402, "{v}");
+    let base = format!("http://127.0.0.1:{}", e.fake.port);
+    let (code, v) = scriptvox(&[
+        "connect",
+        "local",
+        "--url",
+        &base,
+        "--text",
+        "--model",
+        "fake-model",
+        "--json",
+    ]);
+    assert_eq!(code, Some(0), "{v}");
+    *e.fake.chat_answers.lock().unwrap() = vec![serde_json::json!({"tool": "timeline",
+        "args": {"run": id, "prompt": ["1=a kite at noon"]}})
+    .to_string()];
+    let (code, v) = post_as(
+        &rw,
+        "/v1/chat",
+        r#"{"message": "Make the kite shot at noon."}"#,
+    );
+    assert_eq!(code, 200, "{v}");
+    // A write from the chat is only proposed; nothing runs until the person's Run sends its confirm id.
+    assert_eq!(v["proposed"]["tool"], "timeline", "{v}");
+    assert_eq!(e.submits(), 3, "nothing from a proposal: {v}");
+    let confirm = v["proposed"]["confirm"].as_str().unwrap().to_string();
+    let (code, v) = post_as(
+        &rw,
+        "/v1/chat",
+        &serde_json::json!({"confirm": confirm}).to_string(),
+    );
+    assert_eq!(code, 200, "{v}");
+    let held = v["held"]["plan_id"].as_str().unwrap().to_string();
+    assert!(held.starts_with("p_"), "{v}");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(e.submits(), 3, "nothing paid from the chat: {v}");
+    // The page's Approve button: the same approve route, with the spend scope.
+    assert_eq!(
+        post_as(&rw, &format!("/v1/plans/{held}/approve"), "{}").0,
+        403
+    );
+}
+
 #[test]
 fn a_character_is_made_once_and_every_scene_starts_from_it() {
     let Some(ff) = common::ready() else { return };
@@ -1192,6 +2031,27 @@ fn a_character_is_made_once_and_every_scene_starts_from_it() {
         std::fs::write(p.join("b.json"), b.to_string()).unwrap();
     };
     brief("warm");
+    // Real runs 4 Dec: reading hides the face, so the plan asks for the face toward the camera in that scene only.
+    let (code, v) = scriptvox(&["plan", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{v}");
+    let face: Vec<&Value> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["gate"] == "character_face")
+        .collect();
+    assert_eq!(face.len(), 1, "{v}");
+    assert!(
+        face[0]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("scene 2: \"reads\""),
+        "{v}"
+    );
+    assert!(face[0]["fix"]
+        .as_str()
+        .unwrap()
+        .contains("face toward the camera"));
     let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json"]);
     assert_eq!(code, Some(0), "{v}");
     // The picture, a still, a first frame and its clip, a still without the character, the listen.
@@ -1200,6 +2060,22 @@ fn a_character_is_made_once_and_every_scene_starts_from_it() {
         e.fake.with_refs.load(Ordering::SeqCst),
         2,
         "the still and the first frame"
+    );
+    // A picture with the character leads with who it is (3 Dec 2026: a still that opened with the scene drifted from
+    // the face); a picture without the character keeps its own words.
+    let seen = e.fake.prompts_refs.lock().unwrap().clone();
+    let lead = "The same person as in the reference picture, same face, hair and eyes: a woman with red hair. ";
+    let with: Vec<&String> = seen
+        .iter()
+        .filter(|s| s.1.is_array())
+        .map(|s| &s.0)
+        .collect();
+    assert_eq!(with.len(), 2, "{seen:?}");
+    assert!(with.iter().all(|p| p.starts_with(lead)), "{seen:?}");
+    assert!(with[0].ends_with("the same woman in a market"), "{seen:?}");
+    assert!(
+        seen.iter().any(|s| s.0.starts_with("a skyline")),
+        "{seen:?}"
     );
     // Another look: nothing new.
     brief("mono");
@@ -1282,6 +2158,199 @@ fn two_characters_are_made_once_each_and_a_scene_starts_from_who_is_in_it() {
     .unwrap();
     let (code, v) = scriptvox(&["plan", "--brief", "b.json", "--json"]);
     assert_eq!(code, Some(2), "{v}");
+}
+
+/// G207: `views: 3` makes the side, back and three quarters views from the reference (one priced stage each), a
+/// sheet of the four, and every still gets all four pictures as references. A rerun makes nothing again.
+#[test]
+fn character_views_are_made_once_and_every_still_gets_all_of_them() {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let scriptvox = runner(&e, &ff);
+    let p = e.dir.path().to_path_buf();
+    let b = serde_json::json!({"character": {"prompt": "a woman with red hair", "views": 3}, "scenes": [
+        {"script": "She walks through a market.", "generate": {"prompt": "the woman in a market", "still": true}},
+        {"script": "She turns away.", "generate": {"prompt": "the woman from behind", "still": true}}
+    ]});
+    std::fs::write(p.join("b.json"), b.to_string()).unwrap();
+    let (code, plan) = scriptvox(&["plan", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{plan}");
+    let views: Vec<&Value> = plan["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["stage"] == "character_view")
+        .collect();
+    assert_eq!(views.len(), 3, "{plan}");
+    assert!(
+        views[1]["explain"].as_str().unwrap().contains("back"),
+        "{plan}"
+    );
+    let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{v}");
+    // The picture, 3 views, 2 stills, the listen.
+    assert_eq!(e.submits(), 7, "{v}");
+    // Each view sends the reference (3), each still the reference and 3 views (8).
+    assert_eq!(e.fake.refs_sent.load(Ordering::SeqCst), 11, "{v}");
+    let sheet = v["artifacts"]["character_views"].as_str().unwrap();
+    assert!(Path::new(sheet).is_file(), "{v}");
+    // Again: all from the store, and the plan says so.
+    let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(e.submits(), 7, "nothing new: {v}");
+    // A new still of the same person: the plan says the views are made, and only the still is sent (with 4 pictures).
+    let b = std::fs::read_to_string(p.join("b.json"))
+        .unwrap()
+        .replace("in a market", "on a bridge");
+    std::fs::write(p.join("b.json"), b).unwrap();
+    let (code, plan) = scriptvox(&["plan", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{plan}");
+    let made = plan["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| {
+            s["stage"] == "character_view"
+                && s["explain"].as_str().unwrap().contains("already made")
+        })
+        .count();
+    assert_eq!(made, 3, "{plan}");
+    let refs = e.fake.refs_sent.load(Ordering::SeqCst);
+    let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(e.fake.refs_sent.load(Ordering::SeqCst), refs + 4, "{v}");
+    // Views and a second person over 4 references in one picture stop at plan; so does views 4.
+    let two = serde_json::json!({"characters": [
+            {"name": "Sara", "prompt": "a woman", "views": 3}, {"name": "Omar", "prompt": "a man"}],
+        "scenes": [{"script": "They talk.", "generate": {"prompt": "p", "still": true}}]});
+    std::fs::write(p.join("b.json"), two.to_string()).unwrap();
+    let (code, v) = scriptvox(&["plan", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(2), "{v}");
+    let four = serde_json::json!({"character": {"prompt": "a woman", "views": 4},
+        "scenes": [{"script": "x", "generate": {"prompt": "p", "still": true}}]});
+    std::fs::write(p.join("b.json"), four.to_string()).unwrap();
+    let (code, v) = scriptvox(&["plan", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(2), "{v}");
+    // A list of angle names, twice, an empty list and an unknown name stop at plan.
+    for bad in [
+        serde_json::json!(["back", "back"]),
+        serde_json::json!([]),
+        serde_json::json!(["sideways"]),
+    ] {
+        let b = serde_json::json!({"character": {"prompt": "a robot", "views": bad},
+            "scenes": [{"script": "x", "generate": {"prompt": "p", "still": true}}]});
+        std::fs::write(p.join("b.json"), b.to_string()).unwrap();
+        let (code, v) = scriptvox(&["plan", "--brief", "b.json", "--json"]);
+        assert_eq!(code, Some(2), "{bad}: {v}");
+    }
+}
+
+/// G207: all 9 named angles. One stage and one call each, a sheet of 10, and the still gets the reference and the
+/// first 3 views only (a picture takes at most 4 references).
+#[test]
+fn nine_named_views_make_a_sheet_and_the_still_gets_the_first_three() {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let scriptvox = runner(&e, &ff);
+    let p = e.dir.path().to_path_buf();
+    let all = [
+        "front",
+        "three_quarters_left",
+        "three_quarters_right",
+        "profile_left",
+        "profile_right",
+        "back",
+        "from_above",
+        "from_below",
+        "close_up",
+    ];
+    let b = serde_json::json!({"character": {"prompt": "a small robot", "views": all}, "scenes": [
+        {"script": "It rolls.", "generate": {"prompt": "the robot in a garden", "still": true}}]});
+    std::fs::write(p.join("b.json"), b.to_string()).unwrap();
+    let (code, plan) = scriptvox(&["plan", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{plan}");
+    let explain: Vec<String> = plan["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["stage"] == "character_view")
+        .map(|s| s["explain"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(explain.len(), 9, "{plan}");
+    assert!(explain[3].contains("profile left"), "{plan}");
+    assert!(explain[8].contains("close up"), "{plan}");
+    assert!(
+        explain[5].contains("back: one still from the profile left view"),
+        "{plan}"
+    );
+    let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{v}");
+    // The picture, 9 views, the still, the listen.
+    assert_eq!(e.submits(), 12, "{v}");
+    // Each view sends one picture (9: back its profile, made first, the others the reference), the still the
+    // reference and 3 views (4).
+    assert_eq!(e.fake.refs_sent.load(Ordering::SeqCst), 13, "{v}");
+    let sheet = v["artifacts"]["character_views"].as_str().unwrap();
+    assert!(Path::new(sheet).is_file(), "{v}");
+    // A new scene with the same character: the plan and make agree on the keys of the chained views, all made.
+    let b = serde_json::json!({"character": {"prompt": "a small robot", "views": all}, "scenes": [
+        {"script": "It rolls.", "generate": {"prompt": "the robot on a beach", "still": true}}]});
+    std::fs::write(p.join("b.json"), b.to_string()).unwrap();
+    let (code, plan) = scriptvox(&["plan", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{plan}");
+    let made = plan["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["stage"] == "character_view")
+        .filter(|s| s["explain"].as_str().unwrap().contains("already made"))
+        .count();
+    assert_eq!(made, 9, "{plan}");
+}
+
+/// Back is made from the profile view in place of the character's picture, and the profile is made first, even when
+/// the list puts back first.
+#[test]
+fn back_is_made_from_the_profile_view() {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let scriptvox = runner(&e, &ff);
+    let p = e.dir.path().to_path_buf();
+    let st = std::process::Command::new(&ff)
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=64x64",
+        ])
+        .args(["-frames:v", "1"])
+        .arg(p.join("hero.png"))
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let b = serde_json::json!({"character": {"file": "hero.png", "prompt": "a small robot",
+        "views": ["back", "profile_left"]}, "scenes": [
+        {"script": "It rolls.", "generate": {"prompt": "the robot in a garden", "still": true}}]});
+    std::fs::write(p.join("b.json"), b.to_string()).unwrap();
+    let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(0), "{v}");
+    let seen = e.fake.prompts_refs.lock().unwrap().clone();
+    let side = seen
+        .iter()
+        .position(|s| s.0.starts_with("Strict side view"))
+        .unwrap();
+    let back = seen
+        .iter()
+        .position(|s| s.0.starts_with("Rear view"))
+        .unwrap();
+    assert!(side < back, "{seen:?}");
+    // The profile gets the file; back gets one picture, not the file: the profile the row made.
+    let file = &seen[side].1[0];
+    assert_eq!(seen[back].1.as_array().unwrap().len(), 1, "{seen:?}");
+    assert_ne!(&seen[back].1[0], file);
 }
 
 #[test]
@@ -1373,6 +2442,89 @@ fn a_lipsync_row_takes_video_and_voice_on_the_queue() {
     );
     assert_eq!(e.submits(), 1);
     assert_eq!(v["terms"]["commercial"], false, "{v}");
+}
+
+/// A swap row puts the face of --image into a filmed clip: it asks whose face it is (exit 10) before any call, in
+/// --plan too, and the result records the consent kind (docs/specs/wan-animate-replace.md).
+#[test]
+fn a_swap_row_asks_whose_face_before_any_call_and_records_it() {
+    asks_whose_face("wan22-animate-14b-self");
+}
+
+/// A motion row puts the face of --image into a clip too (the character moves like the person in --video): the same
+/// rule, the same code.
+#[test]
+fn a_motion_row_asks_whose_face_before_any_call_and_records_it() {
+    asks_whose_face("wan22-animate-14b-motion-self");
+}
+
+fn asks_whose_face(row: &str) {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let p = e.dir.path();
+    let make = |args: &[&str], name: &str| {
+        let st = std::process::Command::new(&ff)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .args(args)
+            .arg(p.join(name))
+            .status()
+            .unwrap();
+        assert!(st.success());
+    };
+    make(&["testsrc2=size=360x640:rate=25", "-t", "2"], "v.mp4");
+    make(&["testsrc2=size=256x256", "-frames:v", "1"], "who.png");
+    std::fs::write(p.join("proof.txt"), "signed consent").unwrap();
+    let run = |extra: &[&str]| {
+        let o = common::bin()
+            .current_dir(p)
+            .env("SCRIPTVOX_GENERATORS", p.join("gen.toml"))
+            .env(
+                "SCRIPTVOX_FAL_BASE",
+                format!("http://127.0.0.1:{}", e.fake.port),
+            )
+            .env("SCRIPTVOX_CONFIG", p.join("cfg"))
+            .env("SCRIPTVOX_SELFHOST_KEY", "test-fal-key")
+            .env_remove("CLAUDECODE")
+            .args(["generate", "--model", row])
+            .args(["--video", "v.mp4", "--image", "who.png", "--json"])
+            .args(extra)
+            .output()
+            .unwrap();
+        (
+            o.status.code().unwrap_or(-1),
+            serde_json::from_slice::<Value>(&o.stdout).unwrap_or(Value::Null),
+        )
+    };
+    for extra in [&[][..], &["--plan"][..]] {
+        let (code, v) = run(extra);
+        assert_eq!(code, 10, "{v}");
+        let fix = v["error"]["fix"].as_str().unwrap();
+        assert!(
+            fix.contains("--own") && fix.contains("--consent <file>"),
+            "{v}"
+        );
+        assert_eq!(v["needs_input"][0]["field"], "consent", "{v}");
+    }
+    let (code, v) = run(&["--generated"]);
+    assert_eq!(code, 2, "not made by a run here: {v}");
+    assert_eq!(e.submits(), 0, "nothing sent without consent");
+    // `providers test` sends its own test pattern, which has no face.
+    let (code, v) = e.cli(&["providers", "test", row, "--plan"]);
+    assert_ne!(code, 10, "{v}");
+    assert_eq!(v["consent"]["kind"], "test_pattern", "{v}");
+
+    let (code, v) = run(&["--plan", "--own"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["consent"]["kind"], "own", "{v}");
+    let (code, v) = run(&["--consent", "proof.txt"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["consent"]["kind"], "consent", "{v}");
+    assert_eq!(v["consent"]["proof_sha256"].as_str().unwrap().len(), 64);
+    assert!(
+        Path::new(v["artifacts"]["video"].as_str().unwrap()).is_file(),
+        "{v}"
+    );
+    assert_eq!(e.submits(), 1);
 }
 
 /// Rows not priced by time, on a fake queue: the plan shows the price, approval is asked, the cap holds, and no path
@@ -1496,6 +2648,7 @@ fn image_and_transcript_rows_are_priced_and_need_approval() {
     assert_eq!(code, 0, "{v}");
     assert_eq!(submits(), 4);
     assert_eq!(v["transcript"]["sentences"][0]["speaker"], "S1", "{v}");
+    let heard = v["transcript"]["file"].as_str().unwrap().to_string();
     // `edit --captions` takes the same route: approval first, nothing sent.
     let st = std::process::Command::new(&ff)
         .args([
@@ -1521,6 +2674,29 @@ fn image_and_transcript_rows_are_priced_and_need_approval() {
         .status()
         .unwrap();
     assert!(st.success());
+    // edit-layout.md: the file `analyze --speakers` names is what `edit --layout --speakers` and `--captions-file` take.
+    let (code, v) = run(&[
+        "edit",
+        "talk.mp4",
+        "--layout",
+        "stack",
+        "--speakers",
+        &heard,
+        "--out",
+        "pod.mp4",
+    ]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["speakers"][0]["speaker"], "S1", "{v}");
+    let (code, v) = run(&[
+        "edit",
+        "pod.mp4",
+        "--captions-file",
+        &heard,
+        "--out",
+        "cap.mp4",
+    ]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(submits(), 4, "no speech to text call for either");
     let (code, v) = run(&["edit", "talk.mp4", "--captions", "karaoke"]);
     assert_eq!(code, 4, "{v}");
     assert!(v["plan_id"].as_str().is_some(), "{v}");
@@ -1971,6 +3147,31 @@ terms = {{ attribution_required = false, redistribution = true, note = "test" }}
     let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json"]);
     assert_ne!(code, Some(0), "no free speech to text row: {v}");
     assert_eq!(e.submits(), 0, "no call to a paid row with no plan: {v}");
+}
+
+/// A voice sample to clone: only with the open voice, and never sent without a consent record.
+#[test]
+fn a_voice_sample_needs_the_open_voice_and_a_consent_record() {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let scriptvox = runner(&e, &ff);
+    let p = e.dir.path();
+    std::fs::copy(p.join("voice.mp3"), p.join("me.mp3")).unwrap();
+    let brief = |tts: &str| {
+        std::fs::write(
+            p.join("b.json"),
+            serde_json::json!({"script": "Hello there friends.", "tts": tts, "voice_sample": "me.mp3"}).to_string(),
+        )
+        .unwrap();
+    };
+    brief("edge");
+    let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(2), "only the open voice clones: {v}");
+    brief("selfhost");
+    let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(10), "{v}");
+    assert_eq!(v["needs_input"][0]["kind"], "consent", "{v}");
+    assert_eq!(e.submits(), 0, "nothing is sent before the record: {v}");
 }
 
 /// money-5: the reserve is the plan's price. Luma writes its length "10s", and $2.00 is more than this cap.
@@ -2646,6 +3847,28 @@ fn a_storyboard_makes_one_still_per_clip_scene_and_no_clip() {
     );
     assert!(v["make_plan"]["plan_id"].as_str().is_some(), "{v}");
     assert!(v["artifacts"].get("video").is_none());
+    // A run of its own: one event per still, and `status` lists them with `done` (live storyboard).
+    let id = v["run_id"].as_str().unwrap().to_string();
+    let events =
+        std::fs::read_to_string(p.join(".scriptvox/runs").join(&id).join("events.jsonl")).unwrap();
+    assert_eq!(
+        events.matches("\"storyboard.still\"").count(),
+        2,
+        "{events}"
+    );
+    let (code, st) = scriptvox(&["status", &id, "--json"]);
+    assert_eq!(code, Some(0), "{st}");
+    assert_eq!(st["run"]["status"], "ok", "{st}");
+    let sb = st["storyboard"].as_array().unwrap();
+    assert_eq!(sb.len(), 2, "{st}");
+    assert_eq!(
+        (sb[0]["scene"].clone(), sb[1]["scene"].clone()),
+        (2.into(), 3.into())
+    );
+    for (s, still) in sb.iter().zip(stills) {
+        assert_eq!(s["done"], true, "{st}");
+        assert_eq!(s["file"], still["file"], "{st}");
+    }
     // Nothing of a video: no voice, no words, no clip, no render.
     let files = [walk(&p.join(".scriptvox")), walk(&p.join("scriptvox-out"))].concat();
     for bad in [
@@ -2704,8 +3927,11 @@ fn a_storyboard_makes_one_still_per_clip_scene_and_no_clip() {
             .any(|p| p["name"] == "flux2-klein-4b-self"),
         "{m}"
     );
-    // With --detach there is nothing to wait for: refused.
-    let (code, _) = scriptvox(&[
+    // With --detach: the run id at once, then `wait` gives the sheet and `status` every still.
+    let mut b = b;
+    b["scenes"][1]["generate"]["prompt"] = "the dhow turns left".into();
+    std::fs::write(p.join("b.json"), b.to_string()).unwrap();
+    let (code, v) = scriptvox(&[
         "make",
         "--brief",
         "b.json",
@@ -2713,7 +3939,30 @@ fn a_storyboard_makes_one_still_per_clip_scene_and_no_clip() {
         "--detach",
         "--json",
     ]);
-    assert_eq!(code, Some(2));
+    assert_eq!(code, Some(0), "{v}");
+    let id = v["run_id"].as_str().unwrap().to_string();
+    let (code, w) = scriptvox(&["wait", &id, "--json"]);
+    assert_eq!(code, Some(0), "{w}");
+    assert!(w["artifacts"]["storyboard"].is_string(), "{w}");
+    assert_eq!(
+        w["stills"][0]["reused"], false,
+        "a new still for scene 2: {w}"
+    );
+    let (_, st) = scriptvox(&["status", &id, "--json"]);
+    let sb = st["storyboard"].as_array().unwrap();
+    assert_eq!(sb.len(), 2, "{st}");
+    assert!(sb.iter().all(|s| s["done"] == true), "{st}");
+    // The same command again answers from the finished run.
+    let (code, v) = scriptvox(&[
+        "make",
+        "--brief",
+        "b.json",
+        "--storyboard",
+        "--detach",
+        "--json",
+    ]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["run_id"], id.as_str(), "{v}");
 }
 
 /// G054, money: a paid image row needs the approval of the storyboard's own plan, which holds the stills only.
@@ -2744,6 +3993,19 @@ fn a_paid_storyboard_needs_its_own_approval_and_never_the_clips_cost() {
     assert_eq!(code, Some(0), "{v}");
     assert_eq!(v["plan_id"], id.as_str());
     assert_eq!(v["metrics"]["cost_usd"], 0.06);
+    // In the background too (the MCP tool always sends it there): the same stop, no call, and no run.
+    let (code, v) = scriptvox(&[&board[..], &["--detach"]].concat());
+    assert_eq!(code, Some(4), "{v}");
+    assert_eq!(v["plan_id"], id.as_str(), "{v}");
+    assert_eq!(e.submits(), 0);
+    assert!(
+        !e.dir.path().join(".scriptvox/runs").exists()
+            || std::fs::read_dir(e.dir.path().join(".scriptvox/runs"))
+                .unwrap()
+                .next()
+                .is_none(),
+        "no run was started"
+    );
     // The approval of the video's plan is not an approval of the storyboard, and a cap under the price stops it.
     let (code, v) = scriptvox(&[&board[..], &["--approve", &clip_plan]].concat());
     assert_eq!(code, Some(4), "{v}");
@@ -3002,5 +4264,733 @@ fn a_clip_in_the_store_stays_on_its_row_when_the_service_is_off() {
             .unwrap()
             .contains("wan22-ti2v-5b-self"),
         "{said}"
+    );
+}
+
+/// Row score: brief `prefer` decides the video row, the plan shows the score parts, and `providers --rank` lists the
+/// rows in the same order (docs/specs/row-score.md).
+#[test]
+fn prefer_picks_the_row_by_price_speed_or_quality() {
+    let e = env();
+    // Only kling-2.6-pro has a measured time; grok-imagine passed every clip check and the cheapest row none.
+    let gen = e.dir.path().join("gen.toml");
+    let rows = std::fs::read_to_string(&gen).unwrap().replacen(
+        "name = \"kling-2.6-pro\"\n",
+        "name = \"kling-2.6-pro\"\ntakes_s = 20\n",
+        1,
+    );
+    std::fs::write(&gen, rows).unwrap();
+    let data = e.dir.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(
+        data.join("clip-checks.json"),
+        r#"{"grok-imagine": [6, 0], "minimax-h3-max-turbo": [0, 6]}"#,
+    )
+    .unwrap();
+    let pick = |prefer: Option<&str>| {
+        let mut b = serde_json::json!({"scenes": [
+            {"script": "The desert is quiet at dawn."},
+            {"script": "Then the oasis comes alive with birds.", "generate": {"prompt": "aerial over an oasis"}},
+        ]});
+        if let Some(p) = prefer {
+            b["prefer"] = p.into();
+        }
+        std::fs::write(e.dir.path().join("b.json"), b.to_string()).unwrap();
+        let (code, v) = e.cli(&["make", "--brief", "b.json", "--plan"]);
+        assert_eq!(code, 0, "{v}");
+        let g = v["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["stage"] == "generate")
+            .unwrap()
+            .clone();
+        (
+            g["tool"].as_str().unwrap().to_string(),
+            g["explain"].as_str().unwrap().to_string(),
+        )
+    };
+    // The default is today's pick.
+    let (tool, why) = pick(None);
+    assert_eq!(tool, "video.gen.minimax-h3-max-turbo");
+    assert!(why.contains("; picked: the cheapest of "), "{why}");
+    assert!(why.contains("clip checks 0 of 6 passed"), "{why}");
+    assert_eq!(pick(Some("price")).0, tool);
+    let (tool, why) = pick(Some("speed"));
+    assert_eq!(tool, "video.gen.kling-2.6-pro", "{why}");
+    assert!(
+        why.contains("the fastest of ") && why.contains("takes about 20 s"),
+        "{why}"
+    );
+    let (tool, why) = pick(Some("quality"));
+    assert_eq!(tool, "video.gen.grok-imagine", "{why}");
+    assert!(why.contains("clip checks 6 of 6 passed"), "{why}");
+    // A word that is not a choice stops the plan.
+    std::fs::write(
+        e.dir.path().join("b.json"),
+        r#"{"prefer": "cheap", "scenes": [{"script": "x", "generate": {"prompt": "y"}}]}"#,
+    )
+    .unwrap();
+    let (code, _) = e.cli(&["make", "--brief", "b.json", "--plan"]);
+    assert_eq!(code, 2);
+    // The list an agent chooses from: best first, with the score parts.
+    let first = |prefer: &str| {
+        let (code, v) = e.cli(&[
+            "providers",
+            "--kind",
+            "video",
+            "--ready",
+            "--rank",
+            "--prefer",
+            prefer,
+        ]);
+        assert_eq!(code, 0, "{v}");
+        let g = &v["generators"][0];
+        assert!(g["score"]["usd_per_s"].is_number(), "{g}");
+        g["name"].as_str().unwrap().to_string()
+    };
+    assert_eq!(first("speed"), "kling-2.6-pro");
+    assert_eq!(first("quality"), "grok-imagine");
+    let (code, _) = e.cli(&["providers", "--rank", "--prefer", "cheap"]);
+    assert_eq!(code, 2);
+}
+
+/// `dub --to`: speech to text (a paid row), the translation (a text row) and the dub as one command with one plan.
+/// Nothing is sent before the approval; one `--approve` runs all three; a rerun takes the translated lines again
+/// (`docs/specs/dub.md`, "One step").
+#[test]
+fn dub_to_runs_speech_translation_and_voice_on_one_approval() {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let scriptvox = paid_runner(&e, &ff);
+    let p = e.dir.path();
+    common::ffmpeg(
+        &ff,
+        p,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=30:d=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=500:d=4",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            "-y",
+            "src.mp4",
+        ],
+    );
+    let base = format!("http://127.0.0.1:{}", e.fake.port);
+    let (code, v) = scriptvox(&[
+        "connect",
+        "local",
+        "--url",
+        &base,
+        "--text",
+        "--model",
+        "fake-model",
+        "--json",
+    ]);
+    assert_eq!(code, Some(0), "{v}");
+    let chats = || e.fake.chats.load(Ordering::SeqCst);
+    let dub = [
+        "dub",
+        "src.mp4",
+        "--to",
+        "ar",
+        "--base-sound",
+        "none",
+        "--json",
+    ];
+    let (code, plan) = scriptvox(&[&dub[..], &["--plan"]].concat());
+    assert_eq!(code, Some(0), "{plan}");
+    let id = plan["plan_id"].as_str().unwrap().to_string();
+    assert_eq!(plan["stages"][0]["stage"], "speech", "{plan}");
+    assert_eq!(plan["stages"][0]["cost_is"], "exact", "{plan}");
+    assert!(
+        plan["metrics"]["cost_usd"].as_f64().unwrap() > 0.0,
+        "{plan}"
+    );
+    assert!(
+        plan["next"]
+            .to_string()
+            .contains(&format!("--approve {id}")),
+        "{plan}"
+    );
+    // No approval, or one for another plan: exit 4, nothing heard, nothing translated.
+    for extra in [vec![], vec!["--approve", "plan_0000"]] {
+        let (code, v) = scriptvox(&[&dub[..], &extra[..]].concat());
+        assert_eq!(code, Some(4), "{v}");
+        assert_eq!(v["plan_id"], id.as_str(), "the same plan as --plan: {v}");
+    }
+    assert_eq!((e.submits(), chats()), (0, 0));
+    let (code, v) = scriptvox(&[&dub[..], &["--approve", &id]].concat());
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(
+        (e.submits(), chats()),
+        (1, 1),
+        "one approval ran the paid speech row and the text row: {v}"
+    );
+    let translated = v["artifacts"]["translated"].as_str().unwrap();
+    let t: Value =
+        serde_json::from_str(&std::fs::read_to_string(p.join(translated)).unwrap()).unwrap();
+    assert_eq!(
+        t["lines"][0]["text"], "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}",
+        "{t}"
+    );
+    assert_eq!(t["lines"][0]["start"], 0.0, "{t}");
+    assert!(
+        p.join(v["artifacts"]["lines"].as_str().unwrap()).is_file(),
+        "{v}"
+    );
+    assert!(
+        Path::new(v["artifacts"]["video"].as_str().unwrap()).is_file(),
+        "{v}"
+    );
+    assert!(v["next"][0].as_str().unwrap().contains("--lines"), "{v}");
+    let speech = plan["stages"][0]["cost_usd"].as_f64().unwrap();
+    assert!(
+        v["metrics"]["cost_usd"].as_f64().unwrap() >= speech,
+        "the speech part is counted: {v}"
+    );
+    assert!(
+        v["needs_input"].as_array().is_none_or(|n| n.is_empty()),
+        "a finished dub asks nothing: {v}"
+    );
+    // Again: the translated lines are taken as they are (an agent may have fixed one), no new call.
+    let (code, v) = scriptvox(&[&dub[..], &["--approve", &id]].concat());
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["metrics"]["translated_reused"], true, "{v}");
+    assert_eq!(chats(), 1);
+}
+
+/// The 2 Dec real run: step 3 of `dub --to` stopped with SVX_LINES_TOO_LONG. Now the text row is asked once to cut
+/// exactly those lines to their `budget_chars`, and the dub runs again; still over: the same exit, both files named.
+/// The stub voice speaks 0.35 s a word, and the 1 s video leaves the line about 1 s.
+#[test]
+fn dub_to_asks_the_text_row_once_to_cut_a_line_the_voice_reads_too_long() {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let scriptvox = paid_runner(&e, &ff);
+    let p = e.dir.path();
+    for name in ["a.mp4", "b.mp4"] {
+        common::ffmpeg(
+            &ff,
+            p,
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=640x360:rate=30:d=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=500:d=1",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+                "-y",
+                name,
+            ],
+        );
+    }
+    let base = format!("http://127.0.0.1:{}", e.fake.port);
+    let (code, v) = scriptvox(&[
+        "connect",
+        "local",
+        "--url",
+        &base,
+        "--text",
+        "--model",
+        "fake-model",
+        "--json",
+    ]);
+    assert_eq!(code, Some(0), "{v}");
+    let long = "{\"lines\": [\"\u{0643}\u{0644}\u{0645}\u{0629} \u{0643}\u{0644}\u{0645}\u{0629} \u{0643}\u{0644}\u{0645}\u{0629} \u{0643}\u{0644}\u{0645}\u{0629} \u{0643}\u{0644}\u{0645}\u{0629} \u{0643}\u{0644}\u{0645}\u{0629}\"]}";
+    let short = "{\"lines\": [\"\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}\"]}";
+    let chats = || e.fake.chats.load(Ordering::SeqCst);
+    let run = |video: &str| {
+        let dub = ["dub", video, "--to", "ar", "--base-sound", "none", "--json"];
+        let (code, plan) = scriptvox(&[&dub[..], &["--plan"]].concat());
+        assert_eq!(code, Some(0), "{plan}");
+        assert!(
+            plan["stages"][1]["cost_is"]
+                .as_str()
+                .unwrap()
+                .contains("shorten"),
+            "the extra ask is in the translate part: {plan}"
+        );
+        let id = plan["plan_id"].as_str().unwrap().to_string();
+        scriptvox(&[&dub[..], &["--approve", &id]].concat())
+    };
+    // A long line, then a short one: two text calls, one dub.
+    *e.fake.chat_answers.lock().unwrap() = vec![long.into(), short.into()];
+    let (code, v) = run("a.mp4");
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(chats(), 2, "{v}");
+    assert_eq!(
+        v["metrics"]["shortened_lines"],
+        serde_json::json!([1]),
+        "{v}"
+    );
+    let t: Value = serde_json::from_str(
+        &std::fs::read_to_string(p.join(v["artifacts"]["translated"].as_str().unwrap())).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        t["lines"][0]["text"], "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}",
+        "{t}"
+    );
+    assert!(
+        Path::new(v["artifacts"]["video"].as_str().unwrap()).is_file(),
+        "{v}"
+    );
+    // Still too long after the cut: the same exit and code, and both files named.
+    *e.fake.chat_answers.lock().unwrap() = vec![long.into(), long.into()];
+    let (code, v) = run("b.mp4");
+    assert_eq!(code, Some(3), "{v}");
+    assert_eq!(v["error"]["code"], "SVX_LINES_TOO_LONG", "{v}");
+    assert_eq!(chats(), 4, "one cut ask only: {v}");
+    for k in ["translated", "translated_long", "lines"] {
+        assert!(
+            p.join(v["artifacts"][k].as_str().unwrap()).is_file(),
+            "{k}: {v}"
+        );
+    }
+}
+
+/// `rank` (docs/specs/rank.md): picks and clip checks order the rows of a kind, with the results counted and a low
+/// confidence note; bad rows, winners and match ids are exit 2. No network: `rank pick --a --b` stores picks only.
+#[test]
+fn rank_orders_rows_from_picks_and_clip_checks() {
+    let e = env();
+    let data = e.dir.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("clip-checks.json"), r#"{"grok-imagine": [2, 0]}"#).unwrap();
+    let pick = |a: &str, b: &str, w: &str| {
+        e.cli(&[
+            "rank",
+            "pick",
+            "--a",
+            a,
+            "--b",
+            b,
+            "--winner",
+            w,
+            "--why",
+            "sharper hands",
+            "--by",
+            "agent",
+        ])
+    };
+    for _ in 0..2 {
+        let (code, v) = pick("kling-2.6-pro", "grok-imagine", "a");
+        assert_eq!(code, 0, "{v}");
+    }
+    let (code, v) = e.cli(&["rank", "--kind", "video"]);
+    assert_eq!(code, 0, "{v}");
+    let rows = v["rankings"][0]["rows"].as_array().unwrap();
+    assert_eq!(rows[0]["row"], "kling-2.6-pro", "{v}");
+    assert_eq!(rows[0]["wins"], 2);
+    assert_eq!(rows[1]["row"], "grok-imagine");
+    assert_eq!(rows[1]["clip_checks"]["passed"], 2);
+    assert_eq!(rows[1]["results"], 4);
+    assert!(
+        rows[1]["confidence"]
+            .as_str()
+            .unwrap()
+            .starts_with("low: 4"),
+        "{v}"
+    );
+    assert!(rows[0]["usd_per_s"].is_number());
+    // Voice rows are engine:id; a duel refuses a video row before it makes anything.
+    let (code, v) = e.cli(&[
+        "rank",
+        "duel",
+        "kling-2.6-pro",
+        "grok-imagine",
+        "--text",
+        "Hi.",
+    ]);
+    assert_eq!(code, 2, "{v}");
+    // Each bad call says `rank` in its answer, so clap did not refuse it for a missing field.
+    for bad in [
+        [
+            "--a",
+            "nope",
+            "--b",
+            "grok-imagine",
+            "--winner",
+            "a",
+            "--by",
+            "agent",
+        ],
+        [
+            "--a",
+            "kling-2.6-pro",
+            "--b",
+            "kokoro-rust:af_heart",
+            "--winner",
+            "a",
+            "--by",
+            "agent",
+        ],
+        [
+            "m_none", "--winner", "a", "--by", "agent", "--why", "x", "--json",
+        ],
+        [
+            "--a",
+            "kling-2.6-pro",
+            "--b",
+            "grok-imagine",
+            "--winner",
+            "c",
+            "--by",
+            "agent",
+        ],
+        [
+            "--a",
+            "kling-2.6-pro",
+            "--b",
+            "grok-imagine",
+            "--winner",
+            "a",
+            "--by",
+            "someone",
+        ],
+    ] {
+        let mut args = vec!["rank", "pick"];
+        args.extend(bad);
+        if !args.contains(&"--why") {
+            args.extend(["--why", "x"]);
+        }
+        let (code, v) = e.cli(&args);
+        assert_eq!(code, 2, "{args:?}");
+        assert_eq!(v["command"], "rank", "{args:?}: {v}");
+    }
+    assert_eq!(e.cli(&["rank", "--kind", "nope"]).0, 2);
+    // The hint names `--by`, which pick needs (eval 3 Dec: the hint without it was exit 2).
+    assert!(e.cli(&["rank"]).1["next"].to_string().contains("--by"));
+    // `--by` is required: no pick is stored as a person's by default.
+    let (code, v) = e.cli(&["rank", "pick", "m_none", "--winner", "a", "--why", "x"]);
+    assert_eq!(code, 2, "{v}");
+    // A duel has no plan: refused, nothing made.
+    let (code, v) = e.cli(&[
+        "--plan",
+        "rank",
+        "duel",
+        "kokoro-rust:af_heart",
+        "kokoro-rust:am_michael",
+        "--text",
+        "Hi.",
+    ]);
+    assert_eq!(code, 2, "{v}");
+    assert!(
+        v["error"]["message"].as_str().unwrap().contains("no plan"),
+        "{v}"
+    );
+    // An image row has no clip checks: its quality is its win rate.
+    let images: Vec<String> = e.cli(&["providers", "--kind", "image"]).1["generators"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(2)
+        .map(|g| g["name"].as_str().unwrap().to_string())
+        .collect();
+    let (code, v) = pick(&images[0], &images[1], "a");
+    assert_eq!(code, 0, "{v}");
+    let top = &v["ranking"]["rows"][0];
+    assert!(top["clip_checks"].is_null(), "{v}");
+    assert_eq!(top["quality"], top["win_rate"], "{v}");
+    // A voice pick with no duel, then the same match picked again: the second pick replaces the first and says so.
+    let (code, v) = pick("kokoro-rust:af_heart", "kokoro-rust:am_michael", "b");
+    assert_eq!(code, 0, "{v}");
+    let id = v["match"]["id"].as_str().unwrap().to_string();
+    let (code, v) = e.cli(&[
+        "rank", "pick", &id, "--winner", "a", "--why", "clearer", "--by", "person",
+    ]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["findings"][0]["gate"], "rank", "{v}");
+    assert_eq!(
+        v["ranking"]["rows"][0]["row"], "kokoro-rust:af_heart",
+        "{v}"
+    );
+    let (_, v) = e.cli(&["rank"]);
+    let kinds: Vec<&str> = v["rankings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["image", "video", "voice"], "{v}");
+}
+
+/// docs/specs/chain.md: 20 s on a row of 5 s clips is a chain of 4 jobs, one after another; each job after the first
+/// starts from the last frame of the one before, and the joined clip runs about 20 s. A rerun pays nothing again.
+#[test]
+fn a_long_shot_on_a_short_row_is_a_chain_of_clips_from_each_last_frame() {
+    let Some(ff) = common::ffmpeg_only() else {
+        return;
+    };
+    let e = env();
+    let gen = |extra: &[&str]| {
+        let o = common::bin()
+            .current_dir(e.dir.path())
+            .env("SCRIPTVOX_GENERATORS", e.dir.path().join("gen.toml"))
+            .env(
+                "SCRIPTVOX_FAL_BASE",
+                format!("http://127.0.0.1:{}", e.fake.port),
+            )
+            .env("SCRIPTVOX_CONFIG", e.dir.path().join("cfg"))
+            .env("SCRIPTVOX_DATA", e.dir.path().join("data"))
+            .env("SCRIPTVOX_SELFHOST_KEY", "test-fal-key")
+            .env("FAL_KEY", "test-fal-key")
+            .env_remove("CLAUDECODE")
+            .args([
+                "generate",
+                "--prompt",
+                "a dhow sails along the coast",
+                "--json",
+            ])
+            .args(extra)
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap_or(Value::Null);
+        (o.status.code().unwrap_or(-1), v)
+    };
+    let row = ["--model", "fastwan22-self", "--seconds", "20"];
+    // The plan: 4 segments, one line each, not at once, and the drift warning.
+    let (code, v) = gen(&[&row[..], &["--plan"]].concat());
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["chain"]["segments"], 4, "{v}");
+    assert_eq!(v["chain"]["seconds_each"], 5.0, "{v}");
+    assert_eq!(v["chain"]["at_once"], false, "{v}");
+    assert_eq!(v["chain"]["jobs"][3], "clip_seg4", "{v}");
+    let stages: Vec<&str> = v["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["stage"].as_str().unwrap())
+        .collect();
+    assert_eq!(stages, ["generate", "chain", "chain", "chain"], "{v}");
+    let drift = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["gate"] == "chain");
+    assert!(
+        drift.is_some_and(|f| f["detail"].as_str().unwrap().contains("drift")),
+        "{v}"
+    );
+    // A single clip on the same row is another plan.
+    let (_, one) = gen(&["--model", "fastwan22-self", "--seconds", "5", "--plan"]);
+    assert_ne!(one["plan_id"], v["plan_id"]);
+    assert!(one.get("chain").is_none(), "{one}");
+    // A row with no image to video cannot chain: exit 2 with the fix.
+    let (code, v) = gen(&["--model", "seedance-2-fal", "--seconds", "20", "--plan"]);
+    assert_eq!(code, 2, "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no image to video"),
+        "{v}"
+    );
+    let (code, v) = gen(&["--model", "fastwan22-self", "--seconds", "31", "--plan"]);
+    assert_eq!(code, 2, "{v}");
+    assert_eq!(e.submits(), 0);
+
+    // Four different clips, so each last frame is its own.
+    *e.fake.clips.lock().unwrap() = [
+        "testsrc2=size=360x640:rate=24",
+        "testsrc=size=360x640:rate=24",
+        "rgbtestsrc=size=360x640:rate=24",
+        "smptehdbars=size=360x640:rate=24",
+    ]
+    .iter()
+    .map(|src| clip(&ff, src, 5.0))
+    .collect();
+    let (code, v) = gen(&row);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(e.submits(), 4, "{v}");
+    let sent = e.fake.sent.lock().unwrap().clone();
+    let run = e
+        .dir
+        .path()
+        .join(".scriptvox/runs")
+        .join(v["run_id"].as_str().unwrap());
+    assert!(
+        sent[0].0.contains("/t2v "),
+        "segment 1 from the prompt: {}",
+        sent[0].0
+    );
+    assert!(sent[0].1.get("image_url").is_none());
+    use base64::Engine;
+    let mut frames = Vec::new();
+    for (k, (line, body)) in sent.iter().enumerate().take(4).skip(1) {
+        assert!(
+            line.contains("/i2v "),
+            "segment {} by image to video: {}",
+            k + 1,
+            line
+        );
+        assert!(
+            body["prompt"].as_str().unwrap().contains("continues"),
+            "{}",
+            body
+        );
+        let uri = body["image_url"].as_str().unwrap();
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(uri.strip_prefix("data:image/png;base64,").unwrap())
+            .unwrap();
+        let last = std::fs::read(run.join(format!("clip_seg{k}_last.png"))).unwrap();
+        assert_eq!(
+            png,
+            last,
+            "segment {} starts from the last frame of segment {k}",
+            k + 1
+        );
+        frames.push(png);
+    }
+    assert!(
+        frames[0] != frames[1] && frames[1] != frames[2],
+        "each last frame is its own"
+    );
+    // The last frame of segment 1 is the clip's real last frame (frame 120 of 5 s at 24 fps, not one before it).
+    let first = clip(&ff, "testsrc2=size=360x640:rate=24", 5.0);
+    std::fs::write(e.dir.path().join("seg1.mp4"), first).unwrap();
+    let want = e.dir.path().join("want.png");
+    common::ffmpeg(
+        &ff,
+        e.dir.path(),
+        &[
+            "-i",
+            "seg1.mp4",
+            "-vf",
+            "select=eq(n\\,119)",
+            "-frames:v",
+            "1",
+            want.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        common::frame(&ff, &want, 0.0, (360, 640)),
+        common::frame(&ff, &run.join("clip_seg1_last.png"), 0.0, (360, 640))
+    );
+    let out = Path::new(v["artifacts"]["video"].as_str().unwrap());
+    let secs: f64 = common::probe(&ff, out, "v:0", "format=duration")
+        .parse()
+        .unwrap();
+    assert!((secs - 20.0).abs() < 0.3, "about 20 s: {secs}");
+    assert_eq!(v["metrics"]["seconds"], 20.0, "{v}");
+    assert_eq!(v["chain"]["segments"], 4, "{v}");
+    assert!(
+        v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["gate"] == "chain"),
+        "{v}"
+    );
+    // A rerun resumes every segment: no new job.
+    let (code, v) = gen(&row);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(e.submits(), 4, "{v}");
+}
+
+/// The same chain from a brief: `generate.seconds` above the row's longest clip.
+#[test]
+fn a_brief_scene_longer_than_its_row_is_made_as_a_chain() {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let w = common::Env::new(&ff);
+    common::copy_dir(&w.dir.path().join("worker"), &e.dir.path().join("worker"));
+    std::fs::copy(
+        w.dir.path().join("voice.mp3"),
+        e.dir.path().join("voice.mp3"),
+    )
+    .unwrap();
+    let b = serde_json::json!({"scenes": [
+        {"script": "A dhow sails at dawn.", "generate": {"prompt": "the dhow glides right", "model": "fastwan22-self", "seconds": 12}},
+    ]});
+    std::fs::write(e.dir.path().join("b.json"), b.to_string()).unwrap();
+    let p = e.dir.path();
+    let other = fake();
+    let make = |extra: &[&str]| {
+        let mut c = common::bin();
+        common::shared_uv(&mut c);
+        c.current_dir(p)
+            .env("SCRIPTVOX_WORKER_SRC", p.join("worker"))
+            .env("SCRIPTVOX_DATA", p.join("data"))
+            .env("STUB_AUDIO", p.join("voice.mp3"))
+            .env("STUB_MODE", "ok")
+            .env("SCRIPTVOX_GENERATORS", p.join("gen.toml"))
+            // Two servers (`bases`): the chain goes to the first that answers, and names it (eval 5 Dec).
+            .env(
+                "SCRIPTVOX_FAL_BASE",
+                format!(
+                    "http://127.0.0.1:{},http://127.0.0.1:{}",
+                    e.fake.port, other.port
+                ),
+            )
+            .env("SCRIPTVOX_CONFIG", p.join("cfg"))
+            .env("SCRIPTVOX_SELFHOST_KEY", "test-fal-key")
+            .env_remove("FAL_KEY")
+            .env_remove("CLAUDECODE")
+            .args(["make", "--brief", "b.json", "--json"])
+            .args(extra);
+        let o = c.output().unwrap();
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap_or(Value::Null);
+        (o.status.code().unwrap_or(-1), v)
+    };
+    let (code, v) = make(&["--plan"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["chains"][0]["segments"], 3, "{v}");
+    assert_eq!(v["chains"][0]["jobs"][2], "scene1_seg3", "{v}");
+    let chain = v["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["stage"] == "chain")
+        .count();
+    assert_eq!(chain, 2, "{v}");
+    let (code, v) = make(&[]);
+    assert_eq!(code, 0, "{v}");
+    // Three segments, then make listens to its video (the test rows include a free STT row).
+    assert_eq!(e.submits(), 4, "{v}");
+    let sent = e.fake.sent.lock().unwrap().clone();
+    assert!(
+        sent[1].0.contains("/i2v ") && sent[2].0.contains("/i2v "),
+        "{sent:?}"
+    );
+    let run = p
+        .join(".scriptvox/runs")
+        .join(v["run_id"].as_str().unwrap());
+    let joined = run.join("scene1.mp4");
+    let secs: f64 = common::probe(&ff, &joined, "v:0", "format=duration")
+        .parse()
+        .unwrap();
+    assert!((secs - 12.0).abs() < 0.3, "about 12 s: {secs}");
+    let timed = &v["metrics"]["generate"][0];
+    assert_eq!(timed["server"], 1, "{v}");
+    assert_eq!(
+        timed["base"],
+        format!("http://127.0.0.1:{}", e.fake.port),
+        "{v}"
+    );
+    assert!(
+        v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["gate"] == "chain"),
+        "{v}"
     );
 }

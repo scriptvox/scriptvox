@@ -47,9 +47,13 @@ provenance:
 # All tests. Snapshots never auto-update here. Tests never see the developer's real keys or installed plugins: an empty config and data folder,
 # and no provider key variables.
 test:
+    @test -x "$SCRIPTVOX_FFMPEG" || { echo "just test: no FFmpeg, so tests that render would pass without running. Run 'scriptvox setup' or set SCRIPTVOX_FFMPEG." >&2; exit 1; }
     rm -rf target/test-config target/test-data target/tmp/test-config target/tmp/test-data && mkdir -p target/test-config target/test-data
     env -u HF_TOKEN -u ELEVENLABS_API_KEY -u PEXELS_API_KEY -u PIXABAY_API_KEY -u FAL_KEY -u REPLICATE_API_TOKEN SCRIPTVOX_CONFIG="$(pwd)/target/test-config" SCRIPTVOX_DATA="$(pwd)/target/test-data" INSTA_UPDATE=no {{cargo}} test {{jobs}} ${SCRIPTVOX_FEATURES:-}
     uv run --quiet --frozen --project python pytest -q python/tests
+    python3 services/gen/test_engines.py
+    # The depth turn with a stand-in depth (no model): the seam, a thin object, the gap cap, a larger turn on gentle depth.
+    uv run --quiet --frozen --project plugins/depth python plugins/depth/check_depth.py
 
 # The full local CI. Run on a clean checkout: git stash -u && just ci
 ci: check licenses test

@@ -65,11 +65,31 @@ pub struct Scene {
     /// a card ends 0.2 s before the next starts. With no times the cards share the scene evenly. Not with `card`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cards: Option<Vec<crate::cards::Card>>,
-    /// A camera move made by scriptvox on this scene's clip or photo, the same every time: `push_in`, `pull_out`,
-    /// `pan_left` or `pan_right` (about 12 percent over the scene). Generated clips need it: their own camera words
-    /// barely move (measured on Wan 2.2 5B).
+    /// A camera move made by scriptvox on this scene's clip or photo, the same every time. Zooms: `push_in`, `pull_out`,
+    /// `slow_push`, `ken_burns`, `crash_zoom`, `crash_out`, `punch_in`, `zoom_steps`, `pull_back_reveal`, `breathe`,
+    /// `bounce_in`. Moves: `pan_left`, `pan_right`, `tilt_up`, `tilt_down`, `drift`, `crane_up`, `crane_down`,
+    /// `orbit_left`, `orbit_right`, `whip_left`, `whip_right`, `whip_up`, `whip_down`, `shake`, `handheld`. Turns:
+    /// `dutch_angle`, `roll_left`, `roll_right`, `spin_settle`. Focus: `rack_focus`, `rack_out`, `split_diopter`. Layers:
+    /// `parallax`, `float`, `dolly_zoom`, `dolly_in`; on a photo, with `scriptvox setup depth`, `parallax`, `dolly_zoom`
+    /// and `dolly_in` (a 3D push in) move 3 depth layers (else a flat split or zoom, with a note). A zoom takes a focus point, `ken_burns@0.7,0.3` (x, y as fractions). `scriptvox recipes --motion` gives one line each. Generated clips
+    /// need it: their own camera words barely move (measured on Wan 2.2 5B).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<String>,
+    /// A motion preset: a camera move, a transition into the scene and a look under one name. `documentary`, `trailer`,
+    /// `vlog`, `noir`, `dream`, `action`, `tech`, `luxury`, `news`, `horror`, `nature`, `sports`, `music_video`,
+    /// `memory`, `product`, `suspense`, `travel`, `reveal`, `impact`, `calm` (`scriptvox recipes --motion` lists what
+    /// each sets). The scene's own `camera`, `transition` and `look` win; the first scene takes no transition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<String>,
+    /// This scene's own colour look, on top of the video's `look`: `warm`, `cool`, `film`, `punchy`, `mono`, `sketch`, `lineart`, any other
+    /// name of the brief `look`, or a `.cube`
+    /// file. The grade changes in time, scene by scene. With `look_area` it covers only that part of the frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
+    /// With `look`: the part of the frame it covers, `[x, y, w, h]` as fractions of the frame (0 to 1), for example
+    /// `[0, 0, 0.5, 1]` for the left half.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look_area: Option<[f64; 4]>,
     /// A smaller picture over this scene (a speaker over slides, a detail over a wide shot). Its own sound is not used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inset: Option<Inset>,
@@ -79,6 +99,35 @@ pub struct Scene {
     /// own sound is not used. A file with no alpha is refused, as it would hide the scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay: Option<PathBuf>,
+    /// An HTML page inside the project, relative to the brief, drawn over this scene as a layer with alpha by the
+    /// opt-in browser part (`scriptvox setup browser`). Its CSS animations, Web Animations and requestAnimationFrame
+    /// follow the scene's clock from 0. It may load only files of the project, never the network. Not with `overlay`.
+    /// Also `template:<name>`, or `pack:<pack>/<file>.html` from `scriptvox packs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html: Option<PathBuf>,
+    /// With `html: "template:<name>"`: the template's data, as JSON (`docs/specs/scene-html.md`). Templates:
+    /// kinetic-title {text, mark}, counter {from, to, label, prefix, suffix, decimals, seconds}, bars {title, items:
+    /// [{label, value}], unit}, lower-third {name, role}, list-reveal {title, items, each}, progress-ring {value, label},
+    /// mask-reveal {text}, stick-figure {text, walk, pose: wave, run, jump or think}, lottie {file: a Lottie JSON of the project or `pack:<pack>/<file>.json`, fit: contain or cover,
+    /// speed, loop}, map {file: a GeoJSON of the project, title, seconds}, 3d {shape: knot, torus, box, sphere or card,
+    /// color, image (a picture of the project on the shape), spin (turns in 5 s), title}, page-zoom {image: a picture of the project, such as `capture`'s page.png, zoom: [x, y, w, h] as
+    /// fractions, label, cursor, hold, zoom_s}, typewriter {text, cps}, word-pop {text, mark, each}, slam-title {text,
+    /// sub}, split-title {top, bottom}, glitch-title {text, seconds}, marker-highlight {text, mark: index or [first,
+    /// last]}, wipe-panel {text, hold, color}, iris-reveal {x, y, seconds, color}, letterbox {ratio, title}, countdown
+    /// {from, each, label, end}, callout {x, y, text}, highlight-box {box: [x, y, w, h], label, dim}, circle-mark {x,
+    /// y, r, label}, map-pin {pins: [{x, y, label}], each}, split-screen {first, second: pictures of the project,
+    /// first_label, second_label}, ticker {label, text or items, speed}, sticker {text, x, y, angle, round}, before-after {before, after: pictures of the project, before_label,
+    /// after_label}, quote-card {text, author}, timeline {items: [{when, what}] or text, each}, chat-bubbles {messages:
+    /// [{from: "me" or a name, text}], each}, spotlight {points: [[x, y]], labels, r, each}, logo-reveal {image: a logo
+    /// of the project, title, subtitle}. Points
+    /// and boxes are fractions of the frame. Each also takes `lang` and `accent` (#rrggbb).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html_data: Option<serde_json::Value>,
+    /// A talking head for this scene, from one picture (opt-in part, `scriptvox setup presenter`): the face speaks the
+    /// scene's own words in the scene's voice, and the clip is the scene's picture. Not with `media`, `stock`,
+    /// `open_image` or `generate`; the scene needs a `script`. Slow: about 4 s of CPU a frame at 25 fps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presenter: Option<Presenter>,
     /// Another speaker for this scene: a voice id of the same engine (`scriptvox voices`), for a dialogue. The open `selfhost`
     /// voice has one speaker and refuses this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -86,6 +135,10 @@ pub struct Scene {
     /// The transition into this scene, instead of the video's `transition`. Same names. Not on the first scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transition: Option<String>,
+    /// A note for whoever edits the brief, such as what to put in this scene (`analyze --like --per-shot` writes
+    /// them). Nothing reads it while making the video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// The first of a brief's `script_file` and cutaway files that lies outside the project folder.
@@ -93,6 +146,7 @@ pub fn file_outside_project(b: &Brief) -> Option<PathBuf> {
     let root = std::path::Path::new(".").canonicalize().ok()?;
     b.script_file
         .iter()
+        .chain(b.captions_file.iter())
         .chain(b.cutaways.iter().filter_map(|c| c.file.as_ref()))
         .map(|p| p.canonicalize().unwrap_or_else(|_| lexical(&root.join(p))))
         .find(|p| !p.starts_with(&root))
@@ -133,6 +187,20 @@ pub struct Cutaway {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// A still from an image row instead of a clip: far faster.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still: Option<bool>,
+}
+
+/// Scene `presenter`: the picture that speaks (docs/specs/presenter.md).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Presenter {
+    /// A picture with one face that looks at the camera, inside the project, relative to the brief (up to 2 megapixels).
+    pub picture: PathBuf,
+    /// Whose face it is: `own` (your face), `generated` (a picture ScriptVox made in this project) or a consent file
+    /// of the person, relative to the brief (kept as its sha256 only). Required.
+    pub consent: String,
+    /// Keep the head still: only the face moves. Default false (a small head motion with the voice).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub still: Option<bool>,
 }
@@ -218,7 +286,8 @@ pub struct GenScene {
     /// A row from `scriptvox providers` (generators). Default: the cheapest row with a key that fits the aspect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Clip length to ask for. Default: the scene narration length, estimated from its words.
+    /// Clip length to ask for. Default: the scene narration length, estimated from its words. Up to 30 s above the
+    /// row's longest clip: a chain of clips, each from the last frame of the one before (needs image to video).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<f64>,
     /// A still picture from an image row instead of a clip: far faster (about 10 s against minutes), with a slow push-in
@@ -241,6 +310,10 @@ pub struct GenScene {
     /// Which of the brief's `characters` are in this scene, by name (at most 4). Default: all of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub who: Vec<String>,
+    /// Which take this scene uses (1 to the brief's `takes`). Default 1. `resume <run> --take 3=2` sets it; a take that
+    /// was made already comes back free.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take: Option<u32>,
 }
 
 /// The same person or thing in every generated scene.
@@ -257,6 +330,20 @@ pub struct Character {
     /// clips: a clip row reads words only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<PathBuf>,
+    /// A turnaround: more pictures of the same person from other angles, made by the image row from the reference
+    /// picture, and a sheet of all of them. A number 1 to 3: side, back, three quarters, in that order. A list of 1 to
+    /// 9 angle names: those angles, in your order (left and right are as seen in the picture). Every still and first
+    /// frame then gets the reference and the first 3 views, so put the angles your shots need first. A picture takes at
+    /// most 4 references in all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views: Option<Views>,
+    /// A saved persona by name (`scriptvox persona list`): its first picture is `file`, its `about` is `prompt`, and
+    /// its voice and look fill the brief's `tts`, `voice` and `look` when the brief has none. A field set here wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
+    /// Set by scriptvox when the brief loads: the persona's content hash. A change to the persona changes the plan id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -276,10 +363,10 @@ pub struct Brief {
     /// A text file with the narration, relative to the brief.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script_file: Option<PathBuf>,
-    /// en, ar, es, fr, de, pt or id (`scriptvox voices` lists them). Default: detected from the script.
+    /// en, ar, es, fr, de, pt or id (`scriptvox voices` lists them), or one of about 60 more with a local voice (`setup voice-mms --lang <code>`). Default: detected from the script.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lang: Option<String>,
-    /// TTS engine: edge, elevenlabs, kokoro, kokoro-rust, selfhost (an open voice on your own GPU service), or none: no voice, the script runs
+    /// TTS engine: edge, elevenlabs, kokoro, kokoro-rust, mms (a local voice of one more language, `setup voice-mms`), selfhost (an open voice on your own GPU service), or none: no voice, the script runs
     /// as captions at reading pace over the picture and any music. `reveal` captions suit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tts: Option<String>,
@@ -319,7 +406,9 @@ pub struct Brief {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transition: Option<String>,
     /// The colour look of the picture: `natural` (default), `warm`, `cool`, `film` (softer colour, more contrast,
-    /// a vignette), `punchy` (more contrast and colour), `mono`, or a `.cube` 3D LUT file relative to the brief (a grade
+    /// a vignette), `punchy` (more contrast and colour), `mono`, `sketch` (grey pencil strokes on light paper), `lineart`
+    /// (dark lines on white), `teal_orange`, `bleach`, `noir`, `sepia`, `faded`, `neon`, `golden`, `day_for_night`, `muted`,
+    /// `high_key`, `low_key`, `duotone` (`scriptvox recipes --motion` gives one line each), or a `.cube` 3D LUT file relative to the brief (a grade
     /// from your colourist). Captions and cards keep their colours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<String>,
@@ -394,6 +483,16 @@ pub struct Brief {
     /// stays clear of the captions. Needs sound: a voice, a narration or music.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform: Option<bool>,
+    /// `true`: motion blur on the picture. Each frame is blended with the one before and after it (1, 2, 1), so a
+    /// moving shot, a camera move or a fast pan smears as a camera would show it. A still picture does not change.
+    /// Captions, cards and `html` layers stay sharp: they go on after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion_blur: Option<bool>,
+    /// How the music makes room for the voice: `full` (default: the whole bed goes about 9 dB down while the voice
+    /// speaks) or `band` (only the middle of the music, 300 Hz to 4 kHz where speech lives, goes down; its bass and
+    /// shine stay).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duck: Option<String>,
     /// A look added to the end of every `generate` prompt, so the clips of a video or a series look alike. For example
     /// "ink illustration, muted colours, soft morning light". Name the result, not the making.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -402,6 +501,26 @@ pub struct Brief {
     /// (`takes_seed` in `scriptvox providers`, today the local image row). The plan says when a row does not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
+    /// How `make` picks a video row for a `generate` scene with no `model`: `price` (default, the cheapest), `speed` (the
+    /// shortest measured time, `takes_s`) or `quality` (the most clip checks passed on this machine). The plan's
+    /// `picked:` text shows the score parts; `scriptvox providers --kind video --rank --prefer <x>` lists them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefer: Option<String>,
+    /// Takes (2 to 4): each generated scene is made that many times, a contact sheet shows them side by side, and
+    /// `resume <run> --take <scene>=<take>` picks another at no cost. Each take costs as much as the scene. Scenes that
+    /// start from a picture or a character have one take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<u32>,
+    /// Generated clip jobs on network rows that `make` keeps going at once: 1 to 32, default 4 (or one per server of a
+    /// row with more `bases`). Set it to the servers and their `WORKERS` you have: more only waits in their queue. The
+    /// spend cap and the plan approval hold as before; the plan and the result give the count (`generate_at_once`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallel: Option<u32>,
+    /// With `takes`: a vision service (`SCRIPTVOX_VISION_URL`; under `--local-only` one on this machine) scores each
+    /// take of a scene against its prompt and words (0 to 10, one reason), and the video uses the best. Scores and
+    /// reasons go into `takes.json`. A scene with its own `take` (`resume --take`) is not judged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge_takes: Option<bool>,
     /// The brand's font for captions, cards and the hook: a TTF or OTF file inside the project, relative to the brief.
     /// It must hold every letter of the script. You answer for its licence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -411,10 +530,25 @@ pub struct Brief {
     /// no `duration`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub narration: Option<PathBuf>,
+    /// A voice sample to clone (wav or mp3 inside the project), with `tts: selfhost`: the open voice on your own GPU
+    /// service speaks the script in that voice. It needs a consent record first (`scriptvox voices add --sample f
+    /// --own`, or `--consent <proof>` for another person). The result says the voice is an AI clone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_sample: Option<PathBuf>,
+    /// Caption cues to burn instead of the ones made from the voice, inside the project: the cue file `scriptvox captions
+    /// <run>` writes (JSON with each word's time), or an SRT (its words share each cue's time). One cue is one caption
+    /// page. A cue file made for other spoken words is not used: the captions then follow the voice, with a warning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captions_file: Option<PathBuf>,
     /// Where captions sit: `bottom` (default), `middle` (lower middle, a common short-form place) or `top`. `middle` and
     /// `top` need a video with no `hook` and no scene `card`, which use that space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption_at: Option<String>,
+    /// The case of the caption words: `upper` (all capitals), `lower`, or `mixed` (default: as the script is written).
+    /// Only the captions change; the cards, the hook and the words file keep the script's case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = ["upper", "lower", "mixed", null]))]
+    pub caption_case: Option<String>,
     /// How big the captions are: `small` (four fifths), `normal` (default), `large` (five quarters), or a percent of
     /// normal from `"50%"` to `"200%"`, for example `"115%"`. The lines are measured again at the new size, so they
     /// still fit the frame. The hook, the cards and `captions_second` keep their size.
@@ -437,6 +571,12 @@ pub struct Brief {
     /// The colours of the cards, the hook and the end card: `dark` (default, light text on dark boxes) or `paper` for a light `background`: dark text, light boxes, thin rules, and the `accent` for headers, marks and numbers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_style: Option<String>,
+    /// `true`: a stick-figure video from the script. Each scene with words and no `html` or `overlay` of its own gets
+    /// `html: "template:stick-figure"` (needs `scriptvox setup browser`), and its action words pick the pose: `run`
+    /// (ran, rush, fast ...), `jump` (happy, won, hooray ...), `think` (idea, why, remember ...), else `wave`. A `script`
+    /// with no `scenes` is cut into one scene a sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stick_figure: Option<bool>,
     /// `true`: the video is meant to play in a loop. It only asks for the gate `loop_seam`, which compares the last
     /// frame with the first and warns when the jump shows. It changes nothing in the video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -460,7 +600,8 @@ pub struct Brief {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub captions_second: Vec<String>,
     /// The same person or thing in every generated scene: each still and first frame starts from one reference
-    /// picture, and a clip with no first frame gets one. Name them in the scene prompts as "the same woman".
+    /// picture, and a clip with no first frame gets one. Name them in the scene prompts as "the same woman". Where they
+    /// must be recognised, ask for the face toward the camera (a medium shot): reading or looking down hides the face.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character: Option<Character>,
     /// Two or more people in one story, each with a `name`. A scene names who is in it with `generate.who`.
@@ -490,10 +631,130 @@ pub struct Brief {
     /// `true`: a card "Sources" on the last scene with the names of the publishers of `sources` (each `publisher`, else `title`, else the host of `url`), in English or Arabic. Needs `scenes` and `sources`. Default: no card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sources_card: Option<bool>,
-    /// A brand file (JSON, path relative to the brief) with the look of a series: lang, tts, voice, aspect, size, fps,
-    /// captions, caption_at, caption_size, caption_outline, caption_box, font, style, background, music_level, transition, look, sfx, music, music_prompt, logo, accent, outro, card_style. A field in the brief wins.
+    /// A brand kit (a JSON file inside the project, path relative to the brief) with the look of a series: lang, tts, voice, aspect, size, fps,
+    /// captions, caption_at, caption_size, caption_outline, caption_box, font, style, background, music_level, transition, look, sfx, music, music_prompt, logo, accent, outro, card_style, say. A field in the brief wins. Its logo, font, .cube look and music file are relative to the kit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brand: Option<PathBuf>,
+}
+
+/// A character's `views`: a number (the first 1 to 3 of side, back, three quarters) or a list of named angles.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(untagged)]
+pub enum Views {
+    Count(u8),
+    Angles(Vec<Angle>),
+}
+
+/// One angle of a character's turnaround. Left and right are as seen in the picture: `profile_left` faces the left
+/// edge of the picture.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Angle {
+    Front,
+    ThreeQuartersLeft,
+    ThreeQuartersRight,
+    ProfileLeft,
+    ProfileRight,
+    Back,
+    FromAbove,
+    FromBelow,
+    CloseUp,
+}
+
+impl Angle {
+    /// The words the image row gets for this angle: the angle first (a 4 step model with a reference copies the
+    /// reference when the angle comes last, real run 3 Dec 2026), then the framing.
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Angle::Front => ("Front view: the character faces the camera straight on, both sides of its body equally visible", "Full body, standing"),
+            Angle::ThreeQuartersLeft => ("Three quarters view from a front corner: the character is turned 45 degrees toward the left edge of the picture. Its front and its side are both visible, at an angle, and its head is turned the same way", "Full body, standing"),
+            Angle::ThreeQuartersRight => ("Three quarters view from a front corner: the character is turned 45 degrees toward the right edge of the picture. Its front and its side are both visible, at an angle, and its head is turned the same way", "Full body, standing"),
+            Angle::ProfileLeft => ("Strict side view in profile: the character faces the left edge of the picture, we see only one side of its body and head", "Full body, standing"),
+            Angle::ProfileRight => ("Strict side view in profile: the character faces the right edge of the picture, we see only one side of its body and head", "Full body, standing"),
+            Angle::Back => ("Rear view, the camera is behind the character: we see its back and the back of its head, its face and eyes are hidden, its left and right sides are swapped compared with the reference picture", "Full body, standing"),
+            Angle::FromAbove => ("High angle view, the camera is above the character and looks down on it: we see the top of its head and shoulders, and its body gets smaller toward the feet", "Full body"),
+            Angle::FromBelow => ("Worm's-eye view: the camera lies on the floor close to the character's feet and points steeply up at it. Its feet are large at the bottom of the picture, we see the underside of its body and of its head, and its head is small at the top", "Full body"),
+            Angle::CloseUp => ("Close-up: only the head and shoulders of the character fill the picture, facing the camera", "Head and shoulders"),
+        }
+    }
+}
+
+impl Views {
+    /// The names of the angles to make, in order, for the plan.
+    pub fn names(&self) -> Vec<String> {
+        match self {
+            Views::Count(n) => ["side", "back", "three quarters"]
+                .iter()
+                .take(usize::from(*n))
+                .map(|n| n.to_string())
+                .collect(),
+            Views::Angles(l) => l
+                .iter()
+                .map(|a| {
+                    serde_json::to_value(a)
+                        .unwrap_or_default()
+                        .as_str()
+                        .unwrap_or("")
+                        .replace('_', " ")
+                })
+                .collect(),
+        }
+    }
+
+    /// The prompt of view `k` of a character described by `who`. A number keeps the words of 2 Dec 2026, so pictures
+    /// already made stay in the store.
+    pub fn prompt(&self, k: usize, who: &str) -> String {
+        const OLD: [&str; 3] = [
+            "side view, in profile",
+            "back view, seen from behind",
+            "three quarters view",
+        ];
+        match self {
+            Views::Count(_) => format!(
+                "{who}, the same person as in the reference picture, same face, hair and clothes, {}, full body, standing, plain grey background",
+                OLD[k]
+            ),
+            Views::Angles(l) => {
+                let (angle, framing) = l[k].words();
+                let how = if l[k] == Angle::FromBelow {
+                    "seen from below"
+                } else {
+                    "turned"
+                };
+                format!("{angle}. The same character as in the reference picture, {how}: {who}. {framing}, plain grey background")
+            }
+        }
+    }
+
+    /// The view of the list that view `k` gets as its reference, in place of the character's picture. `back` takes a
+    /// profile: from the front picture the local 4 step row gave the front pose back (real run 3 Dec 2026), from the
+    /// profile it turned (4 Dec). With the front and the profile together it still gave the front pose back. None
+    /// when the list has no profile.
+    pub fn parent(&self, k: usize) -> Option<usize> {
+        let Views::Angles(l) = self else { return None };
+        if l[k] != Angle::Back {
+            return None;
+        }
+        [Angle::ProfileLeft, Angle::ProfileRight]
+            .iter()
+            .find_map(|p| l.iter().position(|a| a == p))
+    }
+
+    /// The order to make the views in: a view before the views that take it as a reference.
+    pub fn order(&self) -> Vec<usize> {
+        let n = self.names().len();
+        let (first, then): (Vec<usize>, Vec<usize>) =
+            (0..n).partition(|&k| self.parent(k).is_none());
+        first.into_iter().chain(then).collect()
+    }
+
+    /// The text that goes in the scene keys. A number: as before.
+    pub fn key(&self) -> String {
+        match self {
+            Views::Count(n) => n.to_string(),
+            Views::Angles(l) => serde_json::to_string(l).unwrap_or_default(),
+        }
+    }
 }
 
 /// The schema of a time that is seconds as a number, or text (`"12.5"`, `"0:12"`). The brief keeps it as text.
@@ -638,7 +899,16 @@ fn did_you_mean(msg: &str) -> Option<String> {
 
 /// The fix line for a brief that did not load.
 pub fn load_fix(err: &str, path: &Path) -> String {
-    if err.starts_with("cannot read") {
+    if err.starts_with("brand ") && err.ends_with("outside this project folder") {
+        "Move the brand file into the project folder and name it relative to the brief.".into()
+    } else if err == crate::persona::OFF_MSG {
+        crate::persona::OFF_FIX.into()
+    } else if err.starts_with("persona ") {
+        "Run `scriptvox persona list` for the saved names, or `scriptvox persona add <name> --picture <file>`.".into()
+    } else if err.contains("is not a brand field") {
+        "Drop that field from the brand file: it holds only the fields it lists. Put one video's own fields in the brief."
+            .into()
+    } else if err.starts_with("cannot read") {
         format!(
             "Check the path: {} does not exist or cannot be read.",
             std::path::absolute(path)
@@ -675,13 +945,28 @@ pub fn script_text(file: Option<&Path>, b: &Brief) -> Result<Option<String>, Str
     })
 }
 
+/// This process's `--brief-base`: `serve` keeps a brief from a request outside the project, and its paths stay
+/// relative to the project.
+static BASE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+pub fn set_base(b: Option<std::path::PathBuf>) {
+    if let Some(b) = b {
+        let _ = BASE.set(b);
+    }
+}
+
 impl Brief {
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let base = path.parent().unwrap_or(Path::new("."));
+        let base = BASE
+            .get()
+            .map(|b| b.as_path())
+            .unwrap_or(path.parent().unwrap_or(Path::new(".")));
         let mut v: serde_json::Value = serde_json::from_str(&text)
             .map_err(|e| format!("{} is not a valid brief: {e}", path.display()))?;
+        // Before the brand kit: the brief wins over the persona, and the persona over the kit.
+        crate::persona::merge(&mut v)?;
         if let Some(bp) = v
             .get("brand")
             .and_then(|x| x.as_str())
@@ -698,6 +983,8 @@ impl Brief {
         })?;
         // Before the checks of the cards: the Sources card is a card as the others.
         crate::sources_card::apply(&mut b)?;
+        crate::stick::apply(&mut b)?;
+        crate::motion::apply(&mut b)?;
         // Paths in a brief are relative to the brief.
         b.script_file = b.script_file.map(|p| base.join(p));
         b.media = b.media.map(|p| base.join(p));
@@ -706,6 +993,7 @@ impl Brief {
             c.file = c.file.take().map(|p| base.join(p));
         }
         b.narration = b.narration.map(|p| base.join(p));
+        b.captions_file = b.captions_file.map(|p| base.join(p));
         if let Some(o) = &b.outro {
             if !(1.0..=6.0).contains(&o.seconds.unwrap_or(2.5)) {
                 return Err("outro seconds is 1 to 6".into());
@@ -746,6 +1034,12 @@ impl Brief {
             None | Some("bottom" | "middle" | "top")
         ) {
             return Err("caption_at is bottom, middle or top".into());
+        }
+        if !matches!(
+            b.caption_case.as_deref(),
+            None | Some("upper" | "lower" | "mixed")
+        ) {
+            return Err("caption_case is upper, lower or mixed".into());
         }
         crate::captions::size_scale(b.caption_size.as_deref())?;
         if let Some(e) = crate::card_style::problem(
@@ -793,6 +1087,17 @@ impl Brief {
             if let Some(f) = c.file.as_ref().filter(|f| !f.is_file()) {
                 return Err(format!("character {} does not exist", f.display()));
             }
+            match &c.views {
+                Some(Views::Count(v)) if !(1..=3).contains(v) => {
+                    return Err("a character's `views` is 1 to 3 (side, back, three quarters), or a list of angle names".into());
+                }
+                Some(Views::Angles(l))
+                    if l.is_empty() || (1..l.len()).any(|i| l[..i].contains(&l[i])) =>
+                {
+                    return Err("a character's `views` list names 1 to 9 angles, each once".into());
+                }
+                _ => {}
+            }
         }
         let names: Vec<&str> = b
             .characters
@@ -831,6 +1136,18 @@ impl Brief {
                         ));
                     }
                     s.overlay = Some(o);
+                }
+                if let Some(pr) = s.presenter.as_mut() {
+                    pr.picture = base.join(&pr.picture);
+                    if !pr.picture.is_file() {
+                        return Err(format!(
+                            "presenter picture {} does not exist",
+                            pr.picture.display()
+                        ));
+                    }
+                    if !matches!(pr.consent.as_str(), "own" | "generated") {
+                        pr.consent = base.join(&pr.consent).to_string_lossy().into_owned();
+                    }
                 }
                 if let Some(i) = s.inset.as_mut() {
                     i.file = base.join(&i.file);
@@ -966,6 +1283,17 @@ pub const BRAND_KEYS: [&str; 25] = [
 /// Fill the brief's missing fields from the brand file; a field the brief sets wins. A logo path in the brand file is
 /// relative to the brand file.
 fn merge_brand(v: &mut serde_json::Value, path: &Path) -> Result<(), String> {
+    // Checked before the file is read: a kit is part of the project, as the files a brief names.
+    let root = Path::new(".").canonicalize().map_err(|e| e.to_string())?;
+    let real = path
+        .canonicalize()
+        .unwrap_or_else(|_| lexical(&root.join(path)));
+    if !real.starts_with(&root) {
+        return Err(format!(
+            "brand {} is outside this project folder",
+            path.display()
+        ));
+    }
     let text =
         std::fs::read_to_string(path).map_err(|e| format!("brand {}: {e}", path.display()))?;
     let mut brand: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&text)
@@ -985,6 +1313,17 @@ fn merge_brand(v: &mut serde_json::Value, path: &Path) -> Result<(), String> {
             let dir = path.parent().unwrap_or(Path::new("."));
             let full = std::path::absolute(dir.join(&f)).unwrap_or(dir.join(&f));
             brand.insert(key.into(), full.display().to_string().into());
+        }
+    }
+    // A music file next to the kit. A built-in bed, a library name or an address names no file there and stays.
+    if let Some(m) = brand.get_mut("music") {
+        let dir = path.parent().unwrap_or(Path::new("."));
+        if let Some(full) = m.as_str().map(|s| dir.join(s)).filter(|f| f.is_file()) {
+            *m = std::path::absolute(&full)
+                .unwrap_or(full)
+                .display()
+                .to_string()
+                .into();
         }
     }
     if let Some(f) = brand.get_mut("logo").and_then(|l| l.get_mut("file")) {
@@ -1037,6 +1376,44 @@ pub fn plain_markdown(md: &str) -> String {
 #[cfg(test)]
 mod tests {
 
+    /// `views: 2` keeps the words of 2 Dec 2026 (so its store keys hold); a named angle puts the angle first.
+    #[test]
+    fn view_prompts_keep_old_words_and_put_named_angles_first() {
+        use super::{Angle, Views};
+        assert_eq!(
+            Views::Count(2).prompt(1, "a woman"),
+            "a woman, the same person as in the reference picture, same face, hair and clothes, back view, seen from behind, full body, standing, plain grey background"
+        );
+        let named = Views::Angles(vec![Angle::ProfileLeft, Angle::CloseUp]);
+        assert_eq!(named.names(), ["profile left", "close up"]);
+        assert!(named
+            .prompt(0, "a robot")
+            .starts_with("Strict side view in profile"));
+        assert!(!named.prompt(1, "a robot").contains("Full body"));
+    }
+
+    /// Back takes the left profile (else the right one), made first; with no profile in the list, the reference.
+    #[test]
+    fn back_comes_after_its_profile() {
+        use super::{Angle, Views};
+        let l = Views::Angles(vec![
+            Angle::Back,
+            Angle::ThreeQuartersLeft,
+            Angle::ProfileRight,
+            Angle::ProfileLeft,
+        ]);
+        assert_eq!(l.parent(0), Some(3));
+        assert_eq!(l.parent(1), None);
+        assert_eq!(l.order(), [1, 2, 3, 0]);
+        let r = Views::Angles(vec![Angle::Back, Angle::ProfileRight]);
+        assert_eq!(r.parent(0), Some(1));
+        assert_eq!(Views::Angles(vec![Angle::Back]).parent(0), None);
+        assert_eq!(Views::Count(3).order(), [0, 1, 2]);
+        assert!(Views::Angles(vec![Angle::FromBelow])
+            .prompt(0, "a robot")
+            .contains("seen from below: a robot"));
+    }
+
     #[test]
     fn markdown_marks_are_not_read_aloud() {
         assert_eq!(
@@ -1080,12 +1457,15 @@ mod tests {
 
     #[test]
     fn a_brand_file_fills_missing_fields_and_the_brief_wins() {
-        let d = std::env::temp_dir().join(format!("rvx-brand-{}", std::process::id()));
+        // Inside the project (the working folder): a kit outside it is refused.
+        let tmp = tempfile::tempdir_in(".").unwrap();
+        let d = tmp.path();
         std::fs::create_dir_all(d.join("kit")).unwrap();
         std::fs::write(d.join("kit/logo.png"), b"png").unwrap();
+        std::fs::write(d.join("kit/song.mp3"), b"mp3").unwrap();
         std::fs::write(
             d.join("kit/brand.json"),
-            r##"{"accent": "#FFD040", "look": "warm", "aspect": "4:5", "logo": {"file": "logo.png"}}"##,
+            r##"{"accent": "#FFD040", "look": "warm", "aspect": "4:5", "logo": {"file": "logo.png"}, "music": "song.mp3"}"##,
         )
         .unwrap();
         let p = d.join("b.json");
@@ -1102,8 +1482,19 @@ mod tests {
             b.logo.unwrap().file.ends_with("kit/logo.png"),
             "logo path is relative to the brand file"
         );
+        assert!(
+            b.music.unwrap().ends_with("kit/song.mp3"),
+            "music next to the kit"
+        );
         std::fs::write(d.join("kit/brand.json"), r#"{"script": "no"}"#).unwrap();
         assert!(Brief::load(&p).unwrap_err().contains("not a brand field"));
+        let far = tempfile::tempdir().unwrap();
+        std::fs::write(far.path().join("brand.json"), "{}").unwrap();
+        let brief = serde_json::json!({"script": "Hi.", "brand": far.path().join("brand.json")});
+        std::fs::write(&p, brief.to_string()).unwrap();
+        let e = Brief::load(&p).unwrap_err();
+        assert!(e.contains("outside this project folder"), "{e}");
+        assert!(load_fix(&e, &p).contains("Move the brand file"));
     }
 
     #[test]

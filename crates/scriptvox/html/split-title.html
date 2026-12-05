@@ -1,0 +1,12 @@
+.c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.6vmin;padding:0 6vw;text-align:center;overflow:hidden}
+.a,.b{font-weight:900;font-size:10vmin;line-height:1.05}.b{color:var(--accent)}
+.r{height:1vmin;background:#fff;border-radius:.5vmin;width:0}
+</style></head><body><div class="c sh"><div class="a" id="a"></div><div class="r" id="r"></div><div class="b" id="b"></div></div><script>
+/*BOOT*/
+document.getElementById("a").textContent = D.top || ""; document.getElementById("b").textContent = D.bottom || "";
+const dir = RTL ? -1 : 1;
+onFrame((t) => { const k = ease(t / 0.6);
+  document.getElementById("a").style.transform = `translateX(${-dir * (1 - k) * 110}vw)`;
+  document.getElementById("b").style.transform = `translateX(${dir * (1 - k) * 110}vw)`;
+  document.getElementById("r").style.width = `${ease((t - 0.45) / 0.5) * 60}vw`; });
+</script></body></html>

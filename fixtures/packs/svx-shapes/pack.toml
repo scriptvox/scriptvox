@@ -1,0 +1,5 @@
+name = "svx-shapes"
+licence = "CC0-1.0"
+source = "fixtures/packs/svx-shapes in the ScriptVox repository (made by hand for the packs test and real run, 3 Dec 2026)"
+author = "ScriptVox contributors, CC0 by its maker"
+files = ["badge.html", "tile.json"]

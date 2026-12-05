@@ -430,12 +430,12 @@ fn interrupted_download_resumes_with_range() {
     let (base, log) = server(body.clone(), 200);
     let d = tempfile::tempdir().unwrap();
     let url = format!("{base}/files/r.mp4");
+    let dest = d.path().join("r.mp4");
     std::fs::write(
-        d.path().join(scriptvox::http_rows::part_name(&url)),
+        d.path().join(scriptvox::http_rows::part_for(&url, &dest)),
         &body[..1000],
     )
     .unwrap();
-    let dest = d.path().join("r.mp4");
     scriptvox::http_rows::download(&url, d.path(), &dest, None).unwrap();
     assert_eq!(std::fs::read(&dest).unwrap(), body);
     assert_eq!(log.lock().unwrap().ranges, ["bytes=1000-"]);

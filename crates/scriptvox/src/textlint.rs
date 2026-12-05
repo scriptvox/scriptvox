@@ -34,6 +34,8 @@ fn uncovered(text: &str) -> Vec<char> {
             !c.is_whitespace()
                 && !c.is_control()
                 && !matches!(*c, '\u{200C}' | '\u{200D}' | '\u{200E}' | '\u{200F}')
+                // The scripts of `template::SCRIPT_FONTS` have a pinned font, fetched before the render.
+                && crate::template::script_pin(*c, "").is_none()
         })
         .filter(|c| {
             !fonts.iter().any(|f| {
@@ -61,7 +63,7 @@ pub fn check(text: &str) -> Vec<Finding> {
         out.push(Finding {
             code: "SVX_FONT_COVERAGE",
             detail: format!("{} characters have no glyph in the caption fonts: {}", missing.len(), shown.trim()),
-            fix: "Remove or replace them (emoji and scripts other than Latin and Arabic are not supported in v0.1 captions).".into(),
+            fix: "Remove or replace them (emoji have no font; the scripts with one are Latin, Greek, Cyrillic, Arabic, Hebrew, Chinese, Japanese, Korean, Devanagari, Bengali, Gujarati, Tamil, Telugu, Kannada, Malayalam, Sinhala, Ethiopic and Georgian).".into(),
         });
     }
     // Letter-by-letter Arabic: 3 or more single Arabic letters in a row cannot join.

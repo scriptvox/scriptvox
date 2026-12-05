@@ -113,7 +113,8 @@ pub fn parse(specs: &[String]) -> Result<Vec<Cue>, (String, String)> {
 /// The peak of a sound in dBFS (FFmpeg `volumedetect`), as the mix gets it: a mono source comes out 3 dB lower in
 /// stereo (seen 13 Nov 2026: the pop peaked 3 dB under its number). `input`: the FFmpeg input arguments.
 fn peak_db(ff: &Ffmpeg, input: &[String]) -> Option<f64> {
-    let o = std::process::Command::new(&ff.ffmpeg)
+    let o = ff
+        .command()
         .args(["-hide_banner", "-nostdin", "-nostats"])
         .args(input)
         .args([

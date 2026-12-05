@@ -23,14 +23,14 @@ pub fn render() -> String {
     push(&mut s, "name: scriptvox");
     push(
         &mut s,
-        "description: Make narrated, captioned short videos (MP4) from a script with the scriptvox CLI, in English, Arabic, Spanish, French, German, Portuguese or Indonesian, from your own clips, stock footage or a built-in background. Use when the user asks for a video, a short, a reel, a voice-over video or captions. Do not use for video editing of an existing timeline.",
+        "description: Agent first. You make and edit the whole video with the scriptvox CLI or its MCP tools, JSON in and out; the person only says what they need. Narrated, captioned short videos (MP4) in English, Arabic, Spanish, French, German, Portuguese, Indonesian and about 60 more languages with a local voice, from your own clips, stock footage, a saved persona or a built-in background. Use when the user asks for a video, a short, a reel, a voice-over video, captions, or a change to a video scriptvox made.",
     );
     push(&mut s, "---");
     push(&mut s, &stamp());
     push(&mut s, "");
     push(&mut s, "# scriptvox");
     push(&mut s, "");
-    push(&mut s, "You write the script. scriptvox makes the video. Every command prints one JSON envelope with `--json`. Read `status`, `error.fix`, `needs_input` and `next`.");
+    push(&mut s, "Agent first: you write the script, and you make and edit the whole video through these commands; the person only says what they need and approves a price. Every command prints one JSON envelope with `--json`. Read `status`, `error.fix`, `needs_input` and `next`.");
     push(&mut s, "");
     push(&mut s, "## Steps");
     push(&mut s, "");
@@ -71,6 +71,8 @@ pub fn render() -> String {
     push(&mut s, "");
     push(&mut s, "Scene cards: a scene can carry a `card` (motion text over it): `title`, `stat`, `lower_third`, `list`, `bars`, `line`, `formula`, `code`, `diff`, `terminal`, `plot`, `quote`, `compare`, `donut`, `timeline`, `table`, `number_line`, `diagram`, `steps`, `progress` or `gauge`, for example `{\"script\": \"...\", \"card\": {\"kind\": \"list\", \"items\": [\"Shade\", \"Cool air\"]}}`. Or `cards`, 1 to 4 cards that show one after the other in the scene, each with `on` (a spoken word) or `at` (seconds from the scene's start) and `hold`. The fields of each kind: `scriptvox schema brief`, or the scriptvox-brief skill.");
     push(&mut s, "Pause tags: `[pause 1.5]`, `(silence: 800ms)`, Arabic `[توقف ١٫٥ ثانية]`. Arabic scripts get Arabic voices and correct right-to-left captions. Spanish, French, German, Portuguese and Indonesian scripts get their own voices (`lang` es, fr, de, pt, id).");
+    push(&mut s, "More languages: `scriptvox voices --lang <code>`; a row with `ready: false` names its `setup` (for example `scriptvox setup voice-mms --lang yo`, after the person's yes on the size).");
+    push(&mut s, "Agent tools: `persona add` (one person in many videos), `rank duel` and `rank pick` (which voice is best), `upscale` (a picture 4x), `depth` (layers for a 3D `parallax`, `dolly_zoom` or `dolly_in` shot), `recipes --motion` (every camera move, transition and look with its brief field), `timeline` and `captions` (edit a made video), `export --timeline capcut` (a CapCut draft), `browse` (a public page as JSON), `plugin` (a plugin the person installed).");
     push(&mut s, "");
     push(&mut s, "## Commands");
     push(&mut s, "");

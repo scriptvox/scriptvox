@@ -10,7 +10,7 @@ pub const GPL: &str = include_str!("../../../LICENSES/GPL-3.0-or-later.txt");
 const PYTHON: &str = include_str!("../../../licenses/python-packages.tsv");
 
 /// Components that are not crates: what they are, their licence, and how they arrive.
-pub const COMPONENTS: [(&str, &str, &str); 11] = [
+pub const COMPONENTS: [(&str, &str, &str); 16] = [
     (
         "Rust voice code (crate scriptvox-kokoro)",
         "Apache-2.0",
@@ -50,6 +50,31 @@ pub const COMPONENTS: [(&str, &str, &str); 11] = [
         "FLUX.2 klein 4B, Qwen3 4B",
         "Apache-2.0",
         "model files downloaded by `setup image-local`, never bundled",
+    ),
+    (
+        "Meta MMS-TTS weights (facebook/mms-tts-*)",
+        "CC-BY-NC-4.0",
+        "model files by Meta, one language at a time, downloaded by `setup voice-mms --lang`, never bundled",
+    ),
+    (
+        "GFPGAN 1.4 weights (TencentARC/GFPGAN), FaceFusion's ONNX export",
+        "Apache-2.0",
+        "model file downloaded by `setup face-restore`, never bundled; the repository lists StyleGAN2 code under the NVIDIA licence and DFDNet code under CC BY-NC-SA 4.0",
+    ),
+    (
+        "Real-ESRGAN x4plus weights (xinntao/Real-ESRGAN)",
+        "BSD-3-Clause",
+        "model file downloaded by `setup upscale-image`, never bundled",
+    ),
+    (
+        "SadTalker code (OpenTalker/SadTalker) and weights (vinthony/SadTalker-V002rc)",
+        "Apache-2.0 (code), MIT (weights, Hugging Face card)",
+        "downloaded by `setup presenter`, never bundled; the code runs unchanged in its own process",
+    ),
+    (
+        "facexlib face finder and landmark weights (Pytorch_Retinaface, AdaptiveWingLoss)",
+        "MIT, Apache-2.0",
+        "model files downloaded by `setup presenter`, never bundled",
     ),
     (
         "FFmpeg (BtbN build)",
@@ -111,6 +136,14 @@ mod tests {
             ("worker", include_str!("../../../python/uv.lock")),
             ("kokoro", include_str!("../../../plugins/kokoro/uv.lock")),
             ("whisper", include_str!("../../../plugins/whisper/uv.lock")),
+            ("faces", include_str!("../../../plugins/faces/uv.lock")),
+            ("mms", include_str!("../../../plugins/mms/uv.lock")),
+            ("upscale", include_str!("../../../plugins/upscale/uv.lock")),
+            ("depth", include_str!("../../../plugins/depth/uv.lock")),
+            (
+                "presenter",
+                include_str!("../../../plugins/presenter/uv.lock"),
+            ),
         ] {
             let doc: toml::Table = toml::from_str(lock).unwrap();
             for p in doc["package"].as_array().unwrap() {

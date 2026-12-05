@@ -1975,3 +1975,791 @@ fn write_asks_one_more_time_for_a_number_and_a_card_and_never_passes_in_silence(
     let p = plan_of_write(&h, &["--duration", "30"]);
     assert_eq!(p["plan"]["calls_at_most"], 3, "{p}");
 }
+
+/// `lyrics --about`: the style file goes to the model, an answer that misses the song plan is asked again with what it
+/// missed, and the good answer is written as [verse] text and JSON (`docs/specs/lyrics.md`).
+#[test]
+fn lyrics_asks_again_with_the_missed_rules_and_writes_the_song() {
+    let sec = |tag: &str, lines: &[&str]| json!({"tag": tag, "lines": lines.iter().map(|l| json!({"text": l})).collect::<Vec<_>>()});
+    let verse = ["my heart is far from home", "the night is long alone"];
+    let chorus = ["come back to me", "the road is long and slow"];
+    let short = json!({"title": "t", "sections": [sec("verse", &verse), sec("pre-chorus", &verse), sec("chorus", &chorus), sec("verse", &verse), sec("chorus", &chorus)]});
+    let good = json!({"title": "t", "sections": [sec("verse", &verse), sec("pre-chorus", &verse), sec("chorus", &chorus),
+        sec("verse", &verse), sec("pre-chorus", &verse), sec("chorus", &chorus), sec("bridge", &verse), sec("chorus", &chorus)]});
+    let (one, log) = site_one(vec![short.to_string(), good.to_string()]);
+    let (two, _) = site_two();
+    let h = Home::new(&one, &two);
+    h.text_row(&one, &[]);
+    std::fs::write(
+        h.path().join("style.txt"),
+        "- Use the words of the old harbour songs.",
+    )
+    .unwrap();
+    let (code, v) = h.run(&[
+        "lyrics",
+        "--about",
+        "the sea",
+        "--lang",
+        "en",
+        "--style",
+        "style.txt",
+        "--out",
+        "song.txt",
+    ]);
+    assert_eq!(code, 0, "{v}");
+    let posts: Vec<String> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.method == "POST")
+        .map(|r| r.body.clone())
+        .collect();
+    assert_eq!(
+        posts.len(),
+        2,
+        "one more call after the answer that missed the plan"
+    );
+    assert!(
+        posts[0].contains("old harbour songs") && posts[0].contains("Language: en"),
+        "{}",
+        posts[0]
+    );
+    assert!(
+        posts[1].contains("missed these rules") && posts[1].contains("2 choruses"),
+        "{}",
+        posts[1]
+    );
+    assert_eq!(v["rules"]["pass"], true, "{v}");
+    let text = std::fs::read_to_string(h.path().join("song.txt")).unwrap();
+    assert_eq!(text.matches("[chorus]").count(), 3, "{text}");
+    assert_eq!(h.json("song.json")["sections"].as_array().unwrap().len(), 8);
+}
+
+/// `translate` keeps the times and the count, asks one more time for a part with another count, keeps a term, and
+/// never writes over a file (`docs/specs/translate.md`).
+#[test]
+fn translate_keeps_the_times_and_asks_again_for_a_wrong_count() {
+    let (one, log) = site_one(vec![
+        r#"{"lines": ["مرحبا"]}"#.into(),
+        r#"{"lines": ["مرحبا بكم", "وداعا من ACME"]}"#.into(),
+        r#"{"lines": ["أهلا", "مع السلامة من ACME"]}"#.into(),
+    ]);
+    let (two, _) = site_two();
+    let h = Home::new(&one, &two);
+    h.text_row(&one, &[]);
+    let sheet = json!({"lines": [{"start": 0.5, "end": 1.5, "text": "Welcome"}, {"start": 2.0, "end": 3.0, "text": "Goodbye from ACME"}]});
+    std::fs::write(h.path().join("talk.json"), sheet.to_string()).unwrap();
+    std::fs::write(h.path().join("terms.json"), r#"{"terms": ["ACME"]}"#).unwrap();
+    let (code, v) = h.run(&[
+        "translate",
+        "talk.json",
+        "--to",
+        "ar",
+        "--terms",
+        "terms.json",
+    ]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(
+        count(&log, |r| r.method == "POST"),
+        2,
+        "one more call after the short answer"
+    );
+    let w = h.json("talk.ar.json");
+    assert_eq!(w["lines"][0]["text"], "مرحبا بكم");
+    assert_eq!(w["lines"][1]["start"], 2.0);
+    assert!(v["findings"].as_array().is_none_or(|f| f.is_empty()), "{v}");
+    let (code, v) = h.run(&["translate", "talk.json", "--to", "ar"]);
+    assert_eq!(code, 2, "never writes over: {v}");
+    assert_eq!(count(&log, |r| r.method == "POST"), 2);
+    // An SRT: each cue keeps its number and time line (the third answer of the fake model).
+    std::fs::write(
+        h.path().join("talk.srt"),
+        "1\n00:00:00,500 --> 00:00:01,500\nWelcome\n\n2\n00:00:02,000 --> 00:00:03,000\nGoodbye from ACME\n",
+    )
+    .unwrap();
+    let (code, v) = h.run(&["translate", "talk.srt", "--to", "ar"]);
+    assert_eq!(code, 0, "{v}");
+    let srt = std::fs::read_to_string(h.path().join("talk.ar.srt")).unwrap();
+    assert!(
+        srt.starts_with("1\n00:00:00,500 --> 00:00:01,500\n"),
+        "{srt}"
+    );
+    assert!(srt.contains("2\n00:00:02,000 --> 00:00:03,000\n"), "{srt}");
+    assert_eq!(srt.lines().filter(|l| l.contains("-->")).count(), 2);
+}
+
+/// `translate --reflect`: a second pass per part rewrites the draft; the changed lines are counted
+/// (`docs/specs/translate.md`).
+#[test]
+fn translate_reflect_rewrites_the_draft_in_a_second_pass() {
+    let (one, log) = site_one(vec![
+        r#"{"lines": ["مرحبا", "الى اللقاء", "تعال مبكرا"]}"#.into(),
+        // The third rewrite puts the source words back: the draft line must stay.
+        r#"{"lines": ["أهلا بكم", "الى اللقاء", "Come early يا صديقي"]}"#.into(),
+    ]);
+    let (two, _) = site_two();
+    let h = Home::new(&one, &two);
+    h.text_row(&one, &[]);
+    let sheet = json!({"lines": [{"start": 0.5, "end": 1.5, "text": "Welcome"}, {"start": 2.0, "end": 3.0, "text": "Goodbye"}, {"start": 3.5, "end": 4.5, "text": "Come early"}]});
+    std::fs::write(h.path().join("talk.json"), sheet.to_string()).unwrap();
+    let (code, v) = h.run(&["translate", "talk.json", "--to", "ar", "--reflect"]);
+    assert_eq!(code, 0, "{v}");
+    let posts: Vec<String> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.method == "POST")
+        .map(|r| r.body.clone())
+        .collect();
+    assert_eq!(posts.len(), 2, "one draft call and one reflect call");
+    assert!(
+        posts[1].contains("PAIRS:") && posts[1].contains("draft"),
+        "{}",
+        posts[1]
+    );
+    assert_eq!(h.json("talk.ar.json")["lines"][0]["text"], "أهلا بكم");
+    assert_eq!(h.json("talk.ar.json")["lines"][2]["text"], "تعال مبكرا");
+    assert_eq!(v["metrics"]["reflect_changed_lines"], 1, "{v}");
+    assert!(!v["findings"].to_string().contains("untranslated"), "{v}");
+}
+
+/// G210 `write --cuts 3`: one shot idea to 3 stills of one moment, each from another camera, with one look. An answer
+/// with a camera twice is asked again with its fault (`docs/specs/write.md`).
+#[test]
+fn write_cuts_splits_one_shot_idea_into_three_cameras() {
+    let twice = json!({"look": "dawn, soft mist", "cuts": [
+        {"camera": "wide", "shot": "a"}, {"camera": "wide", "shot": "b"}, {"camera": "close", "shot": "c"}]});
+    let good = json!({"look": "dawn, soft mist, 35 mm film", "cast": {"look": "a fisherman in a grey jacket"}, "cuts": [
+        {"camera": "wide", "shot": "the fisherman pulls a boat onto the beach", "script": "He comes home at dawn.", "cast_in": true},
+        {"camera": "close", "shot": "the fisherman's hands on the wet rope", "script": "", "cast_in": true},
+        {"camera": "reverse", "shot": "the empty sea at dawn", "script": "The sea stays.", "cast_in": false}]});
+    let (one, log) = site_one(vec![twice.to_string(), good.to_string()]);
+    let (two, _) = site_two();
+    let h = Home::new(&one, &two);
+    h.text_row(&one, &[]);
+    let (code, v) = h.run(&[
+        "write",
+        "--topic",
+        "a fisherman comes home",
+        "--cuts",
+        "3",
+        "--tts",
+        "edge",
+        "--out",
+        "cuts.json",
+    ]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(count(&log, |r| r.method == "POST"), 2, "{v}");
+    let last = log
+        .lock()
+        .unwrap()
+        .iter()
+        .rfind(|r| r.method == "POST")
+        .unwrap()
+        .body
+        .clone();
+    assert!(
+        last.contains("exactly 3 cuts") && last.contains("used twice"),
+        "{last}"
+    );
+    let b = h.json("cuts.json");
+    assert_eq!(b["style"], "dawn, soft mist, 35 mm film", "{b}");
+    assert_eq!(
+        b["character"]["prompt"], "a fisherman in a grey jacket",
+        "{b}"
+    );
+    let s = b["scenes"].as_array().unwrap();
+    assert_eq!(s.len(), 3, "{b}");
+    assert_eq!(
+        s[1]["generate"]["prompt"],
+        "close shot: the fisherman's hands on the wet rope"
+    );
+    assert_eq!(s[1]["seconds"], 3.0, "{b}");
+    assert!(s.iter().all(|c| c["generate"]["still"] == true), "{b}");
+    // A cut without the cast does not start from the cast's picture.
+    assert_eq!(s[2]["generate"]["character"], false, "{b}");
+    // Out of range: refused before any call.
+    let (code, _) = h.run(&["write", "--topic", "x", "--cuts", "6", "--out", "c6.json"]);
+    assert_eq!(code, 2);
+    assert_eq!(count(&log, |r| r.method == "POST"), 2);
+}
+
+/// ViMax "novel to episodes": `write --from-text story.txt --episodes 2`. One outline call with the cast, then one call
+/// per episode; a name that is not in the cast stays out of `who`, with a note. Each brief has the same `characters`, its own part of
+/// the story and the outline's ending as its last line (`docs/specs/write-episodes.md`).
+#[test]
+fn write_from_text_makes_episodes_with_one_cast() {
+    let outline = json!({"cast": [{"name": "Maya", "look": "a woman of 30, short black hair, red coat"},
+        {"name": "Omar", "look": "an old fisherman with a grey beard"}],
+        "episodes": [{"title": "The key", "summary": "Maya finds a key.", "ending": "But whose door does it open?"},
+                     {"title": "The door", "summary": "Omar shows her the door.", "ending": "The door was hers all along."}]});
+    let ep = |who: &str| {
+        json!({"hook": "A key in the sand", "scenes": [
+        {"script": "Maya walks on the beach at dawn and the gulls cry over the water. She stops by the old pier, where the tide has left shells, weed and a small box of wood. She opens it and finds a heavy key of brass, cold and wet in her hand.", "shot": "Maya on a wide beach at dawn", "who": [who]},
+        {"script": "Omar mends a net by his boat, as he has done for fifty years. He sees the key in her hand and his face goes white. He says nothing, and turns back to his net.", "shot": "Omar on a wooden boat", "who": ["Omar"]},
+        {"script": "The harbour is quiet.", "shot": "an empty harbour at dawn", "who": []}]})
+    };
+    let (one, log) = site_one(vec![
+        outline.to_string(),
+        ep("Sara").to_string(),
+        ep("Maya").to_string(),
+    ]);
+    let (two, _) = site_two();
+    let h = Home::new(&one, &two);
+    let story = (1..=8)
+        .map(|i| {
+            format!("Part {i}. Maya walks along the harbour, and Omar watches the boats come in. ")
+                .repeat(3)
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    std::fs::write(h.path().join("story.txt"), &story).unwrap();
+    let args = [
+        "write",
+        "--from-text",
+        "story.txt",
+        "--episodes",
+        "2",
+        "--duration",
+        "30",
+        "--tts",
+        "edge",
+        "--out",
+        "series.json",
+    ];
+    // No row: nothing is sent.
+    let (code, _) = h.run(&args);
+    assert_eq!(code, 10);
+    h.text_row(&one, &[]);
+    // `--plan` prices every call and sends nothing.
+    let mut plan = args.to_vec();
+    plan.push("--plan");
+    let (code, v) = h.run(&plan);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["plan"]["calls_at_most"], 6, "{v}");
+    assert_eq!(v["episodes"]["files"][1], "series-02.json", "{v}");
+    assert_eq!(count(&log, |r| r.method == "POST"), 0);
+    let (code, v) = h.run(&args);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(count(&log, |r| r.method == "POST"), 3, "{v}");
+    let posts: Vec<String> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.method == "POST")
+        .map(|r| r.body.clone())
+        .collect();
+    assert!(
+        posts[0].contains("STORY:") && posts[0].contains("PART 2:"),
+        "{}",
+        posts[0]
+    );
+    // Episode 2 gets its own part and opens from the ending of episode 1.
+    assert!(
+        posts[2].contains("Part 8.")
+            && !posts[2].contains("Part 1.")
+            && posts[2].contains("whose door"),
+        "{}",
+        posts[2]
+    );
+    assert_eq!(
+        v["artifacts"]["briefs"],
+        json!(["series-01.json", "series-02.json"]),
+        "{v}"
+    );
+    let (b1, b2) = (h.json("series-01.json"), h.json("series-02.json"));
+    assert_eq!(b1["characters"], b2["characters"]);
+    assert_eq!(
+        b1["characters"][1]["prompt"],
+        "an old fisherman with a grey beard"
+    );
+    // Sara is not in the cast: no reference picture, and the scene says so.
+    assert!(
+        b1["scenes"][0]["note"]
+            .as_str()
+            .unwrap()
+            .contains("Sara not in the cast"),
+        "{b1}"
+    );
+    assert_eq!(b2["scenes"][0]["generate"]["who"][0], "Maya");
+    assert_eq!(b1["scenes"][2]["generate"]["character"], false);
+    assert!(
+        b1["scenes"][2]["script"]
+            .as_str()
+            .unwrap()
+            .ends_with("But whose door does it open?"),
+        "{b1}"
+    );
+    assert!(
+        b2["scenes"][2]["script"]
+            .as_str()
+            .unwrap()
+            .ends_with("hers all along."),
+        "{b2}"
+    );
+    // Each brief passes the checks of `plan`, as `make` reads it. This home has no image row, so the plan stops
+    // there: after the brief and its cast were read.
+    for f in ["series-01.json", "series-02.json"] {
+        let (code, v) = h.run(&["plan", "--brief", f]);
+        assert!(
+            code == 0
+                || (code == 10
+                    && v["error"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("image row")),
+            "{f}: {v}"
+        );
+    }
+    // The files exist now: refused before any call.
+    let (code, _) = h.run(&args);
+    assert_eq!(code, 2);
+    assert_eq!(count(&log, |r| r.method == "POST"), 3);
+    // A paid row stops for the person.
+    let (code, v) = h.run(&[
+        "connect",
+        "paid",
+        "--url",
+        &one,
+        "--text",
+        "--model",
+        "fake-model",
+        "--usd-in",
+        "1",
+        "--usd-out",
+        "2",
+    ]);
+    assert_eq!(code, 0, "{v}");
+    let (code, v) = h.run(&[
+        "write",
+        "--from-text",
+        "story.txt",
+        "--episodes",
+        "2",
+        "--out",
+        "paid.json",
+        "--text-row",
+        "paid",
+    ]);
+    assert_eq!(code, 4, "{v}");
+    assert_eq!(v["status"], "approval_needed", "{v}");
+    assert_eq!(count(&log, |r| r.method == "POST"), 3);
+}
+
+/// A thinking model spends its token room on reasoning (real run 2 Dec 2026, Qwen3.8-27B on vLLM): episode 2 came back
+/// with `finish_reason: length`, all 3000 tokens of reasoning and an empty answer, twice. A cut answer is asked one more
+/// time with 4 times the room, and the episode is written. The answers here are the real ones of that run.
+#[test]
+fn a_thinking_model_cut_at_its_token_room_is_asked_again_with_more_room() {
+    let outline = r#"{"cast": [{"name": "Mariam", "look": "Mariam is a young woman with a sun-browned face, dark hair tied back, and a simple blue diving shirt."}, {"name": "Saeed", "look": "Saeed is an old man with a weathered face, white hair, and a loose white robe."}], "episodes": [{"title": "The Last Pearl Diver", "summary": "Mariam sails with her grandfather Saeed on his old dhow as the last pearl diver in her village. A storm arrives early, but they push toward the far reef where the oysters are ready. Mariam dives into cold dark water and finds a huge oyster, only to surface and see the boat gone.", "ending": "The waves answer her call, and she is alone."}, {"title": "The Pearl in the Oyster", "summary": "Saeed turns his dhow back through the wind and pulls Mariam safely into the boat. They laugh and cry together, and the oyster holds a pearl as white as the moon. Years later, Mariam keeps the pearl in a wooden box and still sails to the far reef every summer.", "ending": "The sea keeps its promise, and Mariam returns each summer."}]}"#;
+    let episode = r#"{"hook": "The last diver sails into the storm", "scenes": [{"script": "Mariam is the last pearl diver in her village. Each summer she sails with Saeed on his old dhow. He teaches her to read the sea.", "shot": "Mariam and Saeed stand on an old dhow in a small harbour at dawn in a wide shot with soft light.", "who": ["Mariam", "Saeed"]}, {"script": "A storm comes early. The other boats turn back, but Saeed says the far reef is ready. Mariam is afraid, yet she trusts him.", "shot": "Saeed steers the dhow through grey waves while Mariam grips the rail in a medium shot with storm light.", "who": ["Mariam", "Saeed"]}, {"script": "She surfaces with the oyster. The boat is gone from where she left it. She calls for Saeed.", "shot": "Mariam surfaces with an oyster in a grey sea where the dhow is gone in a wide shot with storm light.", "who": ["Mariam"]}]}"#;
+    let (one, log) = serve(move |r| {
+        if r.method != "POST" {
+            return (
+                200,
+                "application/json",
+                json!({"data": [{"id": "fake-model"}]}).to_string(),
+            );
+        }
+        let body: Value = serde_json::from_str(&r.body).unwrap();
+        let user = body["messages"][1]["content"].as_str().unwrap();
+        if user.contains("STORY:") {
+            return chat(outline);
+        }
+        if user.contains("episode 2 of 2") && body["max_tokens"] == 3000 {
+            // The real shape: no answer, the room all spent on reasoning.
+            return (200, "application/json", json!({"choices": [{"finish_reason": "length",
+                "message": {"role": "assistant", "content": "", "reasoning_content": "Count words: Mariam1 keeps2 the3 pearl4"}}],
+                "usage": {"prompt_tokens": 782, "completion_tokens": 3000, "completion_tokens_details": {"reasoning_tokens": 3000}}}).to_string());
+        }
+        chat(episode)
+    });
+    let h = Home::new(&one, &one);
+    h.text_row(&one, &[]);
+    let story = (1..=5)
+        .map(|i| {
+            format!(
+                "Paragraph {i}. Mariam dives by the far reef, and Saeed waits on his old dhow. "
+            )
+            .repeat(3)
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    std::fs::write(h.path().join("story.txt"), story).unwrap();
+    let (code, v) = h.run(&[
+        "write",
+        "--from-text",
+        "story.txt",
+        "--episodes",
+        "2",
+        "--duration",
+        "30",
+        "--tts",
+        "edge",
+        "--out",
+        "series.json",
+    ]);
+    assert_eq!(code, 0, "{v}");
+    let rooms: Vec<Value> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.method == "POST")
+        .map(|r| serde_json::from_str::<Value>(&r.body).unwrap()["max_tokens"].clone())
+        .collect();
+    assert_eq!(
+        rooms,
+        [json!(2000), json!(3000), json!(3000), json!(12000)],
+        "{v}"
+    );
+    let b2 = h.json("series-02.json");
+    assert_eq!(h.json("series-01.json")["characters"], b2["characters"]);
+    assert!(b2["scenes"][2]["script"]
+        .as_str()
+        .unwrap()
+        .ends_with("Mariam returns each summer."));
+}
+
+/// NarratoAI "short-drama remix": `write --remix drama.mp4` reads the sheet of `dub drama.mp4 --plan`, the model keeps
+/// parts by line number and writes a voice-over; the code takes the times from the sheet. Parts out of order are asked
+/// again (`docs/specs/write-remix.md`).
+#[test]
+fn write_remix_keeps_parts_of_a_drama_by_its_lines() {
+    let lines: Vec<Value> = (0..10)
+        .map(|i| json!({"start": i as f64 * 3.0, "end": i as f64 * 3.0 + 2.5, "text": format!("Line {i} of the drama."), "room_s": 3.0}))
+        .collect();
+    let script = "She thinks he is a stranger, but the ring on his hand says he is not. Their eyes meet across the hall and the room goes quiet.";
+    let back = json!({"parts": [{"from": 4, "to": 5, "script": script}, {"from": 2, "to": 3, "script": script}]});
+    let good = json!({"hook": "The ring gives him away", "parts": [
+        {"from": 1, "to": 3, "script": script}, {"from": 6, "to": 8, "script": script}]});
+    let (one, log) = site_one(vec![back.to_string(), good.to_string()]);
+    let (two, _) = site_two();
+    let h = Home::new(&one, &two);
+    let ff = common::ffmpeg_only();
+    match &ff {
+        Some(ff) => common::ffmpeg(
+            ff,
+            h.path(),
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=320x240:r=25:d=30",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:d=30",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+                "drama.mp4",
+            ],
+        ),
+        None => std::fs::write(h.path().join("drama.mp4"), b"not a video").unwrap(),
+    }
+    h.text_row(&one, &[]);
+    let args = [
+        "write",
+        "--remix",
+        "drama.mp4",
+        "--duration",
+        "20",
+        "--tts",
+        "edge",
+        "--out",
+        "recap.json",
+    ];
+    // No sheet yet: the fix is the command that makes it, and nothing is sent.
+    let (code, v) = h.run(&args);
+    assert_eq!(code, 2, "{v}");
+    assert!(
+        v["error"]["fix"]
+            .as_str()
+            .unwrap()
+            .contains("scriptvox dub drama.mp4 --plan"),
+        "{v}"
+    );
+    let dub = h.path().join(".scriptvox").join("dub");
+    std::fs::create_dir_all(&dub).unwrap();
+    std::fs::write(
+        dub.join("drama-lines.json"),
+        json!({"lines": lines}).to_string(),
+    )
+    .unwrap();
+    let mut plan = args.to_vec();
+    plan.push("--plan");
+    let (code, v) = h.run(&plan);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(count(&log, |r| r.method == "POST"), 0);
+    let (code, v) = h.run(&args);
+    assert_eq!(code, 0, "{v}");
+    let posts: Vec<String> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.method == "POST")
+        .map(|r| r.body.clone())
+        .collect();
+    assert_eq!(posts.len(), 2, "{v}");
+    assert!(
+        posts[0].contains("DRAMA LINES") && posts[0].contains("[10] 27.0-29.5 s Line 9"),
+        "{}",
+        posts[0]
+    );
+    assert!(posts[1].contains("order of the drama"), "{}", posts[1]);
+    assert_eq!(
+        v["kept"],
+        json!([{"from": 0.0, "to": 8.5}, {"from": 15.0, "to": 23.5}]),
+        "{v}"
+    );
+    let b = h.json("recap.json");
+    let s = b["scenes"].as_array().unwrap();
+    assert_eq!(s.len(), 2, "{b}");
+    assert_eq!(s[1]["media"], "drama.mp4");
+    assert_eq!(
+        (s[1]["media_from"].as_f64(), s[1]["media_to"].as_f64()),
+        (Some(15.0), Some(23.5))
+    );
+    assert_eq!(s[0]["sound"], "under");
+    assert_eq!(b["hook"], "The ring gives him away");
+    if ff.is_some() {
+        // A real video: `plan` reads the brief, the clip and its sound.
+        let (code, v) = h.run(&["plan", "--brief", "recap.json"]);
+        assert_eq!(code, 0, "{v}");
+        // A file that is not a video is refused before any call.
+        std::fs::write(h.path().join("bad.mp4"), b"not a video").unwrap();
+        std::fs::write(
+            h.path().join("bad.srt"),
+            "1\n00:00:01,000 --> 00:00:04,000\nHello.\n\n",
+        )
+        .unwrap();
+        let (code, v) = h.run(&[
+            "write", "--remix", "bad.mp4", "--lines", "bad.srt", "--out", "bad.json",
+        ]);
+        assert_eq!(code, 2, "{v}");
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("not a video"),
+            "{v}"
+        );
+    } else {
+        // No FFmpeg in this home: the lines decide the length, and the result says so.
+        assert!(v["findings"].to_string().contains("not probed"), "{v}");
+    }
+    // An SRT with --lines; a video outside the brief's folder is refused before any call.
+    std::fs::write(
+        h.path().join("d.srt"),
+        "1\n00:00:01,000 --> 00:00:04,000\nHello.\n\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(h.path().join("sub")).unwrap();
+    let (code, v) = h.run(&[
+        "write",
+        "--remix",
+        "drama.mp4",
+        "--lines",
+        "d.srt",
+        "--out",
+        "sub/r.json",
+    ]);
+    assert_eq!(code, 2, "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not inside"),
+        "{v}"
+    );
+    assert_eq!(count(&log, |r| r.method == "POST"), 2);
+}
+
+/// The 2 Dec real run: `--duration 10`, a 4B model kept one part of 4.76 s with a short voice-over, and `make` stopped
+/// with SVX_NEEDS_LONGER_SCRIPT. The brief has no `duration` now: the kept parts set the length, so `plan` takes it.
+/// The prompt gives the voice's words per second for each part (`docs/specs/write-remix.md`).
+#[test]
+fn a_remix_brief_asks_no_length_its_kept_parts_cannot_fill() {
+    let Some(ff) = common::ffmpeg_only() else {
+        return;
+    };
+    let lines = json!({"lines": [
+        {"start": 0.0, "end": 2.2, "text": "Where were you last night?"},
+        {"start": 2.4, "end": 4.76, "text": "At the office. I told you."},
+        {"start": 5.0, "end": 8.0, "text": "Then why is your car at the harbour?"}]});
+    let answer = json!({"hook": "He lied", "parts": [{"from": 1, "to": 2, "script": "She does not believe him."}]});
+    let (one, log) = site_one(vec![answer.to_string()]);
+    let (two, _) = site_two();
+    let h = Home::new(&one, &two);
+    common::ffmpeg(
+        &ff,
+        h.path(),
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x240:r=25:d=9",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=440:d=9",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            "drama.mp4",
+        ],
+    );
+    h.text_row(&one, &[]);
+    let dub = h.path().join(".scriptvox").join("dub");
+    std::fs::create_dir_all(&dub).unwrap();
+    std::fs::write(dub.join("drama-lines.json"), lines.to_string()).unwrap();
+    let (code, v) = h.run(&[
+        "write",
+        "--remix",
+        "drama.mp4",
+        "--duration",
+        "10",
+        "--tts",
+        "edge",
+        "--out",
+        "recap.json",
+    ]);
+    assert_eq!(code, 0, "{v}");
+    let post = log
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|r| r.method == "POST")
+        .unwrap()
+        .body
+        .clone();
+    assert!(post.contains("words for each second it takes"), "{post}");
+    assert_eq!(v["metrics"]["kept_s"], 4.8, "{v}");
+    let b = h.json("recap.json");
+    assert!(b.get("duration").is_none(), "{b}");
+    let (code, p) = h.run(&["plan", "--brief", "recap.json"]);
+    assert_eq!(code, 0, "no length stop: {p}");
+}
+
+/// `write --posts <run>`: one text per platform of `registry/platforms.toml`, held to its limits on record; an answer
+/// over a limit is asked again with the fault. `export` takes posts.json into metadata.json, where `publish youtube`
+/// reads the title and the description (`docs/specs/write-posts.md`).
+#[test]
+fn write_posts_holds_each_platform_to_its_limits_and_export_takes_them() {
+    let one = |title: &str| {
+        json!({"title": title, "description": "Air scatters blue light more than red.",
+            "hashtags": ["sky", "#light"], "post": "Why is the sky blue? Ninety seconds of light."})
+    };
+    let answer = |yt: &str| {
+        json!({"posts": {"youtube-shorts": one(yt), "youtube": one(yt),
+            "instagram-reels": one("Blue sky"), "tiktok": one("Blue sky")}})
+        .to_string()
+    };
+    let (one_base, log) = site_one(vec![
+        answer(&"Why ".repeat(30)),
+        answer("Why the sky is blue"),
+    ]);
+    let (two, _) = site_two();
+    let h = Home::new(&one_base, &two);
+    h.text_row(&one_base, &[]);
+    let run = h.path().join(".scriptvox/runs/r_posts1");
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::write(
+        run.join("request.json"),
+        json!({"script": "The air scatters blue light more than red light.", "aspect": "16:9",
+            "sources": [{"text": "Blue light scatters more.", "url": "https://example.org/a"}]})
+        .to_string(),
+    )
+    .unwrap();
+    let (code, v) = h.run(&["write", "--posts", "r_posts1"]);
+    assert_eq!(code, 0, "{v}");
+    let posts: Vec<String> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.method == "POST")
+        .map(|r| r.body.clone())
+        .collect();
+    assert_eq!(posts.len(), 2, "one more call after the long title");
+    assert!(
+        posts[0].contains("at most 100 characters")
+            && posts[0].contains("Blue light scatters more."),
+        "{}",
+        posts[0]
+    );
+    assert!(
+        posts[1].contains("`title` is 119 characters, the limit is 100"),
+        "{}",
+        posts[1]
+    );
+    let doc = h.json(".scriptvox/runs/r_posts1/posts.json");
+    assert_eq!(doc["posts"]["youtube"]["title"], "Why the sky is blue");
+    assert_eq!(
+        doc["posts"]["youtube"]["description"],
+        "Air scatters blue light more than red.\n\n#sky #light"
+    );
+    assert!(
+        v["findings"]
+            .to_string()
+            .contains("instagram-reels, tiktok"),
+        "{v}"
+    );
+    let (code, v) = h.run(&["write", "--posts", "r_posts1"]);
+    assert_eq!(code, 2, "never writes over: {v}");
+    // export: the YouTube title and description that `publish youtube` reads.
+    let Some(ff) = common::ffmpeg_only() else {
+        return;
+    };
+    let st = std::process::Command::new(&ff)
+        .current_dir(h.path())
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=25:d=1",
+            "-pix_fmt",
+            "yuv420p",
+            "-y",
+            "v.mp4",
+        ])
+        .status()
+        .unwrap();
+    assert!(st.success());
+    std::fs::write(
+        run.join("result.json"),
+        json!({"artifacts": {"video": h.path().join("v.mp4")}}).to_string(),
+    )
+    .unwrap();
+    let (code, v) = h.run_env(
+        &[("SCRIPTVOX_FFMPEG", ff.as_str())],
+        &["export", "r_posts1"],
+    );
+    assert_eq!(code, 0, "{v}");
+    let meta = h.json("scriptvox-out/r_posts1-export/metadata.json");
+    assert_eq!(
+        meta["platforms"]["youtube"]["title"], "Why the sky is blue",
+        "{meta}"
+    );
+    assert!(meta["platforms"]["youtube"]["description"]
+        .as_str()
+        .unwrap()
+        .ends_with("#sky #light"));
+    assert_eq!(
+        meta["posts"]["tiktok"]["post"],
+        "Why is the sky blue? Ninety seconds of light."
+    );
+    assert!(h
+        .path()
+        .join("scriptvox-out/r_posts1-export/posts.json")
+        .is_file());
+}
