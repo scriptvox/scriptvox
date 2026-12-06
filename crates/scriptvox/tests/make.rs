@@ -749,6 +749,60 @@ fn a_title_behind_the_subject_is_a_step_of_the_plan() {
     );
 }
 
+/// One photo in 3 scenes, all zoomed on its middle: the plan warns that the shots look alike and names the focus point
+/// (eval 6 Dec 2026). With a focus point on each zoom there is no warning.
+#[test]
+fn one_photo_in_many_scenes_with_no_focus_point_is_a_plan_warning() {
+    let Some(ff) = ready() else { return };
+    let e = Env::new(&ff);
+    let p = e.dir.path();
+    let st = std::process::Command::new(&ff)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x336699:s=320x240:d=1",
+            "-frames:v",
+            "1",
+            "-y",
+        ])
+        .arg(p.join("one.png"))
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let plan = |cams: [&str; 3]| {
+        let scenes: Vec<Value> = cams
+            .iter()
+            .map(|c| serde_json::json!({"script": "A calm harbour at dawn.", "media": "one.png", "camera": c}))
+            .collect();
+        std::fs::write(
+            p.join("b.json"),
+            serde_json::json!({"lang": "en", "tts": "edge", "scenes": scenes}).to_string(),
+        )
+        .unwrap();
+        let o = common::bin()
+            .current_dir(p)
+            .env("SCRIPTVOX_FFMPEG", &ff)
+            .args(["plan", "--brief", "b.json", "--json"])
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(o.status.code(), Some(0), "{v}");
+        v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["gate"] == "same_photo")
+            .cloned()
+    };
+    let f = plan(["push_in", "slow_push", "ken_burns"]).expect("a same_photo warning");
+    assert_eq!(f["status"], "warn");
+    assert!(f["fix"].as_str().unwrap().contains("push_in@"), "{f}");
+    assert!(plan(["push_in@0.2,0.3", "slow_push@0.7,0.6", "ken_burns@0.5,0.8"]).is_none());
+}
+
 /// `export --bundle x.zip`: the folder with the run's brief, receipt and page, and a zip of the same files.
 #[test]
 fn export_bundle_is_one_folder_and_a_zip() {

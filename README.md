@@ -59,6 +59,35 @@ Read [`llms.txt`](llms.txt) first. It contains the same data in one file. Each c
 | 6 | `scriptvox snapshot <run_id> --sheet 9 --json` | `artifacts.image`: one PNG with 9 frames. Look at it |
 | 7 | `scriptvox resume <run_id> --brief brief.json --json` | A child run `<run_id>.1` from what is finished. Then `wait` on it |
 
+**Quickstart: JSON in, JSON out.** A brief is one JSON file (`scriptvox schema brief` prints its schema):
+
+```json
+{"lang": "en", "aspect": "9:16", "music": "calm",
+ "scenes": [
+  {"script": "Dates grow on tall palms in the desert."},
+  {"script": "One palm can give more than a hundred kilos a year."}
+ ]}
+```
+
+From the CLI:
+
+```sh
+scriptvox plan --brief brief.json --json          # ok, plan_id, metrics.cost_usd (0.0 here: free voice, no key)
+scriptvox make --brief brief.json --detach --json # run_id at once
+scriptvox wait <run_id> --json                    # artifacts.video when it is done
+```
+
+From MCP, the same answers as tool results. `scriptvox setup mcp --client cursor --dry-run --json` shows the config
+file and the entry it would add (`claude-desktop`, `cursor` or `codex`); without `--dry-run` it writes them. The server
+gives each command as a tool named `scriptvox_<command>`, with the flags as arguments:
+
+```json
+{"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+ "params": {"name": "scriptvox_plan", "arguments": {"brief": "brief.json"}}}
+```
+
+The tool result's text is the same `scriptvox.result/v1` envelope, with the same `plan_id`.
+
 **The envelope.** The name is `scriptvox.result/v1` ([schema](schemas/result.json)). Its fields are `schema`, `ok`, `status`, `command`, `run_id`, `plan_id`, `needs_input`, `findings`, `next`, `error` (`code`, `message`, `fix`, `retryable`, `retry_after_s`), `artifacts`, `metrics`, `events_file`. On an error, do what `error.fix` says. `next` holds the next commands.
 
 **Exit codes.**

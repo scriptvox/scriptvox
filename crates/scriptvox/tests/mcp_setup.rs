@@ -28,6 +28,11 @@ fn a_dry_run_writes_nothing_and_a_real_run_adds_the_entry() {
     let (v, code) = run(h.path(), &["--client", "cursor", "--dry-run"]);
     assert_eq!((code, v["action"].as_str()), (0, Some("add")), "{v}");
     assert!(!p.exists() && !p.parent().unwrap().exists());
+    // The next step of a dry run is the same command without the flag.
+    assert_eq!(
+        v["next"][0], "scriptvox setup mcp --client cursor --json",
+        "{v}"
+    );
 
     let (v, code) = run(h.path(), &["--client", "cursor"]);
     assert_eq!(code, 0, "{v}");

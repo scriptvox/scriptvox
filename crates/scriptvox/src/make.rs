@@ -3230,6 +3230,7 @@ pub fn run(mut a: Args) -> Envelope {
         }
         env.findings
             .extend(picture_shape_warnings(&a).iter().map(|f| json!(f)));
+        env.findings.extend(same_photo_warning(&a));
         for (i, l) in a.lines.iter().enumerate() {
             let est = fit::line_seconds(&pauses::strip(&l.text), &lang, &voice.engine);
             let room = line_room(&a.lines, i, base_len);
@@ -9508,6 +9509,31 @@ fn shape_keeps(w: u32, h: u32, aspect: &str) -> Option<f64> {
 }
 
 /// A `generate.image` of another shape than the clip loses its edges, with no other sign (a round logo lost both sides).
+/// One photo as the picture of 3 or more scenes, with no focus point on their camera moves: every shot frames the
+/// same middle, so the video looks like one still (eval 6 Dec 2026, a 30 s ad from one photo). The fix names the
+/// focus point of a zoom, which the brief has but nothing pointed to.
+fn same_photo_warning(a: &Args) -> Option<Value> {
+    let mut n: Vec<(&Path, usize)> = vec![];
+    for s in a.scenes.iter().flatten() {
+        let Some(m) = s.media.as_deref() else {
+            continue;
+        };
+        if media::kind_of(m) != Some(media::Kind::Image)
+            || s.camera.as_deref().is_some_and(|c| c.contains('@'))
+        {
+            continue;
+        }
+        match n.iter_mut().find(|x| x.0 == m) {
+            Some(x) => x.1 += 1,
+            None => n.push((m, 1)),
+        }
+    }
+    let (p, k) = n.into_iter().max_by_key(|x| x.1).filter(|x| x.1 >= 3)?;
+    Some(json!({"gate": "same_photo", "status": "warn",
+        "detail": format!("{} is the picture of {k} scenes, all framed on its middle, so the shots look alike", p.display()),
+        "fix": "Give each scene's zoom its own focus point (x, y as fractions), such as `push_in@0.2,0.3` and `slow_push@0.7,0.6`, or move across it with `pan_left`, `tilt_up` or `crane_down`."}))
+}
+
 fn picture_shape_warnings(a: &Args) -> Vec<gates::Finding> {
     let Ok(ff) = Ffmpeg::locate(false, false) else {
         return vec![];

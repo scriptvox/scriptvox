@@ -94,5 +94,5 @@ Schema name: `scriptvox.result/v1`. JSON Schema: `scriptvox schema result`.
 - [README](README.md): what works with no key, and what each extra needs.
 - [The main skill](plugin/skills/scriptvox/SKILL.md): the same steps with more detail, all brief fields and all commands. It is generated from the binary.
 - [Command status](docs/command-status.md): what each command is known to do.
-- [MCP server](docs/specs/mcp.md): the same commands as MCP tools, `scriptvox mcp`.
+- [MCP server](docs/specs/mcp.md): the same commands as MCP tools, `scriptvox mcp`. Tool names are `scriptvox_<command>` with the flags as arguments (`scriptvox_plan` with `{"brief": "brief.json"}`); the result text is the same envelope. `scriptvox setup mcp --client cursor --dry-run --json` shows the entry it would add.
 - [Result schema](schemas/result.json) and [brief schema](schemas/brief.json).

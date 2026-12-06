@@ -249,10 +249,17 @@ pub fn run(client: Option<&str>, config: Option<&Path>, dry_run: bool) -> Envelo
         .with("other_servers", json!(other_names))
         .with("dry_run", json!(dry_run));
     if dry_run {
-        return env.with(
-            "would_backup",
-            json!(old.as_ref().map(|_| backup_path(&path))),
-        );
+        // The next step is this same command without `--dry-run`, not the generic demo.
+        let cfg = config.map_or(String::new(), |c| format!(" --config {}", c.display()));
+        return env
+            .with(
+                "would_backup",
+                json!(old.as_ref().map(|_| backup_path(&path))),
+            )
+            .with(
+                "next",
+                json!([format!("scriptvox setup mcp --client {client}{cfg} --json")]),
+            );
     }
     if let Some(new) = new {
         let want = others(client, &doc);

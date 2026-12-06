@@ -172,3 +172,14 @@ schemas` give the same files.
 
 Not done: a real `fetch` (on with `setup fetch`, whose notice is the person's to read; `tests/fetch.rs` covers it on loopback); a chat with a stub text model; the real GPU runs of the rows (the stubs answer at once, so the times prove
 only the order and the spread); the open (O) rows above.
+
+## Eval, 6 Dec (one new sentence)
+
+"Make a 30 s vertical ad for a harbour boat tour from this one photo" (the photo: a frame of a clip the tool made).
+
+| Request | Led to it | Calls | Gap found (fixed: F; open: O) | Person or UI |
+|---|---|---|---|---|
+| The ad | yes: `recipes` lists `ad`; `recipes show ad` gives a whole brief, and its `adapt` says to add `media` for a picture | 5 (recipes, recipes show, plan, make --detach, wait), then snapshot | plan `fit` warned the script was short ("Add about 40 words"); after that a 29.5 s video in 59 s, $0. F: the 6 scenes on one photo looked alike in the contact sheet: every zoom framed the middle, and nothing named the focus point (`push_in@x,y`) that the brief has. Now a plan warning `same_photo` when one photo is the picture of 3 or more scenes with no focus point, with the fix. Test `make.rs` `one_photo_in_many_scenes_...` | none |
+| MCP setup | yes: `setup mcp --client cursor --dry-run` | 1 | F: the dry run's `next` was the generic `scriptvox demo --json`; now the same command without `--dry-run`. The README has an agent quickstart (a brief, the CLI loop, an MCP `tools/call`), each line run on 6 Dec | restarting the client |
+
+Not done: the local image model was not installed on this machine (5 GB, the person's yes), so the photo came from a made clip.

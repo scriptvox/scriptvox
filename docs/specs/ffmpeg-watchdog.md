@@ -21,6 +21,22 @@ insets and overlay stills (`make.rs`, the scene span plus 0.1 s), the end card l
 through the chunk muxer ended in 11 s at 640x360 and 59 s at 1080x1920. The command that made the orphan was not
 found on this machine, so what stopped its graph is not known. The fix makes any such stop end in seconds or minutes.
 
+### Search for the hang, 6 Dec 2026
+
+No hang was made again. What was measured, FFmpeg 8.1.3 pinned, this PC:
+
+- A `make` of 24 picture scenes at 1080x1920, each with an inset still and a full-frame overlay still (48 `-loop 1`
+  inputs in the last pass, each with its `-t`), 72.6 s: ended in 117 s, the largest FFmpeg 2.3 GB. Under a load of
+  80 on 12 cores the same run took 259 s.
+- While a chunk is written, its file is 48 bytes: the segment muxer writes the MP4 index at the end. So the 48-byte
+  `chunk_0000.mp4` of the fault does not show that no frame was made.
+- In a graph of only a 72 s base and N shifted looped stills, one decoded frame repeated by the `loop` filter in place
+  of `-loop 1` cut N=48 from 39.6 s and 2.7 GB to 15.4 s and 1.4 GB. In `make` it did not help: `-framerate 1` on the
+  inset and overlay stills gave 129 s and 3.0 GB against 117 s and 2.3 GB, so it was not kept.
+
+The most likely cause stays the two faults below: a render whose parent had died, with a heartbeat that any progress
+block kept alive. Both are fixed.
+
 ## Fix
 
 - `Ffmpeg::run_watched`: the heartbeat is a change of `frame` or `out_time_us`. No change for
