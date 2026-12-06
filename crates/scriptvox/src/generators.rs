@@ -322,7 +322,10 @@ fn fill_user_defaults(row: &mut toml::Table) {
     let host = row
         .get("base")
         .and_then(|b| b.as_str())
-        .and_then(|b| b.strip_prefix("https://"))
+        .and_then(|b| {
+            b.strip_prefix("https://")
+                .or_else(|| b.strip_prefix("http://"))
+        })
         .and_then(|b| b.split('/').next())
         .map(String::from)
         .unwrap_or_else(|| "fal.media".to_string());
@@ -772,13 +775,13 @@ pub fn validate(rows: &[Generator]) -> Vec<String> {
         if !g.bases.is_empty()
             && (g.gateway != "selfhost"
                 || g.bases.iter().any(|b| {
-                    !b.starts_with("https://")
+                    !speech_base_ok(b)
                         || b.chars()
                             .any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == ',')
                 }))
         {
             errs.push(format!(
-                "{at}: bases is only for a selfhost row, each one URL \"https://...\" with no spaces, quotes or commas"
+                "{at}: bases is only for a selfhost row, each one URL \"https://...\" (or http:// on 127.0.0.1 or localhost, such as an SSH tunnel) with no spaces, quotes or commas"
             ));
         }
         // A `base` is the user's host: a built-in key must not go there. The self-hosted key is made for that host.
@@ -884,11 +887,10 @@ pub fn validate(rows: &[Generator]) -> Vec<String> {
             && g.gateway != OPENAI_IMAGES
             && g.gateway != COMFYUI
             && g.gateway != DATA_FILE
-            && (g.gateway == "selfhost")
-                != g.base.as_deref().is_some_and(|b| b.starts_with("https://"))
+            && (g.gateway == "selfhost") != g.base.as_deref().is_some_and(speech_base_ok)
         {
             errs.push(format!(
-                "{at}: a selfhost row needs base = \"https://...\" and other rows must not set it"
+                "{at}: a selfhost row needs base = \"https://...\" (or http:// on 127.0.0.1 or localhost) and other rows must not set it"
             ));
         }
         if let Some(c) = &g.ca {
@@ -1121,7 +1123,8 @@ impl Generator {
         self.gateway == "selfhost"
             && std::env::var_os("SCRIPTVOX_FAL_BASE").is_none()
             && self.base.as_deref().is_some_and(|b| {
-                b.trim_start_matches("https://")
+                b.split_once("://")
+                    .map_or(b, |x| x.1)
                     .split(['/', ':'])
                     .next()
                     .is_some_and(|h| h.ends_with(".invalid"))
@@ -1908,6 +1911,31 @@ mod tests {
         let mut bad = g.clone();
         bad.bases.push("http://c.example/q".into());
         assert!(validate(&[bad])[0].contains("bases is only for a selfhost row"));
+        // A GPU server on this machine (an SSH tunnel): plain http on loopback only, never to another host.
+        let mut tunnel = g.clone();
+        tunnel.base = Some("http://127.0.0.1:8080/q".into());
+        tunnel.bases = vec![
+            "http://127.0.0.1:8080/q".into(),
+            "http://localhost:8081/q".into(),
+        ];
+        assert!(
+            validate(std::slice::from_ref(&tunnel)).is_empty(),
+            "{:?}",
+            validate(&[tunnel.clone()])
+        );
+        for b in [
+            "http://10.0.0.5:8080/q",
+            "http://127.0.0.1:80@evil.example/q",
+        ] {
+            let mut t = tunnel.clone();
+            t.base = Some(b.into());
+            assert!(
+                validate(&[t])
+                    .iter()
+                    .any(|e| e.contains("selfhost row needs base")),
+                "{b}"
+            );
+        }
         let mut hosted = rows.iter().find(|g| g.gateway == "fal").unwrap().clone();
         hosted.bases = g.bases.clone();
         assert!(validate(&[hosted])

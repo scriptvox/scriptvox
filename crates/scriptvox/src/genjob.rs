@@ -82,7 +82,8 @@ fn queue_base(g: &Generator) -> Result<(String, Vec<String>), JobErr> {
         Err(_) => match g.base.as_deref() {
             Some(b) => {
                 let host = |b: &str| {
-                    b.trim_start_matches("https://")
+                    b.split_once("://")
+                        .map_or(b, |x| x.1)
                         .split(['/', ':'])
                         .next()
                         .unwrap_or("")
