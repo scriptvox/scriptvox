@@ -267,8 +267,29 @@ pub fn caption_pages(pages: &[crate::captions::Page]) -> Finding {
     let held = pages
         .iter()
         .find(|p| n_words(p) <= 2 && p.said_end - p.start > 2.5);
+    // Real word times that are only fast (pop captions at a large size hold one or two words a page, 6 Dec 2026):
+    // the page is too short to read, and the fix is the caption size, not the voice. Out of step is under 0.04 s a word.
+    if let Some(p) = short.filter(|p| p.said_end - p.start >= 0.04 * n_words(p) as f64) {
+        return Finding {
+            gate: "captions",
+            status: "warn",
+            detail: format!(
+                "a caption page of {} word(s) is read in {:.2} s at {:.1} s: too short to read",
+                n_words(p),
+                p.said_end - p.start,
+                p.start
+            ),
+            fix: Some("Use a smaller `caption_size` (more words fit on a page), or `captions: karaoke`, or a lower `voice_rate`.".into()),
+        };
+    }
     let bad = short
-        .map(|p| format!("a page has {:.2} s at {:.1} s", p.end - p.start, p.start))
+        .map(|p| {
+            format!(
+                "a page has {:.2} s of voice at {:.1} s",
+                p.said_end - p.start,
+                p.start
+            )
+        })
         .or_else(|| {
             held.map(|p| {
                 format!(
@@ -1894,6 +1915,14 @@ mod tests {
         // r_6d3155.1.1: "one" from 3.16 to 7.0 s, the last page with no time.
         assert_eq!(caption_pages(&[p(1, 3.16, 7.0)]).status, "warn");
         assert_eq!(caption_pages(&[p(6, 12.737, 12.737)]).status, "warn");
+        // Fast but real word times: too short to read, with a size fix; no time at all: out of step.
+        let fast = caption_pages(&[p(2, 20.321, 20.517)]);
+        assert!(
+            fast.detail.contains("too short to read") && fast.fix.unwrap().contains("caption_size")
+        );
+        assert!(caption_pages(&[p(6, 12.737, 12.737)])
+            .detail
+            .contains("out of step"));
     }
 
     /// 13 Nov 2026: the last page of scene 1 ended at 3.83 s, the first page of scene 2 started at 3.48 s.
