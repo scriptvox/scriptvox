@@ -120,6 +120,14 @@ fn unknown_command_is_usage_error() {
             && fix.contains("Run `scriptvox wait --help`"),
         "{fix}"
     );
+    // A brief field given as a flag of make names the brief (eval 7 Dec: `make --captions none`).
+    let (code, v) = run(&["make", "--captions", "none", "x", "--json"]);
+    assert_eq!(code, 2);
+    let fix = v["error"]["fix"].as_str().unwrap();
+    assert!(
+        fix.starts_with("`captions` is a field of the brief") && fix.contains("schema brief"),
+        "{fix}"
+    );
 }
 
 #[test]

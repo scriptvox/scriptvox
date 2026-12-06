@@ -175,6 +175,21 @@ fn input_id(input: &Value) -> String {
 }
 
 /// The submit marker: the time, then the request's hash on a second line.
+/// The request never left this machine: the host has no address, or no connection was made.
+fn never_sent(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::BadUri(_) => true,
+        // std's resolver error (getaddrinfo), and a refused connect.
+        ureq::Error::Io(io) => {
+            io.kind() == std::io::ErrorKind::ConnectionRefused
+                || io
+                    .to_string()
+                    .starts_with("failed to lookup address information")
+        }
+        _ => false,
+    }
+}
+
 fn mark(f: &ShotFiles, input: &Value) -> std::io::Result<()> {
     write_atomic(
         &f.marker,
@@ -1344,6 +1359,17 @@ fn submit(
         .send(input.to_string().as_bytes());
     let mut resp = match sent {
         Ok(r) => r,
+        // No address or no connection: nothing was sent, so nothing can be charged (eval 7 Dec 2026: a DNS failure was
+        // reported as a possible double charge, with a marker to delete by hand).
+        Err(e) if never_sent(&e) => {
+            release(&c);
+            let _ = std::fs::remove_file(&f.marker);
+            return Err(err(
+                Exit::ProviderRetryable,
+                format!("cannot reach {}: {e}; nothing was sent", g.name),
+                format!("Check the network or the row's base address (`scriptvox providers test {}`), then run the same command again.", g.name),
+            ));
+        }
         // The request may have reached the provider: keep the marker and the reservation.
         Err(e) => {
             return Err(err(
@@ -1680,6 +1706,24 @@ fn hold_filter(r: [f64; 4], l: [f64; 4]) -> String {
 #[cfg(test)]
 mod chain_tests {
     use super::*;
+
+    /// A host with no address or a refused connect sent nothing; a timeout after connect may have reached the provider.
+    #[test]
+    fn only_a_request_that_never_left_is_free_to_send_again() {
+        use std::io::{Error as IoError, ErrorKind};
+        let dns = std::net::ToSocketAddrs::to_socket_addrs("no-such-host.invalid:443").unwrap_err();
+        assert!(never_sent(&ureq::Error::Io(dns)));
+        assert!(never_sent(&ureq::Error::HostNotFound));
+        assert!(never_sent(&ureq::Error::Io(IoError::from(
+            ErrorKind::ConnectionRefused
+        ))));
+        assert!(!never_sent(&ureq::Error::Io(IoError::from(
+            ErrorKind::TimedOut
+        ))));
+        assert!(!never_sent(&ureq::Error::Io(IoError::from(
+            ErrorKind::ConnectionReset
+        ))));
+    }
 
     #[test]
     fn a_later_segment_is_held_to_the_look_of_the_first() {

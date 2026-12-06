@@ -2082,12 +2082,12 @@ pub fn run(mut a: Args) -> Envelope {
     if let Some(c) = a
         .captions
         .as_deref()
-        .filter(|c| !["karaoke", "pop", "reveal"].contains(c))
+        .filter(|c| !["karaoke", "pop", "reveal", "none"].contains(c))
     {
         return fail(
             Exit::Usage,
             format!("unknown caption style {c}"),
-            Some("Use \"captions\": \"karaoke\", \"pop\" or \"reveal\"."),
+            Some("Use \"captions\": \"karaoke\", \"pop\", \"reveal\" or \"none\"."),
         );
     }
     if let Some((e, fix)) = a.caption_style().check(a.captions.as_deref()) {
@@ -3961,6 +3961,18 @@ pub fn run(mut a: Args) -> Envelope {
             let mut ass = paper(crate::cards::insert(&ass, family, size, &card_events));
             if let Some(c) = a.accent.as_deref().and_then(crate::captions::ass_colour) {
                 ass = ass.replace(crate::captions::ACCENT, &c);
+            }
+            // `captions: none`: no caption line in the picture (a talk to cut later, a platform that adds its own);
+            // the hook, cards and labels stay, and the SRT and VTT files are still written (eval 7 Dec 2026).
+            if a.captions.as_deref() == Some("none") {
+                ass = ass
+                    .lines()
+                    .filter(|l| {
+                        !(l.starts_with("Dialogue: 0,")
+                            && [",Cap,", ",Cap2,"].iter().any(|c| l.contains(c)))
+                    })
+                    .map(|l| format!("{l}\n"))
+                    .collect();
             }
             std::fs::write(dir.join("captions.ass"), ass)?;
             std::fs::write(dir.join("captions.srt"), to_srt(cp, cw))?;

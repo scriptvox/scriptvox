@@ -468,6 +468,43 @@ fn reframe_refuses_a_scriptvox_video_made_in_another_frame() {
     let (code, v) = run(&["--crop-text"]);
     assert_eq!(code, Some(0), "{v}");
     assert_eq!(v["metrics"]["size"], "1080x1920");
+    // `captions: none` with nothing else on the frame has no text to cut (eval 7 Dec); a hook still has.
+    for (recipe, code) in [
+        (
+            r#"{"scriptvox":"0.0.1","request":{"aspect":"16:9","captions":"none"}}"#,
+            Some(0),
+        ),
+        (
+            r#"{"scriptvox":"0.0.1","request":{"aspect":"16:9","captions":"none","hook":"Hi"}}"#,
+            Some(2),
+        ),
+    ] {
+        let st = std::process::Command::new(&ff)
+            .current_dir(d.path())
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=640x360:rate=30:d=1",
+            ])
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:d=1",
+                "-pix_fmt",
+                "yuv420p",
+                "-shortest",
+            ])
+            .args(["-metadata", &format!("comment={recipe}"), "-y", "made.mp4"])
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let (c, v) = run(&[]);
+        assert_eq!(c, code, "{recipe}: {v}");
+    }
 }
 
 #[test]

@@ -2908,10 +2908,33 @@ pub fn fail_on_gate(mut env: Envelope, pick: impl Fn(&str) -> bool) -> Envelope 
 /// The frame a ScriptVox MP4 was made in, when a crop to `shape` would cut its burned captions and cards.
 pub fn crop_cuts_text(ff: &Ffmpeg, input: &Path, shape: &str) -> Option<String> {
     let r = ff.recipe(input).ok()?;
-    let made = r["request"]["aspect"]
-        .as_str()
-        .unwrap_or("9:16")
-        .to_string();
+    // `captions: none` and nothing else laid out on the frame (eval 7 Dec 2026: a talk made to be cut into shorts):
+    // no text to cut. Any field that draws on the frame keeps the refusal.
+    let q = &r["request"];
+    let set = |v: &serde_json::Value| {
+        !(v.is_null() || v == false || v.as_array().is_some_and(|a| a.is_empty()))
+    };
+    let drawn = [
+        "hook",
+        "outro",
+        "brand",
+        "logo",
+        "sources_card",
+        "captions_second",
+        "captions_file",
+        "waveform",
+    ]
+    .iter()
+    .any(|k| set(&q[k]))
+        || q["scenes"].as_array().into_iter().flatten().any(|sc| {
+            ["card", "cards", "html", "overlay", "inset"]
+                .iter()
+                .any(|k| set(&sc[k]))
+        });
+    if q["captions"] == "none" && !drawn {
+        return None;
+    }
+    let made = q["aspect"].as_str().unwrap_or("9:16").to_string();
     (made != shape).then_some(made)
 }
 

@@ -183,3 +183,12 @@ only the order and the spread); the open (O) rows above.
 | MCP setup | yes: `setup mcp --client cursor --dry-run` | 1 | F: the dry run's `next` was the generic `scriptvox demo --json`; now the same command without `--dry-run`. The README has an agent quickstart (a brief, the CLI loop, an MCP `tools/call`), each line run on 6 Dec | restarting the client |
 
 Not done: the local image model was not installed on this machine (5 GB, the person's yes), so the photo came from a made clip.
+
+## Eval, 7 Dec (one new sentence)
+
+"Cut this 1 minute talk into three vertical shorts with captions" (the talk: a 16:9 video the tool made from a 3 paragraph script).
+
+| Request | Led to it | Calls | Gap found (fixed: F; open: O) | Person or UI |
+|---|---|---|---|---|
+| A talk with no captions in the picture (the source) | no, then yes | 3 | F: `make --captions none` failed and clap's tip named `--duration`; now an unknown flag of `make` or `plan` that is a brief field says so and names `schema brief`. F: there was no way to make a video without burned captions; now `"captions": "none"` (SRT and VTT still written). | none |
+| The shorts | yes: `clips --plan` | 1 | F: `clips` refused any 16:9 ScriptVox video for a 9:16 crop, also one with no text on the frame; now `captions: none` with nothing else drawn is allowed (a hook, card, logo and the like keep the refusal). F: the speech to text host did not resolve (DNS), and the error was `SVX_UNCONFIRMED_CHARGE` ("may charge twice", delete a marker by hand); now a request that never left (no address, refused connect) frees its reservation and marker and is exit 5, retryable. O: the shorts themselves need a speech to text row and its host was down at the time. | none |

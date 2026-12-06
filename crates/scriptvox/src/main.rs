@@ -12,6 +12,20 @@ use std::process::ExitCode;
 /// Internal RVX-RPC protocol version (PLAN-R1 §2.4).
 const PROTO: &str = "1.0";
 
+/// The unknown `--x-y` flag of `make` or `plan` when `x_y` is a top-level field of the brief.
+fn brief_field(command: &str, e: &clap::Error) -> Option<String> {
+    use clap::error::{ContextKind, ContextValue};
+    if !matches!(command, "make" | "plan") || e.kind() != clap::error::ErrorKind::UnknownArgument {
+        return None;
+    }
+    let Some(ContextValue::String(bad)) = e.get(ContextKind::InvalidArg) else {
+        return None;
+    };
+    let name = bad.strip_prefix("--")?.split('=').next()?.replace('-', "_");
+    let schema = serde_json::to_value(schemars::schema_for!(scriptvox::brief::Brief)).ok()?;
+    schema["properties"].get(&name).map(|_| name)
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().collect();
     // `scriptvox plan ...` is `scriptvox make ... --plan`.
@@ -96,39 +110,43 @@ fn main() -> ExitCode {
                 &command,
                 Exit::Usage,
                 msg,
-                Some(
-                    if command.is_empty()
-                        || command.starts_with('-')
-                        || Cli::command().find_subcommand(&command).is_none()
-                    {
-                        "Run `scriptvox --help` to see the commands.".into()
-                    } else {
-                        // Clap's usage line names the required flags (agent-first eval 5 Dec: `presenter pic.png
-                        // voice.mp3` needs `--audio`, and the fix only said to read the help).
-                        // The command's own usage, down its subcommands (`serve token add`); clap's error line
-                        // would list the flags given too (`--json`).
-                        let mut c = Cli::command();
-                        c.build();
-                        let mut path = vec!["scriptvox".to_string()];
-                        for a in args.iter().skip(1).filter(|a| !a.starts_with('-')) {
-                            // Words before the command are values of global flags (`--approve <id> make`).
-                            match c.find_subcommand(a.as_str()).cloned() {
-                                Some(s) => {
-                                    path.push(a.clone());
-                                    c = s;
-                                }
-                                None if path.len() == 1 => {}
-                                None => break,
-                            }
-                        }
-                        let usage = c.render_usage().to_string();
-                        let usage = usage.trim().trim_start_matches("Usage: ");
-                        format!(
-                            "Its usage: `{usage}`. Run `{} --help` for the options.",
-                            path.join(" ")
+                Some(if let Some(f) = brief_field(&command, &e) {
+                    // `make --captions none`: captions is a field of the brief, not a flag (agent-first eval
+                    // 7 Dec); clap's tip named `--duration`.
+                    format!(
+                            "`{f}` is a field of the brief, not a flag: write it in a brief JSON (`\"{f}\": ...`) and give `--brief b.json`. `scriptvox schema brief` lists the fields and their values."
                         )
-                    },
-                ),
+                } else if command.is_empty()
+                    || command.starts_with('-')
+                    || Cli::command().find_subcommand(&command).is_none()
+                {
+                    "Run `scriptvox --help` to see the commands.".into()
+                } else {
+                    // Clap's usage line names the required flags (agent-first eval 5 Dec: `presenter pic.png
+                    // voice.mp3` needs `--audio`, and the fix only said to read the help).
+                    // The command's own usage, down its subcommands (`serve token add`); clap's error line
+                    // would list the flags given too (`--json`).
+                    let mut c = Cli::command();
+                    c.build();
+                    let mut path = vec!["scriptvox".to_string()];
+                    for a in args.iter().skip(1).filter(|a| !a.starts_with('-')) {
+                        // Words before the command are values of global flags (`--approve <id> make`).
+                        match c.find_subcommand(a.as_str()).cloned() {
+                            Some(s) => {
+                                path.push(a.clone());
+                                c = s;
+                            }
+                            None if path.len() == 1 => {}
+                            None => break,
+                        }
+                    }
+                    let usage = c.render_usage().to_string();
+                    let usage = usage.trim().trim_start_matches("Usage: ");
+                    format!(
+                        "Its usage: `{usage}`. Run `{} --help` for the options.",
+                        path.join(" ")
+                    )
+                }),
             )
         }
     };
