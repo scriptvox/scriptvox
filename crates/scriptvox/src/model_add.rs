@@ -323,12 +323,22 @@ fn siblings(info: &Value) -> Vec<Sib> {
         .flatten()
         .filter_map(|s| {
             Some(Sib {
-                file: s["rfilename"].as_str()?.to_string(),
+                file: s["rfilename"]
+                    .as_str()
+                    .filter(|f| plain_name(f))?
+                    .to_string(),
                 bytes: s["size"].as_u64().or(s["lfs"]["size"].as_u64())?,
                 sha256: s["lfs"]["sha256"].as_str().map(String::from),
             })
         })
         .collect()
+}
+
+/// A repo file name from the Hub is the repo's own text, and its last part names the installed file: only plain parts
+/// split by `/` (no `..`, no backslash or drive colon, which Windows reads as folders), so the file stays in its folder.
+fn plain_name(f: &str) -> bool {
+    f.split('/')
+        .all(|p| !p.is_empty() && p != "." && p != ".." && !p.contains(['\\', ':', '\0']))
 }
 
 /// The one file to fetch: the named one, else the only whole-file candidate at the top of the repo.
@@ -761,6 +771,18 @@ pub fn add(a: Args) -> Envelope {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_hub_file_name_with_a_folder_trick_is_not_a_choice() {
+        let info = serde_json::json!({"siblings": [
+            {"rfilename": "..\\..\\x.safetensors", "size": 1},
+            {"rfilename": "a/../x.gguf", "size": 1},
+            {"rfilename": "C:x.gguf", "size": 1},
+            {"rfilename": "/x.gguf", "size": 1},
+            {"rfilename": "sub/model.safetensors", "size": 1},
+            {"rfilename": "model.safetensors", "size": 1}]});
+        let names: Vec<String> = super::siblings(&info).into_iter().map(|s| s.file).collect();
+        assert_eq!(names, ["sub/model.safetensors", "model.safetensors"]);
+    }
     use super::*;
 
     fn safetensors(keys: &[&str]) -> Vec<u8> {

@@ -268,6 +268,11 @@ fn remake_detach_refuses_a_bad_recipe_before_any_run_starts() {
     let outside = tempfile::tempdir().unwrap();
     let secret = outside.path().join("private.wav");
     std::fs::copy(p.join("voice.mp3"), &secret).unwrap();
+    std::fs::write(
+        outside.path().join("cues.srt"),
+        "1\n00:00:00,000 --> 00:00:01,000\nsecret\n",
+    )
+    .unwrap();
     let request = |extra: Value| {
         let mut r = serde_json::json!({
             "script": "hi there", "lang": "en", "tts": null, "voice": null, "local_only": false, "out": null,
@@ -283,6 +288,14 @@ fn remake_detach_refuses_a_bad_recipe_before_any_run_starts() {
         // A file outside the project as the narration: it would be the sound of the new video.
         (
             request(serde_json::json!({"narration": secret})),
+            1,
+            "SVX_PATH_OUTSIDE_ROOT",
+        ),
+        // Caption cues from a file outside the project: its text would be burned into the video.
+        (
+            request(
+                serde_json::json!({"narration": "voice.mp3", "captions_file": outside.path().join("cues.srt")}),
+            ),
             1,
             "SVX_PATH_OUTSIDE_ROOT",
         ),

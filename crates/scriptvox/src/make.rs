@@ -1066,6 +1066,8 @@ fn file_outside_project(a: &Args) -> Option<PathBuf> {
     a.narration
         .iter()
         .chain(a.font.iter())
+        .chain(a.captions_file.iter())
+        .chain(a.voice_sample.iter())
         .chain(a.logo.iter().map(|l| &l.file))
         .chain(scenes.clone().filter_map(|s| s.overlay.as_ref()))
         .chain(scenes.clone().filter_map(|s| s.html.as_ref()))
