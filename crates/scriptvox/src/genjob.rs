@@ -1583,12 +1583,18 @@ pub fn run_chain(
         with_image = true;
     }
     // A cut on the shared frame: each later segment drops its first frame, which is the last of the one before.
+    // Each later segment is held to the light, contrast and colour of segment 1 (drift grows with each segment).
+    let first_look = look(ff, &parts[0]);
     let mut args = Vec::new();
     let mut graph = String::new();
     for (k, p) in parts.iter().enumerate() {
         args.extend(["-i".to_string(), p.clone()]);
         let drop = if k == 0 { "" } else { "trim=start_frame=1," };
-        graph += &format!("[{k}:v]{drop}setpts=PTS-STARTPTS[v{k}];");
+        let hold = match (k, first_look) {
+            (1.., Some(r)) => look(ff, p).map(|l| hold_filter(r, l)).unwrap_or_default(),
+            _ => String::new(),
+        };
+        graph += &format!("[{k}:v]{drop}format=yuv420p,{hold}setpts=PTS-STARTPTS[v{k}];");
     }
     for k in 0..parts.len() {
         graph += &format!("[v{k}]");
@@ -1612,9 +1618,123 @@ pub fn run_chain(
     Ok((out, spent))
 }
 
+/// The look of a clip, from FFmpeg `signalstats` on 2 frames a second: the means of YLOW, YHIGH (the 10th and 90th
+/// percentile of the light), UAVG and VAVG. None when FFmpeg cannot read it: the join then keeps the clip as it is.
+fn look(ff: &crate::engine_ffmpeg::Ffmpeg, clip: &str) -> Option<[f64; 4]> {
+    let args: Vec<String> = [
+        "-i",
+        clip,
+        "-vf",
+        "fps=2,signalstats,metadata=print:file=-",
+        "-f",
+        "null",
+        "-",
+    ]
+    .map(String::from)
+    .to_vec();
+    let args = crate::media_gate::guard(Path::new("."), &args).ok()?;
+    let out = ff
+        .command()
+        .args(["-hide_banner", "-nostdin", "-loglevel", "error"])
+        .args(args)
+        .output()
+        .ok()?;
+    looks_from(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn looks_from(log: &str) -> Option<[f64; 4]> {
+    let keys = ["YLOW", "YHIGH", "UAVG", "VAVG"];
+    let (mut sum, mut n) = ([0.0; 4], [0u32; 4]);
+    for line in log.lines() {
+        for (i, k) in keys.iter().enumerate() {
+            if let Some(v) = line.strip_prefix(&format!("lavfi.signalstats.{k}=")) {
+                if let Ok(v) = v.trim().parse::<f64>() {
+                    sum[i] += v;
+                    n[i] += 1;
+                }
+            }
+        }
+    }
+    n.iter()
+        .all(|&c| c > 0)
+        .then(|| std::array::from_fn(|i| sum[i] / f64::from(n[i])))
+}
+
+/// The 8-bit `lutyuv` that moves the look `l` of a segment to the look `r` of segment 1: the light range by a gain
+/// and an offset, each colour plane by an offset.
+// ponytail: global per segment, not per frame; the limits (gain 0.8 to 1.25, colour 12 steps) keep a true change of
+// the scene inside a shot from being undone. Upgrade: a per-frame match near the seam if a long shot needs it.
+fn hold_filter(r: [f64; 4], l: [f64; 4]) -> String {
+    let gain = ((r[1] - r[0]) / (l[1] - l[0]).max(1.0)).clamp(0.8, 1.25);
+    let (du, dv) = (
+        (r[2] - l[2]).clamp(-12.0, 12.0),
+        (r[3] - l[3]).clamp(-12.0, 12.0),
+    );
+    format!(
+        "lutyuv=y='clip((val-{:.2})*{gain:.4}+{:.2},0,255)':u='clip(val+{du:.2},0,255)':v='clip(val+{dv:.2},0,255)',",
+        l[0], r[0]
+    )
+}
+
 #[cfg(test)]
 mod chain_tests {
     use super::*;
+
+    #[test]
+    fn a_later_segment_is_held_to_the_look_of_the_first() {
+        let log = "frame:0\nlavfi.signalstats.YLOW=40\nlavfi.signalstats.YHIGH=200\nlavfi.signalstats.UAVG=128\nlavfi.signalstats.VAVG=130\nframe:1\nlavfi.signalstats.YLOW=60\nlavfi.signalstats.YHIGH=220\nlavfi.signalstats.UAVG=126\nlavfi.signalstats.VAVG=132\n";
+        assert_eq!(super::looks_from(log), Some([50.0, 210.0, 127.0, 131.0]));
+        assert_eq!(super::looks_from("frame:0\n"), None);
+        // Brighter and flatter: the gain and the offsets bring it back; the limits stop a large change.
+        let f = super::hold_filter([20.0, 200.0, 128.0, 128.0], [60.0, 180.0, 120.0, 150.0]);
+        assert!(f.contains("(val-60.00)*1.2500+20.00"), "{f}");
+        assert!(f.contains("val+8.00") && f.contains("val+-12.00"), "{f}");
+        let Ok(ff) = crate::engine_ffmpeg::Ffmpeg::locate(false, true) else {
+            return;
+        };
+        // On real frames: a grey segment and a brighter one; after the hold the second reads like the first.
+        let d = tempfile::tempdir().unwrap();
+        let clip = |name: &str, c: &str| {
+            let p = d.path().join(name);
+            let args: Vec<String> = [
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color=c={c}:s=64x64:d=1,format=yuv420p,noise=alls=20:allf=t"),
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+            ]
+            .map(String::from)
+            .into_iter()
+            .chain([p.display().to_string()])
+            .collect();
+            ff.run(Path::new("."), &args, None).unwrap();
+            p.display().to_string()
+        };
+        let (a, b) = (clip("a.mp4", "0x606060"), clip("b.mp4", "0x909090"));
+        let (ra, rb) = (super::look(&ff, &a).unwrap(), super::look(&ff, &b).unwrap());
+        assert!(rb[0] - ra[0] > 30.0, "{ra:?} {rb:?}");
+        let out = d.path().join("held.mp4").display().to_string();
+        let args: Vec<String> = [
+            "-i",
+            &b,
+            "-vf",
+            super::hold_filter(ra, rb).trim_end_matches(','),
+            "-c:v",
+            "libx264",
+            &out,
+        ]
+        .map(String::from)
+        .to_vec();
+        ff.run(Path::new("."), &args, None).unwrap();
+        let held = super::look(&ff, &out).unwrap();
+        assert!(
+            (held[0] - ra[0]).abs() < 4.0 && (held[1] - ra[1]).abs() < 4.0,
+            "{ra:?} {held:?}"
+        );
+    }
 
     #[test]
     fn a_long_ask_on_a_short_row_is_a_chain_only_with_image_to_video() {

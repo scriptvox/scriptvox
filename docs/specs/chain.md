@@ -25,6 +25,10 @@ tools call it "extend".
 - The last frame: FFmpeg reads the last second and keeps its last frame (`<shot>_seg<k>_last.png` in the run folder).
 - The join: a cut on the shared frame. Each later segment drops its first frame (the last frame of the one before),
   then the whole is cut to the asked length. The sound of the parts is dropped.
+- The hold (6 Dec 2026): before the join, each later segment is held to the look of segment 1. FFmpeg `signalstats`
+  on 2 frames a second gives each part the means of YLOW and YHIGH (10th and 90th percentile of the light), UAVG and
+  VAVG; a `lutyuv` moves the light range by a gain (0.8 to 1.25) and an offset, and each colour plane by an offset (at
+  most 12 steps). The limits keep a true change of the scene. A part FFmpeg cannot measure is joined as it is.
 - Jobs: `<shot>_seg1` to `<shot>_segN` (`clip_seg1` for `generate`, `scene2_seg1` for `make`), one after another,
   never at once: a segment needs the one before. Time is n x one clip. A rerun resumes each job and pays nothing again.
 - FFmpeg and an H.264 encoder are checked before the first job, so a chain that cannot be joined is not paid for.
@@ -53,8 +57,11 @@ Tests: `tests/generate.rs` (`a_long_shot_on_a_short_row_...`, `a_brief_scene_lon
 
 ## Not done
 
-- No real GPU run yet: how far a face or a colour drifts over 4 segments is not measured. The OpenArt row "Clips of
-  15 to 30 s" stays partial until one proves it.
+- Drift measured on the 20 s FastWan chain of 5 Dec (4 segments of 5 s), as (mean light, light range, U, V):
+  before 105.5/101.1/124.8/136.1, 91.4/104.9/126.1/138.9, 83.1/98.8/128.5/142.8, 78.3/94.9/131.1/146.1 (the light
+  falls 26 % and the colour goes red); with the hold 105.5/101.1/124.8/136.2, 108.7/100.8/124.1/135.9,
+  108.7/101.5/124.5/135.9, 107.3/101.7/124.1/136.2. The content still drifts (segment 4 shows another boat): the hold
+  fixes light and colour only. Unit test `a_later_segment_is_held_to_the_look_of_the_first`.
 - No cross-fade: a cut on the shared frame only.
 - Takes (`takes`) and the parallel clip jobs leave a chained scene out: it is one shot of its own.
 - A row that gives another size on image to video than on text to video fails the join.
