@@ -893,7 +893,36 @@ pub fn transcribe_speakers(
     crate::opentts::stt_gate(&row, &wav)
         .map_err(|m| Box::new(crate::plan::approval_fail("analyze", m)))?;
     let long = std::fs::metadata(&wav).is_ok_and(|m| m.len() > WINDOW_BYTES);
-    let hear = |file: &Path, job: &str| hear_file(&row, file, lang, &hint, dir, job, speakers);
+    // A service row that cannot be reached (nothing was sent) gives way to the free local row when it is installed
+    // (eval 7 Dec 2026: the configured host did not resolve and `clips` stopped, with the local row on disk).
+    let local = crate::generators::local_stt();
+    let fell = std::cell::Cell::new(false);
+    let hear = |file: &Path, job: &str| {
+        if !fell.get() {
+            match hear_file(&row, file, lang, &hint, dir, job, speakers) {
+                Err(e)
+                    if !speakers
+                        && row.name != local.name
+                        && crate::provision::whisper_ready()
+                        && e.error
+                            .as_ref()
+                            .is_some_and(|x| x.message.ends_with("nothing was sent")) =>
+                {
+                    fell.set(true)
+                }
+                other => return other,
+            }
+        }
+        hear_file(
+            &local,
+            file,
+            lang,
+            &hint,
+            dir,
+            &format!("{job}-local"),
+            speakers,
+        )
+    };
     let mut doc = if long {
         // Too big for one request: windows that overlap, each its own job, so a rerun picks up where one broke.
         let secs = ff.duration(&wav).unwrap_or(total);
@@ -951,7 +980,7 @@ pub fn transcribe_speakers(
     });
     let pace = (words as f64 / speech.max(1.0) * 60.0).round();
     Ok((
-        json!({"language": v["language"], "text": v["text"], "words": words, "sentences": sentences(&all), "file": doc, "term_fixes": term_fixes, "row": row.name, "reads_well": row.reads_well}),
+        json!({"language": v["language"], "text": v["text"], "words": words, "sentences": sentences(&all), "file": doc, "term_fixes": term_fixes, "row": if fell.get() { &local.name } else { &row.name }, "reads_well": if fell.get() { local.reads_well } else { row.reads_well }, "unreachable_row": fell.get().then_some(&row.name)}),
         pace,
     ))
 }
