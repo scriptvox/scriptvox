@@ -975,6 +975,25 @@ pub(crate) fn outside_roots(
             .split_once('=')
             .filter(|_| a.starts_with("--"))
             .map_or(a.as_str(), |x| x.1);
+        // An inline brief or patch (`make '{...}'`): the same check as a brief file, from the working folder.
+        if let Some(doc) = value
+            .trim_start()
+            .starts_with('{')
+            .then(|| serde_json::from_str::<Value>(value).ok())
+            .flatten()
+        {
+            if persona_read(&doc) {
+                return say("read", &personas);
+            }
+            let mut inner = Vec::new();
+            strings_in(&doc, &mut inner);
+            for q in inner.iter().flat_map(|s| named_paths(s, &[cwd])) {
+                if !readable(&q) {
+                    return say("read", &q);
+                }
+            }
+            continue;
+        }
         for p in named_paths(value, &[cwd]) {
             if !readable(&p) {
                 return say("read", &p);
@@ -1852,6 +1871,11 @@ mod tests {
         assert!(no("check", &[&a]).is_none());
         assert!(no("edit", &[&a, "--speed", "1.1", "--out", "e.mp4"]).is_none());
         assert!(no("check", &[&secret]).unwrap().contains("read"));
+        // An inline brief is held as a brief file is: a path inside it is checked too.
+        let inline = |p: &str| serde_json::json!({"script": "x", "logo": p}).to_string();
+        assert!(no("make", &[&inline(&secret)]).is_some(), "inline brief");
+        assert!(no("make", &[&format!("--brief={}", inline(&secret))]).is_some());
+        assert!(no("make", &[&inline(&a)]).is_none());
         assert!(
             no("edit", &[&a, &format!("--logo={secret}")]).is_some(),
             "flag=value"

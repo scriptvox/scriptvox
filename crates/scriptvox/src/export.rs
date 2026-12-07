@@ -35,6 +35,44 @@ pub struct Args {
     pub cover: Option<Cover>,
     /// `--bundle`: a folder or a `.zip` that opens from any computer (docs/specs/export-bundle.md).
     pub bundle: Option<PathBuf>,
+    /// `--chapters "0:00 Intro; 1:20 Setup"`: chapters an agent chose (from `analyze --transcript`), in place of the
+    /// scenes' own. Checked at the start; a video file has no others.
+    pub chapters: Option<String>,
+}
+
+/// `0:00 Intro; 1:20 Setup; 1:02:03 End`: `;` or a new line between chapters, a time (H:MM:SS, M:SS or seconds) then
+/// the title. The times go up and the first is 0.
+pub fn parse_chapters(s: &str) -> Result<Vec<(f64, String)>, String> {
+    let mut out: Vec<(f64, String)> = Vec::new();
+    for part in s
+        .split([';', '\n'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        let (t, title) = part.split_once(char::is_whitespace).unwrap_or((part, ""));
+        let title = title.trim();
+        let mut secs = 0.0;
+        for n in t.split(':') {
+            let v: f64 = n
+                .parse()
+                .map_err(|_| format!("\"{part}\" does not start with a time"))?;
+            secs = secs * 60.0 + v;
+        }
+        if title.is_empty() || t.split(':').count() > 3 || !secs.is_finite() || secs < 0.0 {
+            return Err(format!("\"{part}\" is not a time and a title"));
+        }
+        if out.last().is_some_and(|l| secs <= l.0) {
+            return Err(format!(
+                "\"{part}\" does not come after the chapter before it"
+            ));
+        }
+        out.push((secs, title.to_string()));
+    }
+    match out.first() {
+        None => Err("no chapter given".into()),
+        Some(f) if f.0 != 0.0 => Err("the first chapter must start at 0:00".into()),
+        _ => Ok(out),
+    }
 }
 
 /// A cover picture to make, with the money flags of the command line: the same ones `generate` takes.
@@ -576,6 +614,13 @@ pub fn run(mut a: Args) -> Envelope {
             Exit::Usage,
             "--gif takes 1 to 15 seconds",
             "Give for example --gif 3, or --gif alone for the first 6 s.",
+        );
+    }
+    if let Some(Err(e)) = a.chapters.as_deref().map(parse_chapters) {
+        return fail(
+            Exit::Usage,
+            format!("--chapters: {e}"),
+            "Give a time and a title for each, split by ';', the first at 0:00: --chapters \"0:00 Intro; 1:20 Setup\".",
         );
     }
     let Some(b) = a.bundle.take() else {
@@ -1128,7 +1173,21 @@ fn folder(a: Args) -> Envelope {
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
-    let ch = chapters(&req, &words);
+    let ch = match a.chapters.as_deref().map(parse_chapters) {
+        Some(Ok(c)) => c,
+        _ => chapters(&req, &words),
+    };
+    if let Some(last) = ch.last().filter(|c| a.chapters.is_some() && c.0 >= secs) {
+        return fail(
+            Exit::Usage,
+            format!(
+                "--chapters: {} starts after the end of the video ({})",
+                last.1,
+                clock(secs)
+            ),
+            "Give chapter times inside the video.",
+        );
+    }
     // The first clause when the sentence is long: a title never stops in mid sentence.
     let title_text = match a.title.as_deref().filter(|t| !t.trim().is_empty()) {
         Some(t) => title(t, 100),
@@ -1245,6 +1304,11 @@ fn folder(a: Args) -> Envelope {
         return fail(Exit::Error, e.to_string(), "Check the folder.");
     }
     let mut env = Envelope::ok("export");
+    if a.chapters.is_some() && !youtube_chapters_ok(&ch, secs) {
+        env.findings.push(json!({"gate": "chapters", "status": "warn",
+            "detail": "the chapters are in the MP4, but YouTube shows chapters only when there are at least 3, the first at 0:00, each 10 s or longer; so the YouTube description has none",
+            "fix": "Join the short chapters, or give at least 3."}));
+    }
     if caption_cover {
         let run = if file.is_some() {
             "<run>"
@@ -1839,6 +1903,30 @@ mod tests {
                 && a.contains("paletteuse=dither=bayer")
                 && a.ends_with("-loop 0 p.gif")
         );
+    }
+
+    #[test]
+    fn given_chapters_are_read_and_bad_ones_named() {
+        let c = parse_chapters("0:00 Intro; 1:20 Setup and tools\n1:02:03 End").unwrap();
+        assert_eq!(
+            c,
+            vec![
+                (0.0, "Intro".into()),
+                (80.0, "Setup and tools".into()),
+                (3723.0, "End".into())
+            ]
+        );
+        assert!(parse_chapters("0:05 Intro; 1:00 B")
+            .unwrap_err()
+            .contains("0:00"));
+        assert!(parse_chapters("0:00 A; 0:00 B")
+            .unwrap_err()
+            .contains("after"));
+        assert!(
+            parse_chapters("0:00; 1:00 B").is_err(),
+            "a chapter with no title"
+        );
+        assert!(parse_chapters("Intro 0:00").is_err());
     }
 
     #[test]

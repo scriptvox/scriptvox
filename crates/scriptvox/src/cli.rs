@@ -749,6 +749,11 @@ pub enum Cmd {
         /// A folder or `.zip` to hand on: the export plus brief, receipt, sheets and an index.html with relative links.
         #[arg(long, value_name = "FOLDER|ZIP", conflicts_with = "dir")]
         bundle: Option<PathBuf>,
+        /// Chapters to use in place of the scenes' own (a video file has none): a time and a title each, split by ';',
+        /// the first at 0:00 (`0:00 Intro; 1:20 Setup; 3:05 Questions`). Take the times from `analyze --transcript`.
+        /// They go in the MP4, metadata.json and the YouTube description (at least 3, each 10 s or longer).
+        #[arg(long, value_name = "TEXT")]
+        chapters: Option<String>,
     },
     /// Read a video like an editor: shots, pace, loudness, one frame per shot; `--transcript` adds the words, `--shots` each shot apart.
     Analyze {

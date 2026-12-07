@@ -615,7 +615,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             Ok(()) => std::process::exit(0),
             Err(e) => Envelope::fail("mcp", Exit::Error, format!("mcp: {e}"), Some("Each --read-root and --write-root must be a folder that exists.".into())),
         },
-        Some(Cmd::Export { run, dir, gif, title, tags, format, overlay, timeline, stems, max_mb, soft_subs, cover_prompt, cover_model, check_links, bundle }) => { let links = check_links.then(|| run.clone()); let env = scriptvox::export::run(scriptvox::export::Args { run, dir, gif, title, tags, formats: format, overlay, timeline, stems, max_mb, soft_subs, use_system: cli.use_system, bundle,
+        Some(Cmd::Export { run, dir, gif, title, tags, format, overlay, timeline, stems, max_mb, soft_subs, cover_prompt, cover_model, check_links, bundle, chapters }) => { let links = check_links.then(|| run.clone()); let env = scriptvox::export::run(scriptvox::export::Args { run, dir, gif, title, tags, formats: format, overlay, timeline, stems, max_mb, soft_subs, use_system: cli.use_system, bundle, chapters,
             cover: cover_prompt.map(|prompt| scriptvox::export::Cover { prompt, model: cover_model, approve: cli.approve, max_spend: cli.max_spend, plan_only: cli.plan, idempotency_key: cli.idempotency_key }) });
             // R9: behind a flag, because it needs the network.
             match links { Some(run) if env.ok && !cli.plan => scriptvox::research::link_check(env, &run), _ => env } }

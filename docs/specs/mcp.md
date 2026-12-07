@@ -52,3 +52,5 @@ A client reads `tools/list` at every start, so its size is a cost for every sess
 
 Not done: the rival's claimed 21.7 KB. The rest is the JSON of 300 fields and the annotations of each tool. Not measured: if a real client picks the right field as often with the short text as with the long one.
 - 7 Dec 2026: a field whose value may be left out (`export` `gif`, `edit` `captions`) is typed as its value or a boolean; `true` gives the flag alone, `false` leaves it out (before, `captions: true` became `--captions true`). A flag whose value names its choices (`stack|side|inset|circle`) has them at the end of its description as `Values: ...`, as the first-sentence cut lost them (8 fields).
+
+Roots, 8 Dec 2026: an argument that is a JSON document (an inline brief or patch, `make '{...}'`, `--brief={...}`) gets the same read-root check as a brief file: every path in it, from the working folder, and a named persona.

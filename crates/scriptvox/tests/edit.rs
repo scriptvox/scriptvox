@@ -892,6 +892,39 @@ fn export_takes_a_file_and_says_its_terms_are_unknown() {
     // No receipt: terms not known, so null and no note (audit M1).
     assert_eq!(meta["commercial_ok"], serde_json::Value::Null);
     assert!(v["terms_note"].is_null(), "{v}");
+    // Chapters an agent gives (sentence 29): in the MP4 and metadata.json; under YouTube's rules, a warning.
+    let ex = |ch: &str| {
+        let o = common::bin()
+            .current_dir(d.path())
+            .env("SCRIPTVOX_FFMPEG", &ff)
+            .args(["export", "j.mp4", "--chapters", ch, "--json"])
+            .output()
+            .unwrap();
+        (
+            o.status.code(),
+            serde_json::from_slice::<Value>(&o.stdout).unwrap(),
+        )
+    };
+    let (code, v) = ex("0:00 Start; 0:01 Second part");
+    assert_eq!(code, Some(0), "{v}");
+    let meta: Value = serde_json::from_str(
+        &std::fs::read_to_string(v["artifacts"]["metadata"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(meta["chapters"][1]["title"], "Second part", "{meta}");
+    assert_eq!(meta["chapters_in_mp4"], true, "{meta}");
+    assert!(v["findings"].to_string().contains("\"chapters\""), "{v}");
+    let (code, v) = ex("0:00 Start; 0:05 Too late");
+    assert_eq!(code, Some(2), "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("after the end"),
+        "{v}"
+    );
+    let (code, v) = ex("0:03 Start");
+    assert_eq!(code, Some(2), "{v}");
 }
 
 #[test]
