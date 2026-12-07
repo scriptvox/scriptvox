@@ -1409,6 +1409,45 @@ pub fn with_hook(ass: &str, lines: &[String], font: &str, size: u32, secs: f64) 
     out
 }
 
+/// The caption document with only the hook (and the corner label), the hook whole for the whole time: the text of
+/// the hook cover, the frame that export makes `cover.jpg` (no caption page under the title, eval 7 Dec). None
+/// with no hook.
+pub fn hook_only(ass: &str) -> Option<String> {
+    let mut out = String::with_capacity(ass.len());
+    let mut hook = false;
+    for l in ass.lines() {
+        let Some(rest) = l.strip_prefix("Dialogue:") else {
+            out.push_str(l);
+            out.push('\n');
+            continue;
+        };
+        let f: Vec<&str> = rest.splitn(10, ',').collect();
+        match f.get(3).map(|s| s.trim()) {
+            Some("Label") => {
+                out.push_str(l);
+                out.push('\n');
+            }
+            Some("Hook") if f.len() == 10 => {
+                // Its fade and grow are dropped: the frame shows it whole.
+                let text = f[9]
+                    .strip_prefix('{')
+                    .and_then(|t| t.split_once('}'))
+                    .map_or(f[9], |t| t.1);
+                out.push_str(&format!(
+                    "Dialogue:{},{},{},{},{text}\n",
+                    f[0],
+                    clock(0.0, '.', true),
+                    "9:59:59.00",
+                    f[3..9].join(",")
+                ));
+                hook = true;
+            }
+            _ => {}
+        }
+    }
+    hook.then_some(out)
+}
+
 /// A small line in the top left corner for the whole video: a visible note such as "Made with AI".
 pub fn with_label(ass: &str, label: &str, font: &str, size: u32) -> String {
     let style = format!(
@@ -2594,6 +2633,26 @@ mod tests {
                 assert_eq!(v.status, "pass", "{} {size:?}: {}", l.code, v.detail);
             }
         }
+    }
+
+    #[test]
+    fn the_hook_cover_text_has_the_hook_whole_and_no_caption() {
+        let ass = "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            Dialogue: 1,0:00:00.00,0:00:01.60,Hook,,0,0,0,,{\\fad(80,200)}Three, colours\n\
+            Dialogue: 2,0:00:00.00,9:59:59.00,Label,,0,0,0,,Made with AI\n\
+            Dialogue: 0,0:00:00.10,0:00:02.34,Cap,,0,0,0,,Hello there\n\
+            Dialogue: 0,0:00:02.30,0:00:03.00,Card,,0,0,0,,A card\n";
+        let out = hook_only(ass).unwrap();
+        assert!(
+            out.contains("Dialogue: 1,0:00:00.00,9:59:59.00,Hook,,0,0,0,,Three, colours\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("Made with AI") && !out.contains("Hello") && !out.contains("A card"),
+            "{out}"
+        );
+        assert!(out.find("Format:") < out.find("Dialogue:"));
+        assert!(hook_only(&ass.replace("Hook", "Cap")).is_none());
     }
 
     #[test]

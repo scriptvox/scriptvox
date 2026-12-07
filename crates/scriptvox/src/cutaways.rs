@@ -334,6 +334,7 @@ fn edit_args(a: &Args, broll: Vec<String>) -> crate::edit::Args {
         use_system: a.use_system,
         terms: None,
         label: None,
+        lower_third: None,
         keep_words: None,
         bleep: None,
         bleep_with: None,

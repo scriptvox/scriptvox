@@ -140,6 +140,30 @@ fn with_a_duration_the_rate_stays_and_only_the_tempo_moves() {
     let tempo = v["metrics"]["voice_tempo"].as_f64().unwrap();
     assert!((tempo - 0.938).abs() < 0.01, "{v}");
     assert_eq!(got_rate(&e, &v), "-15%", "no second read at another rate");
+    assert!(
+        !v["findings"].to_string().contains("\"voice_rate\""),
+        "the tempo slows it too: {v}"
+    );
+    // 3.0 s for 2.8 s: the tempo speeds the slower voice up again, and a warning says so with the length it needs
+    // (eval 7 Dec).
+    let (code, v) = make(&e, json!({"voice_rate": 0.85, "duration": 2.8}));
+    assert_eq!(code, 0, "{v}");
+    let w = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["gate"] == "voice_rate")
+        .cloned();
+    assert!(
+        w.is_some_and(|f| f["fix"].as_str().unwrap().contains("--duration 3")),
+        "{v}"
+    );
+    // The plan says it first, from its estimate (about 2.85 s here, so 2.5 s for a clear margin).
+    let p = plan(&e, json!({"voice_rate": 0.85, "duration": 2.5}));
+    assert!(
+        p["findings"].to_string().contains("take the pace back"),
+        "{p}"
+    );
     // 3.0 s for 4.0 s is past the tempo step: the run stops and names the field. Without voice_rate the fit would
     // read again at -25 percent.
     let (code, v) = make(&e, json!({"voice_rate": 0.85, "duration": 4.0}));

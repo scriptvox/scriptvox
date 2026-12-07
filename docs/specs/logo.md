@@ -30,3 +30,4 @@ watermark. ScriptVox had none, and every self-hosted video needs the entity's ma
 - The text holds to the end of the card (`cards::until` moves the end of its events to the end of the card).
   Measured 3 Nov: a 5 s card, text from 11.4 to 16.1 s, seen at 12, 14.5 and 15.9 s (`night-output/logo/outro-hold.png`).
 - Tests: the graph for both corners and the clamps (unit); the brief checks (unit); a real render checked by eye.
+- A logo whose alpha is 0 on every pixel (FFmpeg `alphaextract,signalstats`, YMAX 0) gives finding `logo` (warn) on `make`: before, such a file passed and the video had no logo, with no word (eval 7 Dec; r_849daa warns, r_a1686e with a solid logo does not).

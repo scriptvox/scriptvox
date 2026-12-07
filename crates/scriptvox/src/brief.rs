@@ -367,13 +367,14 @@ pub struct Brief {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lang: Option<String>,
     /// TTS engine: edge, elevenlabs, kokoro, kokoro-rust, mms (a local voice of one more language, `setup voice-mms`), selfhost (an open voice on your own GPU service), or none: no voice, the script runs
-    /// as captions at reading pace over the picture and any music. `reveal` captions suit it.
+    /// as captions at reading pace over the picture and any music. `reveal` captions suit it; for words as the main picture add
+    /// `"caption_at": "middle"` and `"caption_size": 160` (at the bottom and normal size they are small, eval 7 Dec).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tts: Option<String>,
     /// Voice id from `scriptvox voices`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<String>,
-    /// Target length in seconds; the narration is fitted before render. A brief with `duration` and no script, script_file, scenes or lines is a video with no words of that length (picture and `music` only).
+    /// Target length in seconds; the narration is fitted before render. An `outro` comes after it and adds its own `seconds` (2.5 by default): for a hard limit, such as 15 s, give the limit minus the outro. A brief with `duration` and no script, script_file, scenes or lines is a video with no words of that length (picture and `music` only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<f64>,
     /// 9:16, 16:9, 1:1, 4:5, 3:4, 4:3, 2:3 or 21:9. Generated clips are asked as 9:16 (tall shapes) or 16:9 (wide shapes) and
@@ -484,6 +485,10 @@ pub struct Brief {
     /// stays clear of the captions. Needs sound: a voice, a narration or music.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform: Option<bool>,
+    /// `true`: a thin bar along the bottom edge that fills from left to right over the video, in the `accent` colour,
+    /// so a viewer sees how much is left. It ends where an `outro` starts. It sits under the captions' bottom margin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<bool>,
     /// `true`: motion blur on the picture. Each frame is blended with the one before and after it (1, 2, 1), so a
     /// moving shot, a camera move or a fast pan smears as a camera would show it. A still picture does not change.
     /// Captions, cards and `html` layers stay sharp: they go on after it.
@@ -608,7 +613,8 @@ pub struct Brief {
     /// Two or more people in one story, each with a `name`. A scene names who is in it with `generate.who`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub characters: Vec<Character>,
-    /// A logo on every frame: a PNG (transparent background) in a top corner, under the captions.
+    /// A logo on every frame: a PNG (transparent background) in a top corner, under the captions. `"logo.png"` alone, or
+    /// `{"file": "logo.png", "corner": "left", "width": 0.12}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<Logo>,
     /// The brand colour as `#RRGGBB`: the highlight of the spoken word and the bars of a chart (default yellow).
@@ -817,9 +823,9 @@ pub struct Outro {
     pub seconds: Option<f64>,
 }
 
-/// A logo in a corner of every frame.
+/// A logo in a corner of every frame. Also taken as the PNG path alone (`"logo": "logo.png"`).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, try_from = "LogoIn")]
 pub struct Logo {
     /// A PNG inside the project, relative to the brief. A transparent background reads best.
     pub file: PathBuf,
@@ -832,6 +838,57 @@ pub struct Logo {
     /// 0.2 to 1 (default 0.9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f32>,
+}
+
+/// `logo` as written: the object, or the PNG path alone (agent-first eval 7 Dec: `"logo": "logo.png"`, as the field's
+/// doc reads, was refused with "expected struct Logo").
+#[derive(Deserialize, JsonSchema)]
+#[serde(untagged)]
+enum LogoIn {
+    /// The PNG path alone.
+    File(PathBuf),
+    /// The PNG with its place, size and opacity.
+    // Read as JSON first, so a wrong field keeps serde's own message (an untagged enum loses it).
+    Full(#[schemars(with = "LogoFields")] serde_json::Value),
+}
+
+/// The PNG with its place, size and opacity.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct LogoFields {
+    /// A PNG inside the project, relative to the brief. A transparent background reads best.
+    file: PathBuf,
+    /// The top corner: `right` (default) or `left`. Not mirrored for Arabic: a brand keeps its place.
+    #[serde(default)]
+    corner: Option<String>,
+    /// Width as a share of the frame width, 0.05 to 0.4 (default 0.16).
+    #[serde(default)]
+    width: Option<f32>,
+    /// 0.2 to 1 (default 0.9).
+    #[serde(default)]
+    opacity: Option<f32>,
+}
+
+impl TryFrom<LogoIn> for Logo {
+    type Error = String;
+    fn try_from(l: LogoIn) -> Result<Self, String> {
+        match l {
+            LogoIn::File(file) => Ok(Logo {
+                file,
+                corner: None,
+                width: None,
+                opacity: None,
+            }),
+            LogoIn::Full(v) => serde_json::from_value::<LogoFields>(v)
+                .map(|f| Logo {
+                    file: f.file,
+                    corner: f.corner,
+                    width: f.width,
+                    opacity: f.opacity,
+                })
+                .map_err(|e| format!("logo: {e}")),
+        }
+    }
 }
 
 /// A serde error with where it is (`scenes[1].card`) and the closest allowed name for a typo (4 Nov 2026 eval:
@@ -958,12 +1015,21 @@ pub fn set_base(b: Option<std::path::PathBuf>) {
 
 impl Brief {
     pub fn load(path: &Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let base = BASE
-            .get()
-            .map(|b| b.as_path())
-            .unwrap_or(path.parent().unwrap_or(Path::new(".")));
+        // The brief itself, as an MCP client gives it (text that starts with `{`), with its paths from the project
+        // folder; else a file, with its paths from the file's folder (agent-first eval 7 Dec).
+        let inline = path.to_string_lossy().trim_start().starts_with('{');
+        let text = if inline {
+            path.to_string_lossy().into_owned()
+        } else {
+            std::fs::read_to_string(path)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))?
+        };
+        let path = if inline { Path::new("the brief") } else { path };
+        let base = BASE.get().map(|b| b.as_path()).unwrap_or(if inline {
+            Path::new(".")
+        } else {
+            path.parent().unwrap_or(Path::new("."))
+        });
         let mut v: serde_json::Value = serde_json::from_str(&text)
             .map_err(|e| format!("{} is not a valid brief: {e}", path.display()))?;
         // Before the brand kit: the brief wins over the persona, and the persona over the kit.
@@ -1206,6 +1272,36 @@ impl Brief {
         }
         Ok(b)
     }
+}
+
+/// The brief of a run, from the request in its recipe: the brief fields only, empty ones left out, `script` left out
+/// when there are `scenes` (agent-first eval 7 Dec: "the same ad for three cities" needed the brief for `batch`, and
+/// the recipe's request has make's own fields, such as `approve` and `run_id`). None when it does not load as a brief.
+pub fn of_request(req: &serde_json::Value) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    let schema = schema("brief")?;
+    let fields = schema["properties"].as_object()?;
+    let mut b: serde_json::Map<String, Value> = req
+        .as_object()?
+        .iter()
+        .filter(|(k, v)| {
+            fields.contains_key(*k)
+                && !matches!(v, Value::Null | Value::Bool(false))
+                && v.as_array().is_none_or(|a| !a.is_empty())
+                && v.as_object().is_none_or(|o| !o.is_empty())
+                && v.as_str().is_none_or(|s| !s.is_empty())
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if b.get("scenes").and_then(Value::as_array).is_some() {
+        b.remove("script");
+    }
+    // make keeps `stock` as one comma list; the brief has a list.
+    if let Some(Value::String(t)) = b.get("stock").cloned() {
+        b.insert("stock".into(), t.split(',').map(str::trim).collect());
+    }
+    let b = Value::Object(b);
+    serde_json::from_value::<Brief>(b.clone()).ok().map(|_| b)
 }
 
 /// JSON Schema documents, by name.
@@ -1549,6 +1645,15 @@ mod tests {
     }
 
     #[test]
+    fn the_brief_itself_loads_with_paths_from_the_project_folder() {
+        // As an MCP client gives it (eval 7 Dec): no file, so the paths are from the working folder.
+        let b = Brief::load(Path::new(r#" {"script": "Hi there.", "lang": "en"}"#)).unwrap();
+        assert_eq!(b.script.as_deref(), Some("Hi there."));
+        let e = Brief::load(Path::new(r#"{"script": "Hi.", "nope": 1}"#)).unwrap_err();
+        assert!(e.starts_with("the brief is not a valid brief"), "{e}");
+    }
+
+    #[test]
     fn a_logo_is_checked_when_the_brief_loads() {
         let d = std::env::temp_dir().join(format!("rvx-logo-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
@@ -1571,6 +1676,14 @@ mod tests {
         assert!(load(r#"{"file": "l.png", "width": 0.9}"#)
             .unwrap_err()
             .contains("0.05 to 0.4"));
+        // The path alone (eval 7 Dec), and a wrong field keeps its name.
+        assert_eq!(
+            load(r#""l.png""#).unwrap().logo.unwrap().file,
+            d.join("l.png")
+        );
+        assert!(load(r#"{"file": "l.png", "size": 0.1}"#)
+            .unwrap_err()
+            .contains("unknown field `size`"));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -4,6 +4,8 @@ Source: OpenMontage cherry #28 (export bundle and publish metadata).
 
 - Writes `scriptvox-out/<run>-export/` (or `--dir`): `video.mp4`, `captions.srt`, `cover.jpg` (the hook frame at
   0.6 s, else 0.5 s), `credits.txt` when stock was used, and `metadata.json`.
+  With a hook, `cover.jpg` is make's `hook-cover.jpg`: the same frame with the hook whole and no caption page under it (the video's own frame showed the first caption page; eval 7 Dec, r_d264aa). A run made before 7 Dec has no such file and keeps the video's frame.
+  With no hook, no first-scene card, no `--cover-prompt` and burned captions, finding `cover` (warn) says the cover has no title and names `resume <run> --patch` with a `hook`, or `--cover-prompt` (7 Dec 2026).
 - `metadata.json`: `title` (the hook, else the first sentence, at most 70 characters cut on a word), `description`
   (the script without pause tags), `lang`, `aspect`, `duration_s`, `cost_usd`, `parts` (the voice with its terms
   from `voices.toml`, every generator row found in the run's job records with its terms, the stock items) and
@@ -46,3 +48,4 @@ Also: `make brief.json` and `plan script.txt` take the file (it was read as a to
 5 Nov 2026: when `commercial_ok` is false the envelope has a small `terms_note` in place of `warning` (`commercial-note.md`). 13 Nov 2026: `terms_note` is removed (owner decision); `metrics.commercial_ok` and `metadata.json` hold the data.
 
 Audit fix, 9 Nov 2026: `engine_ffmpeg::same_file` compares canonical paths, so a symlink or a `..` counts. `export` skips the copy when the input already is the target `video.mp4` and refuses a `--format` that would land on the input. `edit`, `join` and `dub` refuse with exit 2 an `--out` that reaches an input. `export` refuses with exit 2 a file with no readable video stream.
+- `--gif 3` (7 Dec 2026): `preview.gif` of the first 3 s; `--gif` alone stays 6 s; 1 to 15 s, else exit 2 before anything is written. Measured on r_ed52d6: 3.0 s and 6.0 s GIFs; `--gif 40` refused, no folder.

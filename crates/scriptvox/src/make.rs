@@ -270,6 +270,9 @@ pub struct Args {
     /// A waveform of the video's sound over the plain background (G107). Old requests have none.
     #[serde(default)]
     pub waveform: bool,
+    /// A bar along the bottom edge that fills over the video. Old requests have none.
+    #[serde(default)]
+    pub progress: bool,
     /// Motion blur on the picture, under the captions. Old requests have none.
     #[serde(default)]
     pub motion_blur: bool,
@@ -995,6 +998,9 @@ pub fn patch_request(a: &Args, patch: &Value) -> Result<(Args, Vec<String>), Str
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
                 .join(",")),
+            // The brief takes a number (`12.5`) here; the request keeps text (eval 7 Dec, sentence 10).
+            ("music_from" | "music_to", Value::Number(n)) => json!(n.to_string()),
+            ("caption_size", Value::Number(n)) => json!(format!("{n}%")),
             (_, Value::Null) => match &req[k] {
                 Value::Array(_) => json!([]),
                 Value::Bool(_) => json!(false),
@@ -1452,6 +1458,21 @@ pub fn run(mut a: Args) -> Envelope {
         Err(e) => return fail(Exit::Usage, e, Some(crate::cues::IPA_FIX)),
     };
     let script = a.script.clone();
+    // The brief's `caption_at` rule, here too because `resume --patch` does not pass the brief check (eval 7 Dec,
+    // sentence 9: captions at the top of the ad ran over its list card).
+    if matches!(a.caption_at.as_deref(), Some("middle" | "top"))
+        && (a.hook.as_deref().is_some_and(|h| !h.trim().is_empty())
+            || a.scenes
+                .iter()
+                .flatten()
+                .any(|s| crate::scene_cards::of(s).next().is_some()))
+    {
+        return fail(
+            Exit::Usage,
+            "caption_at middle or top needs a video with no hook and no scene card: they use that space".into(),
+            Some("Keep caption_at bottom and use a larger `caption_size`, or drop the hook and the scene cards (`null` in a patch)."),
+        );
+    }
     // Brief `voice_rate` as the percent the engine gets; `None` is the engine's own pace. Checked here too, because
     // `resume --patch` does not pass the brief check.
     let rate0 = match fit::voice_rate_pct(a.voice_rate, &voice.engine) {
@@ -1547,13 +1568,22 @@ pub fn run(mut a: Args) -> Envelope {
     let spoken = pauses::strip(&script);
     if !a.captions_second.is_empty() {
         let tokens: Vec<&str> = spoken.split_whitespace().collect();
-        let n = crate::captions::sentences(&tokens).len();
+        let said = crate::captions::sentences(&tokens);
+        let n = said.len();
         if n != a.captions_second.len() {
+            // The sentences as the count sees them, so an agent can line its entries up (eval 7 Dec: 5 scenes held
+            // 6 sentences, and the count alone did not say where).
+            let list: Vec<String> = said
+                .iter()
+                .enumerate()
+                .map(|(i, r)| format!("{}. {}", i + 1, tokens[r.clone()].join(" ")))
+                .collect();
             return fail(
                 Exit::Usage,
                 format!(
-                    "captions_second has {} entries, the script has {n} sentences",
-                    a.captions_second.len()
+                    "captions_second has {} entries, the script has {n} sentences: {}",
+                    a.captions_second.len(),
+                    list.join(" ")
                 ),
                 Some("Give one captions_second entry per sentence of the script, in order."),
             );
@@ -2157,7 +2187,7 @@ pub fn run(mut a: Args) -> Envelope {
                 return fail(
                     Exit::Usage,
                     format!("no music {name}"),
-                    Some("Use --music calm, --music pulse, library:<name> (`scriptvox media music`), or a music file inside this project."),
+                    Some(&missing_music_fix(name)),
                 );
             }
             Err(audio::MusicRefused::Outside) => {
@@ -3028,6 +3058,9 @@ pub fn run(mut a: Args) -> Envelope {
     if a.waveform {
         id_input["waveform"] = json!(true);
     }
+    if a.progress {
+        id_input["progress"] = json!(true);
+    }
     if a.motion_blur {
         id_input["motion_blur"] = json!(true);
     }
@@ -3260,19 +3293,30 @@ pub fn run(mut a: Args) -> Envelope {
                 )),
                 _ => None,
             };
+            // The plan's side of the result's `voice_rate` warn (eval 7 Dec, sentence 8): within the tempo band the
+            // fit would take the asked pace back, and only the render said so.
+            if let (None, Some(r)) = (&fix, rate0.filter(|r| *r != 0)) {
+                let est = words_n as f64 / pace_wps + pause_s;
+                let t = est / target;
+                if (r < 0 && t > 1.02) || (r > 0 && t < 0.98) {
+                    env.findings.push(json!({"gate": "voice_rate", "status": "warn",
+                        "detail": format!("voice_rate changes the pace by {r:+} percent, but the narration is estimated at {t:.2}x the {target:.1} s target, so the fit would take the pace back"),
+                        "fix": format!("Give the length that pace needs: about --duration {}.", est.ceil())}));
+                }
+            }
             if let Some((ratio, fix)) = fix {
                 let why = if rate0.is_some() {
                     "voice_rate keeps the voice's pace, so it fits only within 16 percent and make would likely stop after the voice".to_string()
                 } else if voice.engine == "none" {
                     format!(
-                        "the words would show at about {:+.0} percent of reading pace",
-                        (ratio - 1.0) * 100.0
+                        "the words would show about {} reading pace",
+                        than_pace(((ratio - 1.0) * 100.0).round() as i64)
                     )
                 } else if rate_free {
                     // The same number the fitter gives the voice (`voice_rate_pct` after make).
                     format!(
-                        "the voice would read at about {:+.0} percent speed to fit; it may sound {}",
-                        (ratio - 1.0) * 100.0,
+                        "the voice would read about {} its own pace to fit; it may sound {}",
+                        than_pace(((ratio - 1.0) * 100.0).round() as i64),
                         if ratio < 1.0 { "dragged" } else { "rushed" }
                     )
                 } else {
@@ -5582,7 +5626,13 @@ pub fn run(mut a: Args) -> Envelope {
             }
             visual.label = "[outro]".into();
         }
+        let mut logo_warn = None;
         if let Some(l) = &a.logo {
+            if logo_unseen(&ff, &l.file) {
+                logo_warn = Some(json!({"gate": "logo", "status": "warn",
+                    "detail": format!("the logo {} is transparent everywhere: no pixel of it shows on the video", l.file.display()),
+                    "fix": "Give a logo file with a visible part (a PNG whose alpha is not 0 everywhere), or `\"logo\": null` in a patch."}));
+            }
             let first = visual.inputs.iter().filter(|x| *x == "-i").count();
             visual.inputs.extend([
                 "-i".into(),
@@ -5593,6 +5643,18 @@ pub fn run(mut a: Args) -> Envelope {
             ]);
             visual.graph = logo_graph(&visual, l, first, (w, h), outro_at);
             visual.label = "[logo]".into();
+        }
+        if a.progress {
+            let first = visual.inputs.iter().filter(|x| *x == "-i").count();
+            let bh = (h / 120).max(4) / 2 * 2;
+            visual.inputs.extend([
+                "-f".into(),
+                "lavfi".into(),
+                "-i".into(),
+                format!("color=c=0x{}:s={w}x{bh}", wave_colour(a.accent.as_deref())),
+            ]);
+            visual.graph = progress_graph(&visual, first, outro_at.unwrap_or(secs));
+            visual.label = "[progress]".into();
         }
         let graph = video_graph(&visual);
         // The recipe that remakes this video (no keys: the request never holds one).
@@ -5660,7 +5722,10 @@ pub fn run(mut a: Args) -> Envelope {
             )
             .unwrap_or_default();
             match render::render(&ff, &dir, &chunk_dir, &job) {
-                Ok(s) => break (split, chunk_dir, s),
+                Ok(s) => {
+                    hook_frame(&ff, &dir, &job);
+                    break (split, chunk_dir, s);
+                }
                 Err(w @ (RunError::Stalled(_) | RunError::Overtime(_))) => {
                     let _ = std::fs::remove_file(&part);
                     return fail(
@@ -5778,6 +5843,7 @@ pub fn run(mut a: Args) -> Envelope {
             }
             env.findings = findings.iter().map(|f| json!(f)).collect();
         }
+        env.findings.extend(logo_warn);
         // Listen to the result when a speech to text row is free to use: the script words heard in order.
         if !a.draft && will_listen(&a, &voice) {
             milestone(&format!("{id}: listening"));
@@ -5890,11 +5956,19 @@ pub fn run(mut a: Args) -> Envelope {
                 gate: "fit",
                 status: "warn",
                 detail: if voice.engine == "none" {
-                    format!("the words show at {fit_rate_pct:+} percent of reading pace to fill the duration")
+                    format!(
+                        "the words show {} reading pace to fill the duration",
+                        than_pace(i64::from(fit_rate_pct))
+                    )
                 } else {
                     format!(
-                        "the voice reads at {fit_rate_pct:+} percent speed to fill the duration; it may sound {}",
-                        if fit_rate_pct < 0 { "dragged" } else { "rushed" }
+                        "the voice reads {} its own pace to fill the duration; it may sound {}",
+                        than_pace(i64::from(fit_rate_pct)),
+                        if fit_rate_pct < 0 {
+                            "dragged"
+                        } else {
+                            "rushed"
+                        }
                     )
                 },
                 fix: Some(if n > 0 {
@@ -6005,6 +6079,16 @@ pub fn run(mut a: Args) -> Envelope {
                 "voice_tempo".into(),
                 json!((fit_tempo * 1000.0).round() / 1000.0),
             );
+            // A pace the fit undid: `voice_rate` 0.9 read the voice slower and the tempo to fill `duration` sped it
+            // up again by 1.098, so it sounded the same and nothing said so (agent-first eval 7 Dec, sentence 8).
+            if let (Some(r), Some(d)) = (a.voice_rate, a.duration) {
+                if (r < 1.0 && fit_tempo > 1.02) || (r > 1.0 && fit_tempo < 0.98) {
+                    let want = (d * fit_tempo).ceil();
+                    env.findings.push(json!({"gate": "voice_rate", "status": "warn",
+                        "detail": format!("voice_rate {r} changed the pace, and the fit to the {d} s duration took it back: tempo {fit_tempo:.3}, so the voice sounds about as before"),
+                        "fix": format!("Give the length that pace needs: `scriptvox resume {id} --duration {want}`.")}));
+                }
+            }
         }
         env.findings.append(&mut spread_notes);
         let (notes, chains) = chain_notes(&gen);
@@ -9485,6 +9569,77 @@ fn pick_media(a: &mut Args) -> Result<(Option<Value>, Option<gates::Finding>), B
     }
 }
 
+/// `hook-cover.jpg` in the run folder: the frame at 0.6 s with the hook whole and no caption page, which `export`
+/// takes for `cover.jpg` (the video's own frame there shows the first caption page under the title, eval 7 Dec).
+/// The same graph and inputs as the render, with the caption file swapped. No hook, a graph without the caption
+/// file, or a failure: no file, and export takes the video's frame as before.
+fn hook_frame(ff: &Ffmpeg, dir: &Path, job: &render::Job) {
+    let jpg = dir.join("hook-cover.jpg");
+    let _ = std::fs::remove_file(&jpg);
+    let from = "filename=captions.ass";
+    let Some(ass) = std::fs::read_to_string(dir.join("captions.ass"))
+        .ok()
+        .and_then(|a| crate::captions::hook_only(&a))
+        .filter(|_| job.graph.contains(from) && job.graph.ends_with("[v]"))
+    else {
+        return;
+    };
+    if std::fs::write(dir.join("hook-cover.ass"), ass).is_err() {
+        return;
+    }
+    let n = (0.6 * f64::from(job.fps)).round() as u64;
+    let graph = format!(
+        "{},trim=start_frame={n},setpts=PTS-STARTPTS[v]",
+        job.graph
+            .strip_suffix("[v]")
+            .unwrap_or(job.graph)
+            .replace(from, "filename=hook-cover.ass")
+    );
+    let mut a = job.inputs.to_vec();
+    a.extend(["-filter_complex".into(), graph]);
+    a.extend(
+        [
+            "-map",
+            "[v]",
+            "-an",
+            "-frames:v",
+            "1",
+            "-update",
+            "1",
+            "-q:v",
+            "3",
+            "hook-cover.jpg",
+        ]
+        .map(String::from),
+    );
+    if ff.run(dir, &a, Some(job.fontconfig)).is_err() {
+        let _ = std::fs::remove_file(&jpg);
+    }
+    let _ = std::fs::remove_file(dir.join("hook-cover.ass"));
+}
+
+/// "42 percent slower than" for -42: a signed percent "of reading pace" read as nonsense (eval 7 Dec, a text-only
+/// video).
+fn than_pace(pct: i64) -> String {
+    format!(
+        "{} percent {} than",
+        pct.abs(),
+        if pct < 0 { "slower" } else { "faster" }
+    )
+}
+
+/// The fix of an unknown `music`: for a mood word the library tracks of that mood, ready to give.
+pub(crate) fn missing_music_fix(name: &str) -> String {
+    let tracks = crate::music_lib::for_mood(name);
+    if tracks.is_empty() {
+        return "Use --music calm, --music pulse, library:<name> (`scriptvox media music`), or a music file inside this project.".into();
+    }
+    format!(
+        "For that mood give one of these library tracks (free, downloaded once): {}. Or --music calm or pulse.",
+        tracks.iter().map(|t| format!("\"music\": \"{t}\"")).collect::<Vec<_>>().join(", ")
+    )
+}
+
 /// The hook headline added to an ASS document. Measured like the captions: libass never re-wraps (WrapStyle 2).
 pub fn hook_ass(ass: &str, hook: &str, family: &str, font: &[u8], size: u32, w: u32) -> String {
     let hook_size = size * 3 / 2;
@@ -9530,8 +9685,13 @@ fn same_photo_warning(a: &Args) -> Option<Value> {
         let Some(m) = s.media.as_deref() else {
             continue;
         };
+        // A focus point, or a move across the picture (the fix names them; eval 7 Dec, sentence 6: `pan_left` and
+        // `tilt_up` were counted as framed on the middle), is not the middle.
+        let across = ["pan_", "tilt_", "crane_", "orbit_", "drift"];
         if media::kind_of(m) != Some(media::Kind::Image)
-            || s.camera.as_deref().is_some_and(|c| c.contains('@'))
+            || s.camera
+                .as_deref()
+                .is_some_and(|c| c.contains('@') || across.iter().any(|p| c.starts_with(p)))
         {
             continue;
         }
@@ -9582,6 +9742,40 @@ fn emphasis_warning(missing: &[String]) -> gates::Finding {
     }
 }
 
+/// A logo with alpha 0 on every pixel (eval 7 Dec: such a file passed and the video had no logo, with no word).
+/// False when FFmpeg cannot read it: the render says so.
+fn logo_unseen(ff: &Ffmpeg, file: &Path) -> bool {
+    let args: Vec<String> = [
+        "-i".to_string(),
+        file.to_string_lossy().into_owned(),
+        "-vf".into(),
+        "format=rgba,alphaextract,signalstats,metadata=print:file=-".into(),
+        "-frames:v".into(),
+        "1".into(),
+        "-f".into(),
+        "null".into(),
+        "-".into(),
+    ]
+    .to_vec();
+    let Ok(args) = crate::media_gate::guard(Path::new("."), &args) else {
+        return false;
+    };
+    ff.command()
+        .args(["-hide_banner", "-nostdin", "-loglevel", "error"])
+        .args(args)
+        .output()
+        .ok()
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout).lines().find_map(|l| {
+                l.strip_prefix("lavfi.signalstats.YMAX=")?
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+            })
+        })
+        .is_some_and(|m| m == 0.0)
+}
+
 /// The logo over the visual track: scaled to its share of the width, faded to its opacity, in a top corner with a
 /// margin of 4 percent of the width (5 percent of the height from the top, under platform status bars).
 pub fn logo_graph(
@@ -9606,6 +9800,17 @@ pub fn logo_graph(
         visual.label,
         h * 5 / 100,
         until.map_or(String::new(), |t| format!(":enable='lt(t,{t:.3})'"))
+    )
+}
+
+/// The progress bar (brief `progress`): FFmpeg input `input` is a strip of the accent colour the width of the frame,
+/// slid in from the left so its right end is at `t / until` of the width; gone after `until` (the outro's start).
+/// `drawbox` cannot do it: its width is not read again on each frame.
+pub fn progress_graph(visual: &Visual, input: usize, until: f64) -> String {
+    let sep = if visual.graph.is_empty() { "" } else { ";" };
+    format!(
+        "{}{sep}{}[{input}:v]overlay=x='-w+w*t/{until:.3}':y=H-h:shortest=1:enable='lt(t,{until:.3})'[progress]",
+        visual.graph, visual.label,
     )
 }
 
@@ -10247,6 +10452,52 @@ mod tests {
         // Two lines: the lower line must not sink into the tower, so the pair sits higher than one line would.
         let (y2, c2) = place(&p, 0.06, 2, 0.36, 0.2);
         assert!(y2 < y && c2 <= 0.35, "{y2} {c2}");
+    }
+
+    #[test]
+    fn the_pace_is_said_in_words() {
+        assert_eq!(than_pace(-42), "42 percent slower than");
+        assert_eq!(than_pace(12), "12 percent faster than");
+    }
+
+    #[test]
+    fn a_logo_with_no_visible_pixel_is_found() {
+        let Ok(ff) = Ffmpeg::locate(true, false) else {
+            eprintln!("SKIPPED: no FFmpeg");
+            return;
+        };
+        let d = std::env::temp_dir().join(format!("rvx-clear-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for (name, c) in [("clear.png", "red@0.0"), ("solid.png", "red")] {
+            let args: Vec<String> = [
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color=c={c}:s=64x32,format=rgba"),
+                "-frames:v",
+                "1",
+                name,
+            ]
+            .map(String::from)
+            .to_vec();
+            ff.run(&d, &args, None).unwrap();
+        }
+        assert!(logo_unseen(&ff, &d.join("clear.png")));
+        assert!(!logo_unseen(&ff, &d.join("solid.png")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_progress_bar_slides_in_until_the_outro() {
+        let v = Visual {
+            inputs: vec![],
+            graph: "[0:v]null[logo]".into(),
+            label: "[logo]".into(),
+        };
+        assert_eq!(
+            progress_graph(&v, 3, 12.5),
+            "[0:v]null[logo];[logo][3:v]overlay=x='-w+w*t/12.500':y=H-h:shortest=1:enable='lt(t,12.500)'[progress]"
+        );
     }
 
     #[test]

@@ -179,7 +179,7 @@
             ]
           },
           "duration": {
-            "description": "Target length in seconds; the narration is fitted before render. A brief with `duration` and no script, script_file, scenes or lines is a video with no words of that length (picture and `music` only).",
+            "description": "Target length in seconds; the narration is fitted before render. An `outro` comes after it and adds its own `seconds` (2.5 by default): for a hard limit, such as 15 s, give the limit minus the outro. A brief with `duration` and no script, script_file, scenes or lines is a video with no words of that length (picture and `music` only).",
             "format": "double",
             "type": [
               "number",
@@ -249,7 +249,7 @@
                 "type": "null"
               }
             ],
-            "description": "A logo on every frame: a PNG (transparent background) in a top corner, under the captions."
+            "description": "A logo on every frame: a PNG (transparent background) in a top corner, under the captions. `\"logo.png\"` alone, or\n`{\"file\": \"logo.png\", \"corner\": \"left\", \"width\": 0.12}`."
           },
           "look": {
             "description": "The colour look of the picture: `natural` (default), `warm`, `cool`, `film` (softer colour, more contrast,\na vignette), `punchy` (more contrast and colour), `mono`, `sketch` (grey pencil strokes on light paper), `lineart`\n(dark lines on white), `teal_orange`, `bleach`, `noir`, `sepia`, `faded`, `neon`, `golden`, `day_for_night`, `muted`,\n`high_key`, `low_key`, `duotone` (`scriptvox recipes --motion` gives one line each), or a `.cube` 3D LUT file relative to the brief (a grade\nfrom your colourist). Captions and cards keep their colours.",
@@ -367,6 +367,13 @@
             "description": "How `make` picks a video row for a `generate` scene with no `model`: `price` (default, the cheapest), `speed` (the\nshortest measured time, `takes_s`) or `quality` (the most clip checks passed on this machine). The plan's\n`picked:` text shows the score parts; `scriptvox providers --kind video --rank --prefer <x>` lists them.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "progress": {
+            "description": "`true`: a thin bar along the bottom edge that fills from left to right over the video, in the `accent` colour,\nso a viewer sees how much is left. It ends where an `outro` starts. It sits under the captions' bottom margin.",
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -488,7 +495,7 @@
             ]
           },
           "tts": {
-            "description": "TTS engine: edge, elevenlabs, kokoro, kokoro-rust, mms (a local voice of one more language, `setup voice-mms`), selfhost (an open voice on your own GPU service), or none: no voice, the script runs\nas captions at reading pace over the picture and any music. `reveal` captions suit it.",
+            "description": "TTS engine: edge, elevenlabs, kokoro, kokoro-rust, mms (a local voice of one more language, `setup voice-mms`), selfhost (an open voice on your own GPU service), or none: no voice, the script runs\nas captions at reading pace over the picture and any music. `reveal` captions suit it; for words as the main picture add\n`\"caption_at\": \"middle\"` and `\"caption_size\": 160` (at the bottom and normal size they are small, eval 7 Dec).",
             "type": [
               "string",
               "null"
@@ -1161,10 +1168,24 @@
         "type": "object"
       },
       "Logo": {
+        "anyOf": [
+          {
+            "description": "The PNG path alone.",
+            "type": "string"
+          },
+          {
+            "$ref": "#/components/schemas/LogoFields",
+            "description": "The PNG with its place, size and opacity."
+          }
+        ],
+        "description": "A logo in a corner of every frame. Also taken as the PNG path alone (`\"logo\": \"logo.png\"`)."
+      },
+      "LogoFields": {
         "additionalProperties": false,
-        "description": "A logo in a corner of every frame.",
+        "description": "The PNG with its place, size and opacity.",
         "properties": {
           "corner": {
+            "default": null,
             "description": "The top corner: `right` (default) or `left`. Not mirrored for Arabic: a brand keeps its place.",
             "type": [
               "string",
@@ -1176,6 +1197,7 @@
             "type": "string"
           },
           "opacity": {
+            "default": null,
             "description": "0.2 to 1 (default 0.9).",
             "format": "float",
             "type": [
@@ -1184,6 +1206,7 @@
             ]
           },
           "width": {
+            "default": null,
             "description": "Width as a share of the frame width, 0.05 to 0.4 (default 0.16).",
             "format": "float",
             "type": [

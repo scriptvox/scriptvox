@@ -801,6 +801,8 @@ fn one_photo_in_many_scenes_with_no_focus_point_is_a_plan_warning() {
     assert_eq!(f["status"], "warn");
     assert!(f["fix"].as_str().unwrap().contains("push_in@"), "{f}");
     assert!(plan(["push_in@0.2,0.3", "slow_push@0.7,0.6", "ken_burns@0.5,0.8"]).is_none());
+    // Moves across the picture, as the fix says, are not framed on the middle (eval 7 Dec).
+    assert!(plan(["pan_left", "tilt_up", "push_in"]).is_none());
 }
 
 /// `export --bundle x.zip`: the folder with the run's brief, receipt and page, and a zip of the same files.
@@ -1365,6 +1367,20 @@ fn sources_of_the_brief_reach_the_metadata_and_the_credits() {
     let id = v["run_id"].as_str().unwrap().to_string();
     let (code, x) = run(&["export", &id, "--json"]);
     assert_eq!(code, 0, "{x}");
+    // No hook: the cover has no title, and the warning names the hook route with this run (eval 7 Dec).
+    let cover = x["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["gate"] == "cover")
+        .cloned();
+    assert!(
+        cover.is_some_and(|f| f["fix"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("resume {id} --patch"))),
+        "{x}"
+    );
     let meta: Value = serde_json::from_str(
         &std::fs::read_to_string(x["artifacts"]["metadata"].as_str().unwrap()).unwrap(),
     )
@@ -1388,6 +1404,22 @@ fn sources_of_the_brief_reach_the_metadata_and_the_credits() {
     ]);
     assert_eq!(code, 0, "{r}");
     assert!(r.to_string().contains("Annual report 2025"), "{r}");
+    // And the run's brief, ready for `make --brief`, `batch` or `resume --brief` (eval 7 Dec).
+    assert_eq!(
+        r["brief"]["script"], "Revenue grew by forty two percent.",
+        "{r}"
+    );
+    assert_eq!(
+        r["brief"]["sources"][0]["title"], "Annual report 2025",
+        "{r}"
+    );
+    assert!(
+        r["brief"].get("approve").is_none() && r["brief"].get("run_id").is_none(),
+        "{r}"
+    );
+    std::fs::write(p.join("again.json"), r["brief"].to_string()).unwrap();
+    let (code, v) = run(&["make", "--brief", "again.json", "--plan", "--json"]);
+    assert_eq!(code, 0, "{v}");
 }
 
 #[test]

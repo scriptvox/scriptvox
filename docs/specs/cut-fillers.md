@@ -13,7 +13,7 @@ Gap: talking videos keep "um", "uh" and Arabic hesitations; HyperFrames-style ed
   plus 0.4 s. The cut takes the island and its pauses, less `--pad` on each side. With no such island the filler
   stays and is counted in `fillers.skipped`.
 - Output: the same encode as `--keep`; `fillers` = heard, cut, skipped, words (the cut sound times).
-- Not with `--keep` or `--cut-silence`. Works with `--from/--to`, `--captions`, `--reframe`, `--logo`.
+- Not with `--keep`. With `--cut-silence` (7 Dec 2026) the two cuts add up: the parts kept are those both keep, so a long pause away from any filler goes too; `fillers.pauses` counts the pauses found. Measured on a 9.5 s test recording with 3 fillers and 2 long pauses: 5.57 s with `--cut-fillers`, 5.07 s with both, no pause of 0.4 s left, the words intact. A free speech row, or one not reached, gives way to the local row as in `analyze`. Works with `--from/--to`, `--captions`, `--reframe`, `--logo`.
 - Measured 4 Nov: English 5 of 5 cut, 14.0 s to 10.15 s, 25 of 25 words remain, a second run finds none;
   Arabic 2 of 2 cut, all words remain. Test: `edit::tests::fillers_snap_to_their_sound_and_go_with_their_pause`.
 - Limit: tested on synthetic voices only. A real recorded talk is still to test.

@@ -77,6 +77,8 @@ pub struct Args {
     pub hook: Option<String>,
     /// A small line in the corner for the whole video.
     pub label: Option<String>,
+    /// "Name|Title" as a lower third at the start.
+    pub lower_third: Option<String>,
     /// Words of the speech to mark in the captions, comma separated.
     pub emphasis: Option<String>,
     /// A music bed under the sound: "calm", "pulse", "library:<name>", a file in this project, or an https address (`fetch.md` 10).
@@ -1377,7 +1379,8 @@ fn run_sdr(mut a: Args) -> Envelope {
         && a.music.is_none()
         && a.sfx.is_empty()
         && a.hook.is_none()
-        && a.label.is_none();
+        && a.label.is_none()
+        && a.lower_third.is_none();
     if let Some(voice) = a.lipsync.take() {
         let Some(row) = crate::generators::all()
             .into_iter()
@@ -1450,11 +1453,12 @@ fn run_sdr(mut a: Args) -> Envelope {
         && a.sfx.is_empty()
         && a.hook.is_none()
         && a.label.is_none()
+        && a.lower_third.is_none()
     {
         return fail(
             Exit::Usage,
             "nothing to do",
-            "Give --cut-silence, --cut-fillers, --reframe 9:16, --from/--to, --keep, --keep-words, --cut-retakes, --bleep, --clean-voice, --zoom, --broll, --blur, --background, --alpha, --enhance, --captions, --hook, --music, --sfx, or a mix. Alone: --remove-bars, --hold, --loop, --loop-to, --deinterlace, --tilt.",
+            "Give --cut-silence, --cut-fillers, --reframe 9:16, --from/--to, --keep, --keep-words, --cut-retakes, --bleep, --clean-voice, --zoom, --broll, --blur, --background, --alpha, --enhance, --captions, --hook, --lower-third, --music, --sfx, or a mix. Alone: --remove-bars, --hold, --loop, --loop-to, --deinterlace, --tilt.",
         );
     }
     let music_level = match crate::audio::music_gap_db(a.music_level.as_deref()) {
@@ -1538,7 +1542,7 @@ fn run_sdr(mut a: Args) -> Envelope {
             return fail(
                 Exit::Usage,
                 format!("no music {}", a.music.as_deref().unwrap_or("")),
-                "Use --music calm, --music pulse, library:<name> (`scriptvox media music`), a music file inside this project, or an https address.",
+                &crate::make::missing_music_fix(a.music.as_deref().unwrap_or("")),
             )
         }
         Some(Err(crate::audio::MusicRefused::Outside)) => {
@@ -1566,10 +1570,12 @@ fn run_sdr(mut a: Args) -> Envelope {
             "Give for example --speed 1.25.",
         );
     }
-    if a.cut_fillers && (a.keep.is_some() || a.cut_silence) {
+    // With --cut-silence the two cuts add up: the parts kept are those both keep (eval 7 Dec: "take out the long
+    // pauses and the ums" was refused, and a long pause away from a filler stayed).
+    if a.cut_fillers && a.keep.is_some() {
         return fail(
             Exit::Usage,
-            "--cut-fillers does not mix with --keep or --cut-silence",
+            "--cut-fillers does not mix with --keep",
             "Use one way to choose the parts; --cut-fillers already cuts the pause around each filler.",
         );
     }
@@ -1613,7 +1619,11 @@ fn run_sdr(mut a: Args) -> Envelope {
             );
         }
     }
-    for (what, h) in [("hook", &a.hook), ("label", &a.label)] {
+    for (what, h) in [
+        ("hook", &a.hook),
+        ("label", &a.label),
+        ("lower third", &a.lower_third),
+    ] {
         if let Some(bad) = h
             .as_deref()
             .and_then(|h| crate::textlint::check(h).into_iter().next())
@@ -1643,12 +1653,23 @@ fn run_sdr(mut a: Args) -> Envelope {
             "Drop --captions, --cut-fillers and --bleep, or add a speech to text row. With --bleep, --words <file> gives the heard words without one. `scriptvox providers` lists what this install has.",
         );
     }
-    let blur = a.fit.as_deref() == Some("blur");
-    if let Some(fit) = a.fit.as_deref().filter(|f| !matches!(*f, "blur" | "crop")) {
+    // `#RRGGBB`: the whole picture on a plain colour (eval 7 Dec: a 16:9 video square on white, nothing cut).
+    let pad_colour = a
+        .fit
+        .as_deref()
+        .filter(|f| f.starts_with('#') && crate::captions::ass_colour(f).is_some())
+        .map(|f| f.trim_start_matches('#').to_string());
+    // Nothing is cut: the blur and the colour.
+    let blur = a.fit.as_deref() == Some("blur") || pad_colour.is_some();
+    if let Some(fit) = a
+        .fit
+        .as_deref()
+        .filter(|f| !matches!(*f, "blur" | "crop") && pad_colour.is_none())
+    {
         return fail(
             Exit::Usage,
             format!("unknown --fit {fit}"),
-            "Use --fit blur or crop.",
+            "Use --fit blur, crop, or a colour as #RRGGBB (for example #ffffff for white).",
         );
     }
     if a.fit.is_some() && a.reframe.is_none() {
@@ -1661,7 +1682,7 @@ fn run_sdr(mut a: Args) -> Envelope {
     if blur && a.track {
         return fail(
             Exit::Usage,
-            "--fit blur cuts nothing, so there is nothing for --track to follow",
+            "--fit blur or a colour cuts nothing, so there is nothing for --track to follow",
             "Drop --track or --fit.",
         );
     }
@@ -1853,9 +1874,18 @@ fn run_sdr(mut a: Args) -> Envelope {
         };
         // Silences of 0.1 s or more: the sound islands a filler cut snaps to.
         let quiet = silence_log(0.1).map_or(vec![], |l| parse_silences(&l, total));
-        let (parts, cut, skipped) = filler_keep(&words, total, a.pad, &quiet);
-        filler_info =
-            Some(json!({"heard": words.len(), "cut": cut.len(), "skipped": skipped, "words": cut}));
+        let (mut parts, cut, skipped) = filler_keep(&words, total, a.pad, &quiet);
+        let mut info =
+            json!({"heard": words.len(), "cut": cut.len(), "skipped": skipped, "words": cut});
+        if a.cut_silence {
+            let pauses = match silence_log(a.min_silence) {
+                Ok(l) if l.contains("Audio:") => parse_silences(&l, total),
+                _ => vec![],
+            };
+            info["pauses"] = json!(pauses.len());
+            parts = overlap(&parts, &keep_segments(&pauses, total, a.pad), 0.05);
+        }
+        filler_info = Some(info);
         keep_parts = Some(parts);
     }
     let mut word_info = None;
@@ -2219,7 +2249,7 @@ fn run_sdr(mut a: Args) -> Envelope {
         let expr = select_expr(&keep, fps);
         vf.push(format!("select='{expr}',setpts=N/FRAME_RATE/TB"));
         af.push(sound_select(&keep, fps));
-    } else if a.cut_silence {
+    } else if a.cut_silence && !a.cut_fillers {
         let log = match silence_log(a.min_silence) {
             Ok(l) => l,
             Err(e) => {
@@ -2276,7 +2306,9 @@ fn run_sdr(mut a: Args) -> Envelope {
             );
         };
         // The crop runs before the silence cut, so `t` in a tracked crop is the time in the input.
-        let crop = if blur {
+        let crop = if let Some(c) = &pad_colour {
+            format!("scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x{c},setsar=1")
+        } else if blur {
             crate::media::fit_blur(w, h, 0)
         } else if a.track {
             match crate::track::track(&ff, &a.input, total, a.subject.as_deref()) {
@@ -2397,7 +2429,8 @@ fn run_sdr(mut a: Args) -> Envelope {
     };
     let mut args = seek.clone();
     args.extend(["-i".into(), abs(&a.input)]);
-    let burned = a.captions.is_some() || a.hook.is_some() || a.label.is_some();
+    let burned =
+        a.captions.is_some() || a.hook.is_some() || a.label.is_some() || a.lower_third.is_some();
     // Captions: the speech comes from a sound-only pass with the same cuts, so the one video encode burns them in.
     let mut caption_info = None;
     let mut text_finding = None;
@@ -2923,6 +2956,7 @@ pub fn crop_cuts_text(ff: &Ffmpeg, input: &Path, shape: &str) -> Option<String> 
         "captions_second",
         "captions_file",
         "waveform",
+        "progress",
     ]
     .iter()
     .any(|k| set(&q[k]))
@@ -3109,6 +3143,7 @@ fn write_captions(
         .map(|w| w.text.as_str())
         .chain(a.hook.as_deref())
         .chain(a.label.as_deref())
+        .chain(a.lower_third.as_deref())
         .collect::<Vec<_>>()
         .join(" ");
     let lang = lang
@@ -3176,6 +3211,35 @@ fn write_captions(
     if let Some(label) = a.label.as_deref().filter(|l| !l.trim().is_empty()) {
         ass = crate::captions::with_label(&ass, label.trim(), family, (size * 3 / 5).max(14));
     }
+    // The lower third of `make`'s scene cards (eval 7 Dec: a name and title at the start of a talk).
+    if let Some(lt) = a.lower_third.as_deref().filter(|l| !l.trim().is_empty()) {
+        let (name, title) = lt
+            .split_once('|')
+            .map_or((lt, None), |(n, t)| (n, Some(t.trim())));
+        let card: crate::cards::Card = serde_json::from_value(serde_json::json!({
+            "kind": "lower_third", "text": name.trim(), "label": title.filter(|t| !t.is_empty())}))
+        .map_err(|e| {
+            (
+                Exit::Usage,
+                e.to_string(),
+                "Give --lower-third \"Name|Title\".",
+            )
+        })?;
+        let wrap = |t: &str, s: u32, max: f32| {
+            let m = crate::captions::Measurer::new(font.to_vec(), s as f32)
+                .expect("embedded font parses");
+            crate::captions::wrap(t, max, |x| m.width(x))
+        };
+        let ev = crate::cards::events(
+            &card,
+            0.5,
+            4.5,
+            &crate::cards::Frame { w, h, size },
+            &wrap,
+            &[],
+        );
+        ass = crate::cards::insert(&ass, family, size, &ev);
+    }
     if let Some(c) = accent.and_then(crate::captions::ass_colour) {
         ass = ass.replace(crate::captions::ACCENT, &c);
     }
@@ -3238,10 +3302,36 @@ fn hear(
             "Run the same command with --approve <plan_id>.",
         )
     })?;
-    if std::fs::metadata(&wav).is_ok_and(|m| m.len() > crate::analyze::WINDOW_BYTES) {
+    // As `analyze`: a free row, or one that could not be reached (nothing sent), gives way to the installed local row
+    // (eval 7 Dec: `edit --cut-fillers` stopped on a host that did not resolve, with the local row on disk).
+    let words = hear_with(ff, &stt, &wav, work, lang, prompt, name);
+    let local = crate::generators::local_stt();
+    match words {
+        Err((_, m, _))
+            if stt.name != local.name
+                && crate::provision::whisper_ready()
+                && (!stt.paid() || m.contains("nothing was sent")) =>
+        {
+            hear_with(ff, &local, &wav, work, lang, prompt, name)
+        }
+        other => other,
+    }
+}
+
+/// `hear` on one row: one job, or overlapping windows when the sound is too big for one request.
+fn hear_with(
+    ff: &Ffmpeg,
+    stt: &crate::generators::Generator,
+    wav: &Path,
+    work: &Path,
+    lang: Option<&str>,
+    prompt: Option<&str>,
+    name: &str,
+) -> Result<Vec<crate::captions::Word>, (Exit, String, &'static str)> {
+    if std::fs::metadata(wav).is_ok_and(|m| m.len() > crate::analyze::WINDOW_BYTES) {
         // Too big for one request: the same overlapping windows as `analyze`, each its own job.
         let secs = ff
-            .duration(&wav)
+            .duration(wav)
             .map_err(|e| (Exit::Error, e, "Check the video's sound."))?;
         let mut parts = Vec::new();
         for (i, (start, len)) in crate::analyze::windows(secs).into_iter().enumerate() {
@@ -3259,7 +3349,7 @@ fn hear(
             ];
             ff.run(Path::new("."), &args, None)
                 .map_err(|e| (Exit::Error, e, "Check the disk has room."))?;
-            let words = hear_one(&stt, &piece, work, lang, prompt)?;
+            let words = hear_one(stt, &piece, work, lang, prompt)?;
             let _ = std::fs::remove_file(&piece);
             parts.push((start, serde_json::json!({ "words": words })));
         }
@@ -3267,7 +3357,7 @@ fn hear(
         return serde_json::from_value(merged["words"].clone())
             .map_err(|e| (Exit::Error, e.to_string(), "Run the same command again."));
     }
-    hear_one(&stt, &wav, work, lang, prompt)
+    hear_one(stt, wav, work, lang, prompt)
 }
 
 /// One speech to text job on one WAV.
@@ -3569,6 +3659,9 @@ mod tests {
             (Some(1.06), Some(1.33))
         );
         assert_eq!(keep, vec![(0.0, 0.73), (1.56, 3.0)]);
+        // With --cut-silence: a long pause away from the filler (2.1-2.8) goes too (eval 7 Dec).
+        let both = overlap(&keep, &keep_segments(&[(2.1, 2.8)], 3.0, 0.0), 0.05);
+        assert_eq!(both, vec![(0.0, 0.73), (1.56, 2.1), (2.8, 3.0)]);
         // No short sound near it (one long island): the filler stays and is counted.
         let (keep, cut, skipped) = filler_keep(&words, 3.0, 0.15, &[]);
         assert_eq!((keep, cut.len(), skipped), (vec![(0.0, 3.0)], 0, 1));

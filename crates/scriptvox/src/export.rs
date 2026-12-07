@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 pub struct Args {
     pub run: String,
     pub dir: Option<PathBuf>,
-    pub gif: bool,
+    /// `preview.gif` of the first seconds.
+    pub gif: Option<f64>,
     pub title: Option<String>,
     /// Hashtags for the platform texts, without '#'.
     pub tags: Vec<String>,
@@ -550,12 +551,12 @@ pub fn title(text: &str, max: usize) -> String {
     out
 }
 
-/// FFmpeg arguments for a looping preview GIF: the first 6 s at 12 fps, 360 px wide, with one palette made from the
+/// FFmpeg arguments for a looping preview GIF: the first `secs` at 12 fps, 360 px wide, with one palette made from the
 /// clip itself (changed pixels weigh most) and ordered dithering, so gradients do not band or crawl.
-pub fn gif_args(video: &Path, out: &Path) -> Vec<String> {
+pub fn gif_args(video: &Path, out: &Path, secs: f64) -> Vec<String> {
     [
         "-t",
-        "6",
+        &format!("{secs}"),
         "-i",
         &video.to_string_lossy(),
         "-filter_complex",
@@ -570,6 +571,13 @@ pub fn gif_args(video: &Path, out: &Path) -> Vec<String> {
 }
 
 pub fn run(mut a: Args) -> Envelope {
+    if a.gif.is_some_and(|s| !(1.0..=15.0).contains(&s)) {
+        return fail(
+            Exit::Usage,
+            "--gif takes 1 to 15 seconds",
+            "Give for example --gif 3, or --gif alone for the first 6 s.",
+        );
+    }
     let Some(b) = a.bundle.take() else {
         return folder(a);
     };
@@ -788,12 +796,18 @@ fn folder(a: Args) -> Envelope {
     };
     let at = at.min(secs / 2.0);
     // A card on the first scene: the cover waits until the whole card is on screen (test 3: a quote with no speaker).
-    let at = read(&dir.join("cards.json"))
+    let card_at = read(&dir.join("cards.json"))
         .as_array()
         .and_then(|c| c.first().cloned())
         .filter(|c| c["scene"] == 1 && req["hook"].as_str().is_none_or(|h| h.trim().is_empty()))
-        .and_then(|c| c["landed"].as_f64())
-        .map_or(at, |t| t.min(secs - 0.05));
+        .and_then(|c| c["landed"].as_f64());
+    // No hook, no first card, burned captions: the cover frame shows a caption page in the middle of a sentence
+    // (agent-first eval 7 Dec, a thumbnail for a video on a recording).
+    let caption_cover = made.is_none()
+        && card_at.is_none()
+        && req["hook"].as_str().is_none_or(|h| h.trim().is_empty())
+        && req["captions"].as_str() != Some("none");
+    let at = card_at.map_or(at, |t| t.min(secs - 0.05));
     let grab = |at: f64, name: &str| -> Option<PathBuf> {
         let p = out.join(name);
         let args: Vec<String> = [
@@ -813,14 +827,21 @@ fn folder(a: Args) -> Envelope {
         .to_vec();
         ff.run(Path::new("."), &args, None).ok().map(|_| p)
     };
-    let mut cover = grab(
-        at,
-        if made.is_some() {
-            "cover-frame.jpg"
-        } else {
-            "cover.jpg"
-        },
-    );
+    let name = if made.is_some() {
+        "cover-frame.jpg"
+    } else {
+        "cover.jpg"
+    };
+    // A hook: make's frame at the same time without the caption page under the title (make.rs `hook_frame`).
+    let hook_jpg = dir.join("hook-cover.jpg");
+    let mut cover = if hook_jpg.is_file()
+        && req["hook"].as_str().is_some_and(|h| !h.trim().is_empty())
+        && std::fs::copy(&hook_jpg, out.join(name)).is_ok()
+    {
+        Some(out.join(name))
+    } else {
+        grab(at, name)
+    };
     let cover_frame = cover.clone().filter(|_| made.is_some());
     if let Some(m) = &made {
         // The row's picture at the video's size (the middle of it, when the shapes differ). Numbers only in the filter.
@@ -872,9 +893,9 @@ fn folder(a: Args) -> Envelope {
         .collect(),
         None => covers,
     };
-    let gif = if a.gif {
+    let gif = if let Some(secs) = a.gif {
         let p = out.join("preview.gif");
-        match ff.run(Path::new("."), &gif_args(&mp4, &p), None) {
+        match ff.run(Path::new("."), &gif_args(&mp4, &p, secs), None) {
             Ok(_) => Some(p),
             Err(e) => {
                 return fail(
@@ -1224,6 +1245,16 @@ fn folder(a: Args) -> Envelope {
         return fail(Exit::Error, e.to_string(), "Check the folder.");
     }
     let mut env = Envelope::ok("export");
+    if caption_cover {
+        let run = if file.is_some() {
+            "<run>"
+        } else {
+            a.run.as_str()
+        };
+        env.findings.push(json!({"gate": "cover", "status": "warn",
+            "detail": "the video has no hook, so cover.jpg has no title: it is a frame of its first second, a caption page in the middle of a sentence",
+            "fix": format!("For a cover with a title: add a `hook` (`scriptvox resume {run} --patch <file>` with `{{\"hook\": \"...\"}}`; its title frame is the cover), or make one with `--cover-prompt`.")}));
+    }
     for (k, p) in [
         ("video", Some(mp4)),
         ("captions_srt", srt),
@@ -1795,7 +1826,10 @@ mod tests {
 
     #[test]
     fn gif_args_make_one_palette() {
-        let a = gif_args(Path::new("v.mp4"), Path::new("p.gif")).join(" ");
+        assert!(gif_args(Path::new("v.mp4"), Path::new("p.gif"), 3.0)
+            .join(" ")
+            .starts_with("-t 3 -i v.mp4"));
+        let a = gif_args(Path::new("v.mp4"), Path::new("p.gif"), 6.0).join(" ");
         assert!(
             a.starts_with("-t 6 -i v.mp4 -filter_complex fps=12,scale=360:-2"),
             "{a}"

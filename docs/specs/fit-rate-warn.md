@@ -5,7 +5,7 @@ Found by the hand eval of 4 Nov 2026 (`plot-card`): 27 words for a 15 s video. T
 
 - `fit::RATE_WARN` is 15 percent, the same line the review skill already used for `voice_rate_pct`.
 - `plan` (with `duration`): for a voice that takes a rate, an estimate more than 15 percent off the target gives a
-  `fit` warn: "the voice would read at about -42 percent speed to fit; it may sound dragged", with the words to add
+  `fit` warn: "the voice would read about 42 percent slower than its own pace to fit; it may sound dragged" (until 7 Dec 2026 "at about -42 percent speed"), with the words to add
   or cut. The open voice keeps its own band (16 percent, it takes no rate).
 - `make`: when the fitter changed the rate by more than 15 percent, a `fit` warn with the words to add or cut so the
   voice reads near its own speed (`fit::rate_warn`).

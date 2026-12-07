@@ -19,3 +19,9 @@ Test `edit_layout` on clips made with FFmpeg `color`, `testsrc2` and `sine`, wit
 ## Not done
 
 No real podcast footage and no real diarized transcript (the fake queue's reply and a hand-written file). No name label on a panel. No face tracking: a panel is a centre crop of its half, so a person off centre can be cut. No free local route to speaker times. More than two panels.
+
+## Inset and circle (7 Dec 2026)
+
+- `--layout inset --with cam.mp4` or `--layout circle --with cam.mp4`: the `--with` video small in the bottom right corner over this one, which keeps its own size (a webcam over a screen recording). `circle`: a disc 28 percent of the width across, cut from the middle of the webcam, with a thin white ring. `inset`: a box at most 32 percent of the width and half the height, with a thin white edge. Sound as the other layouts: both when both have one, else the one there is. As long as the shorter video. No `--speakers`.
+- Measured: a 1920x1080 test screen with a 9:16 webcam clip: circle and box inside the frame (checked by eye at 3 s); the first box at 32 percent of the width alone ran off the top, so its height is capped. Sound -15.5 dB mean.
+

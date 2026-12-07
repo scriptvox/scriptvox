@@ -108,8 +108,9 @@ pub enum Cmd {
         /// The narration text, one file.
         #[arg(long)]
         script: Option<PathBuf>,
-        /// A brief (JSON, see `scriptvox schema brief`). Flags override its fields.
-        #[arg(long, conflicts_with = "script")]
+        /// A brief (JSON, see `scriptvox schema brief`): a file, or the JSON itself (text that starts with `{`, as an
+        /// MCP client gives it; its paths are then from the project folder). Flags override its fields.
+        #[arg(long, conflicts_with = "script", value_name = "FILE|JSON")]
         brief: Option<PathBuf>,
         /// Language code (en, ar). Default: detected from the script.
         #[arg(long)]
@@ -188,7 +189,7 @@ pub enum Cmd {
     },
     /// Stop a running run.
     Cancel { id: String },
-    /// Show the recipe embedded in a ScriptVox MP4.
+    /// Show the recipe embedded in a ScriptVox MP4, and its brief (`brief`: ready for `make --brief`, `batch` or `resume --brief`).
     Explain { file: PathBuf },
     /// Rebuild a ScriptVox MP4 from its recipe, from the local cache only (no provider calls).
     Replay {
@@ -217,12 +218,13 @@ pub enum Cmd {
         id: String,
         /// The revised brief. Its fields replace the parent's. A look field it leaves out (hook, outro, logo, music,
         /// accent, look, captions, emphasis, character, transition, sfx, upscale, smooth, ambience) is dropped; language,
-        /// voice, length, aspect and media keep the parent's.
-        #[arg(long)]
+        /// voice, length, aspect and media keep the parent's. A file, or the JSON itself (text that starts with `{`).
+        #[arg(long, value_name = "FILE|JSON")]
         brief: Option<PathBuf>,
         /// Only the fields that change, as JSON (`{"hook": "New hook"}`, or `null` to drop one): every other field keeps
-        /// the parent's. Paths are relative to the project folder.
-        #[arg(long, conflicts_with = "brief", value_name = "FILE")]
+        /// the parent's. A file, or the JSON itself (text that starts with `{`, as an MCP client gives it). Paths are
+        /// relative to the project folder.
+        #[arg(long, conflicts_with = "brief", value_name = "FILE|JSON")]
         patch: Option<PathBuf>,
         /// A new target length in seconds.
         #[arg(long)]
@@ -692,10 +694,10 @@ pub enum Cmd {
         /// Where to write (default: scriptvox-out/<run>-export).
         #[arg(long)]
         dir: Option<PathBuf>,
-        /// Also write `preview.gif`: the first 6 s, 360 px wide, 12 fps, one palette for the clip (for a README,
-        /// a chat or an issue where video does not play).
-        #[arg(long)]
-        gif: bool,
+        /// Also write `preview.gif`: the first 6 s (or the seconds given: `--gif 3`, 1 to 15), 360 px wide, 12 fps,
+        /// one palette for the clip (for a README, a chat or an issue where video does not play).
+        #[arg(long, value_name = "SECONDS", num_args = 0..=1, default_missing_value = "6")]
+        gif: Option<f64>,
         /// The title for metadata.json and the platform texts. Default: the hook, else the script's first clause.
         #[arg(long)]
         title: Option<String>,
@@ -865,8 +867,9 @@ pub enum Cmd {
         /// Crop to 9:16, 16:9, 1:1, 4:5, 3:4, 4:3, 2:3 or 21:9 around the centre.
         #[arg(long)]
         reframe: Option<String>,
-        /// With --reframe: `blur` keeps all of the picture over a blurred copy, and nothing is cut. Default: `crop`.
-        #[arg(long, value_name = "FIT")]
+        /// With --reframe: `blur` keeps all of the picture over a blurred copy, or a colour as `#RRGGBB` keeps it on that
+        /// plain colour (`#ffffff`: white), and nothing is cut. Default: `crop`.
+        #[arg(long, value_name = "crop|blur|#RRGGBB")]
         fit: Option<String>,
         /// With --reframe: follow the subject instead of the centre. Needs a vision service (`SCRIPTVOX_VISION_URL`).
         #[arg(long)]
@@ -879,8 +882,8 @@ pub enum Cmd {
         #[arg(long, value_name = "FILE")]
         terms: Option<PathBuf>,
         /// Cut "um", "uh", "erm" and Arabic "اممم", "ااا" (and "يعني" between pauses) with the pause around each,
-        /// from the video's own speech (needs speech to text: `scriptvox setup speech-local`, or a speech row). Give --lang ar for Arabic speech. Not with --keep
-        /// or --cut-silence.
+        /// from the video's own speech (needs speech to text: `scriptvox setup speech-local`, or a speech row). Give --lang ar for Arabic speech. Not with --keep.
+        /// With --cut-silence the long pauses go too.
         #[arg(long)]
         cut_fillers: bool,
         /// With --track: what to follow, for example "the camel".
@@ -982,6 +985,10 @@ pub enum Cmd {
         /// A small line in the top left corner for the whole video, for example "Made with AI". The words are yours: scriptvox makes no claim that a rule is met.
         #[arg(long)]
         label: Option<String>,
+        /// A name and a title as a lower third at the start, "Name|Title" (the title may be left out): it slides in at
+        /// 0.5 s and goes after 4 s.
+        #[arg(long, value_name = "NAME|TITLE")]
+        lower_third: Option<String>,
         /// Words of the speech to mark in --captions, comma separated: the accent colour and a size up.
         #[arg(long, requires = "captions")]
         emphasis: Option<String>,
@@ -1063,11 +1070,14 @@ pub enum Cmd {
         /// no other edit option.
         #[arg(long)]
         enhance: bool,
-        /// Two speakers in one frame: `stack` (one above the other, 1080x1920) or `side` (side by side, 1920x1080). The
-        /// panels are the left and right half of one wide video, or this video and --with. Alone: no other edit option.
-        #[arg(long, value_name = "stack|side")]
+        /// Two in one frame: `stack` (one above the other, 1080x1920) or `side` (side by side, 1920x1080), the left and
+        /// right half of one wide video or this video and --with; or `inset` / `circle`: the --with video small in the
+        /// bottom right corner over this one, at this one's size (a webcam over a screen recording). Alone: no other
+        /// edit option.
+        #[arg(long, value_name = "stack|side|inset|circle")]
         layout: Option<String>,
-        /// The second speaker's own video, for --layout (panel 2). The result is as long as the shorter video.
+        /// The second video, for --layout: panel 2, or the small picture of `inset` and `circle`. The result is as long as
+        /// the shorter video.
         #[arg(long, value_name = "FILE", requires = "layout")]
         with: Option<PathBuf>,
         /// For --layout: the transcript JSON of `analyze --transcript --speakers`. While S1 talks panel 2 is dimmed,

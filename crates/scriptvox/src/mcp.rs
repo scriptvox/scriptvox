@@ -401,6 +401,8 @@ fn arg_schema(a: &clap::Arg) -> Value {
     let mut s = match a.get_action() {
         clap::ArgAction::SetTrue => json!({"type": "boolean"}),
         _ if many => json!({"type": "array", "items": {"type": one}}),
+        // A flag whose value may be left out (`export --gif`, `edit --captions`): `true` gives the flag alone.
+        _ if optional_value(a) => json!({"type": [one, "boolean"]}),
         _ => json!({"type": one}),
     };
     // The list holds the first sentence of each help (G186: the list was 81 KB, read by a client at every start);
@@ -409,10 +411,24 @@ fn arg_schema(a: &clap::Arg) -> Value {
     if a.is_required_set() {
         text.insert_str(0, "Required. ");
     }
+    // The choices, which the cut first sentence can lose (eval 7 Dec: `layout` showed no `inset` or `circle`).
+    if let Some(v) = a
+        .get_value_names()
+        .and_then(|n| n.first())
+        .filter(|v| v.contains('|'))
+    {
+        text.push_str(&format!(" Values: {v}."));
+    }
     if !text.is_empty() {
         s["description"] = text.into();
     }
     s
+}
+
+/// A flag that takes a value, or none (`num_args = 0..=1`).
+fn optional_value(a: &clap::Arg) -> bool {
+    a.get_num_args()
+        .is_some_and(|n| n.min_values() == 0 && n.max_values() == 1)
 }
 
 /// The input of a tool, from the clap tree, so it cannot drift from the command. `args` stays for one version.
@@ -556,6 +572,11 @@ pub(crate) fn typed_args(tool: &str, input: &Value) -> Result<Vec<String>, Strin
                 match (a.get_long(), a.get_index()) {
                     (None, Some(i)) => positional.push((i, vals)),
                     (Some(long), _) if matches!(a.get_action(), clap::ArgAction::SetTrue) => {
+                        if v == &json!(true) {
+                            flags.push(format!("--{long}"));
+                        }
+                    }
+                    (Some(long), _) if optional_value(a) && v.is_boolean() => {
                         if v == &json!(true) {
                             flags.push(format!("--{long}"));
                         }
@@ -1338,6 +1359,25 @@ mod tests {
                 .clone()
         };
         // A swap row asks whose face --image is: the same three fields as in a terminal.
+        // A value that may be left out: true is the flag alone (eval 7 Dec, `export --gif`).
+        assert_eq!(props("export")["gif"]["type"], json!(["number", "boolean"]));
+        assert_eq!(
+            typed_args("export", &json!({"run": "r_1", "gif": true})).unwrap(),
+            ["r_1", "--gif"]
+        );
+        assert_eq!(
+            typed_args("export", &json!({"run": "r_1", "gif": 3})).unwrap(),
+            ["r_1", "--gif", "3"]
+        );
+        assert_eq!(
+            typed_args("edit", &json!({"input": "a.mp4", "captions": true})).unwrap(),
+            ["a.mp4", "--captions"]
+        );
+        // The choices outlast the cut first sentence.
+        assert!(props("edit")["layout"]["description"]
+            .as_str()
+            .unwrap()
+            .ends_with("Values: stack|side|inset|circle."));
         let gen = props("generate");
         assert_eq!(gen["own"]["type"], "boolean");
         assert_eq!(gen["generated"]["type"], "boolean");

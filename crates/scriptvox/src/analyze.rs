@@ -894,7 +894,9 @@ pub fn transcribe_speakers(
         .map_err(|m| Box::new(crate::plan::approval_fail("analyze", m)))?;
     let long = std::fs::metadata(&wav).is_ok_and(|m| m.len() > WINDOW_BYTES);
     // A service row that cannot be reached (nothing was sent) gives way to the free local row when it is installed
-    // (eval 7 Dec 2026: the configured host did not resolve and `clips` stopped, with the local row on disk).
+    // (eval 7 Dec 2026: the configured host did not resolve and `clips` stopped, with the local row on disk). A free
+    // row (no price: one's own service) gives way on any failure: nothing can be charged twice (eval 7 Dec, an HTTP
+    // 503 left the words of an Arabic remake unchecked).
     let local = crate::generators::local_stt();
     let fell = std::cell::Cell::new(false);
     let hear = |file: &Path, job: &str| {
@@ -904,9 +906,10 @@ pub fn transcribe_speakers(
                     if !speakers
                         && row.name != local.name
                         && crate::provision::whisper_ready()
-                        && e.error
-                            .as_ref()
-                            .is_some_and(|x| x.message.ends_with("nothing was sent")) =>
+                        && (!row.paid()
+                            || e.error
+                                .as_ref()
+                                .is_some_and(|x| x.message.ends_with("nothing was sent"))) =>
                 {
                     fell.set(true)
                 }

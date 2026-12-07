@@ -944,13 +944,9 @@ fn make_skips_a_server_that_does_not_answer() {
         return;
     }
     let e = env();
-    // A port that was free a moment ago: nothing listens there.
-    let gone = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let down = format!("http://127.0.0.1:{gone}");
+    // Port 9 (discard): nothing listens there. A port freed a moment ago was taken by the fake server of a test
+    // running at the same time, and the "down" server answered (CI, 7 Dec 2026).
+    let down = "http://127.0.0.1:9".to_string();
     let (code, v, err, _) = make_on(&e, &format!("{down},http://127.0.0.1:{}", e.fake.port), 4);
     assert_eq!(code, 0, "{v}\n{err}");
     assert_eq!(e.submits(), 4, "{err}");
@@ -1576,6 +1572,8 @@ fn a_downloaded_transcript_is_read_as_json_and_local_only_sends_nothing() {
     let (code, v) = run(&["analyze", "talk.wav", "--transcript"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["transcript"]["words"], 1, "{v}");
+    // A sound file has no shots: the step is a video on it, with `narration` (eval 7 Dec).
+    assert!(v["next"][0].as_str().unwrap().contains("narration"), "{v}");
 }
 
 /// A runner for real `make` commands against the fake queue, with the stub voice.

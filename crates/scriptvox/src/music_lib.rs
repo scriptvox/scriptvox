@@ -38,6 +38,26 @@ pub fn tracks() -> Vec<Track> {
 }
 
 /// True for a music value that names a library track (known or not).
+/// For a mood word given as `music` ("happy", or a near word such as "upbeat"): the library tracks of that mood, as
+/// `library:<name>`, for the refusal's fix (eval 7 Dec: "upbeat" was refused and the fix named no track).
+pub fn for_mood(word: &str) -> Vec<String> {
+    let w = word.trim().to_lowercase();
+    let mood = match w.as_str() {
+        "upbeat" | "cheerful" | "fun" | "joyful" | "bright" | "birthday" | "positive" => "happy",
+        "hype" | "fast" | "driving" | "sport" | "workout" | "exciting" => "energetic",
+        "relaxed" | "lofi" | "lo-fi" | "mellow" | "soft" => "chill",
+        "dramatic" | "cinematic" | "big" | "trailer" => "epic",
+        "suspense" | "dark" | "thriller" => "tense",
+        "sombre" | "somber" | "melancholy" => "sad",
+        other => other,
+    };
+    tracks()
+        .into_iter()
+        .filter(|t| t.mood == mood)
+        .map(|t| format!("{PREFIX}{}", t.name))
+        .collect()
+}
+
 pub fn is_library(music: &str) -> bool {
     music.starts_with(PREFIX)
 }
@@ -198,6 +218,14 @@ pub fn list(mood: Option<&str>) -> Envelope {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_mood_word_names_its_tracks() {
+        let happy = super::for_mood("Upbeat");
+        assert!(!happy.is_empty() && happy.iter().all(|t| t.starts_with("library:")));
+        assert_eq!(happy, super::for_mood("happy"));
+        assert!(super::for_mood("polka").is_empty());
+    }
+
     use super::*;
 
     #[test]

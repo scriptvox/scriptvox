@@ -15,3 +15,5 @@ A wide video in 9:16 loses its sides in a crop, and bars look empty. A common wa
 | 3 frames read by eye | whole picture in the middle, blur fills the rest, captions readable on the blur |
 
 Not run: a real phone clip. Captions sit where `edit` puts them for 9:16, on the blur here, and a different source shape can put them on the picture.
+
+- 7 Dec 2026: `--fit #RRGGBB` puts the whole picture on that plain colour instead of a blurred copy (`scale` to fit, `pad` with the colour). Same rules as `blur`: needs `--reframe`, nothing is cut, no `--track`. Measured: a 1920x1080 test screen to 1080x1080 on `#ffffff`, white above and below.

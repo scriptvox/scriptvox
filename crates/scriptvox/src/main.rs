@@ -170,6 +170,37 @@ fn main() -> ExitCode {
         env.command = "plan".into();
     }
     name_run(&mut env, &args);
+    // `resume --plan` answers with the plan of the child brief; its step is the same resume without --plan, not
+    // `make` (agent-first eval 7 Dec, second sentence).
+    let sub = args
+        .iter()
+        .skip(1)
+        .find(|a| Cli::command().find_subcommand(a.as_str()).is_some());
+    if env.ok && env.next.is_empty() && env.run_id.is_none() && sub.is_some_and(|c| c == "resume") {
+        if let Some(p) = env.plan_id.clone() {
+            let again: Vec<String> = args
+                .iter()
+                .skip(1)
+                .filter(|a| *a != "--plan")
+                .map(|a| {
+                    if a.contains(char::is_whitespace) {
+                        format!("'{a}'")
+                    } else {
+                        a.clone()
+                    }
+                })
+                .collect();
+            env.next = vec![format!("scriptvox {}", again.join(" "))];
+            if env
+                .metrics
+                .get("cost_usd")
+                .and_then(|c| c.as_f64())
+                .is_some_and(|c| c > 0.0)
+            {
+                env.next.push(format!("It costs money: add --approve {p}."));
+            }
+        }
+    }
     default_next(&mut env);
     fixes_to_next(&mut env);
     needs_fix(&mut env);
@@ -309,6 +340,10 @@ fn default_next(env: &mut Envelope) {
             vec![format!("Read the PNG at artifacts.image{after}.")]
         }
         ("check", Some(id), _) => vec![format!("scriptvox snapshot {id} --sheet 9 --json")],
+        // A sound file has no shots: its next step is a video on it (eval 7 Dec, sentence 6: own narration).
+        ("analyze", _, _) if !env.artifacts.contains_key("shots_image") && env.extra.contains_key("transcript") => vec![
+            "A sound file: for a video on it, write a brief with `\"narration\": \"<this file>\"` and its words as `script` (or `scenes`, the transcript's sentences in order), no `duration`; then `scriptvox plan --brief <file> --json`.".into(),
+        ],
         ("analyze", _, _) => vec![
             "Read artifacts.shots_image. To copy this style: `scriptvox analyze <video> --like new.json --json`; shot by shot: add `--per-shot`; its look and captions: add `--style`.".into(),
             "To change this video: `scriptvox edit <video> ... --json`.".into(),
@@ -673,7 +708,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             out,
             use_system: cli.use_system,
         }),
-        Some(Cmd::Edit { input, cut_silence, cut_still, min_silence, pad, noise_db, reframe, fit, track, crop_text, cut_fillers, subject, keep, keep_words, keep_timeline, bleep, bleep_with, bleep_pad, words, clean_voice, captions_file, captions_second, text, broll, zoom, zoom_on_emphasis, cut_retakes, speed, duration, blur, from, to, captions, lang, hook, label, emphasis, music, music_from, music_to, caption_style, music_level, sfx, sfx_level, remove_bars, hold, r#loop, loop_to, deinterlace, tilt, lipsync, logo, accent, background, alpha, enhance, out, terms, layout, with, speakers, swap_speakers }) => match keep_from_timeline(keep, keep_timeline.as_deref(), &input, cli.use_system) { Err(e) => *e, Ok(keep) => scriptvox::edit::run(scriptvox::edit::Args {
+        Some(Cmd::Edit { input, cut_silence, cut_still, min_silence, pad, noise_db, reframe, fit, track, crop_text, cut_fillers, subject, keep, keep_words, keep_timeline, bleep, bleep_with, bleep_pad, words, clean_voice, captions_file, captions_second, text, broll, zoom, zoom_on_emphasis, cut_retakes, speed, duration, blur, from, to, captions, lang, hook, label, lower_third, emphasis, music, music_from, music_to, caption_style, music_level, sfx, sfx_level, remove_bars, hold, r#loop, loop_to, deinterlace, tilt, lipsync, logo, accent, background, alpha, enhance, out, terms, layout, with, speakers, swap_speakers }) => match keep_from_timeline(keep, keep_timeline.as_deref(), &input, cli.use_system) { Err(e) => *e, Ok(keep) => scriptvox::edit::run(scriptvox::edit::Args {
             small: scriptvox::edit_small::Ops { remove_bars, hold, loop_n: r#loop, loop_to, deinterlace, tilt },
             layout,
             with,
@@ -727,6 +762,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             lang,
             hook,
             label,
+            lower_third,
             emphasis,
             music,
             music_level,
@@ -763,7 +799,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 if !cli.plan {
                     return Envelope::fail("dub", Exit::Usage, "dub needs --plan for the sheet, or --lines to run", Some("Run `scriptvox dub <video> --plan` first.".into()));
                 }
-                return dub::sheet(&input, lang.as_deref(), terms.as_ref(), speakers, cli.use_system);
+                return dub::sheet(&input, lang.as_deref(), terms.as_ref(), speakers, cli.use_system, true);
             };
             if out.as_deref().is_some_and(|o| scriptvox::engine_ffmpeg::same_file(o, &input)) {
                 return Envelope::fail("dub", Exit::Usage, format!("--out is the input file: {}", input.display()), Some("Give another --out: a dub cannot write over the video it reads.".into()));
@@ -946,6 +982,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 music_level: b.music_level.clone(),
                 background: b.background.clone(),
                 waveform: b.waveform.unwrap_or(false),
+                progress: b.progress.unwrap_or(false),
                 motion_blur: b.motion_blur.unwrap_or(false),
                 takes: b.takes.unwrap_or(0),
                 judge_takes: b.judge_takes.unwrap_or(false),
@@ -1015,7 +1052,15 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             }
         }
         Some(Cmd::Explain { file }) => match read_recipe("explain", &file) {
-            Ok(r) => Envelope::ok("explain").with("recipe", r),
+            Ok(r) => {
+                // The run's brief, ready for `make --brief`, `batch` or `resume --brief` (eval 7 Dec).
+                let brief = scriptvox::brief::of_request(&r["request"]);
+                let mut env = Envelope::ok("explain").with("recipe", r);
+                if let Some(b) = brief {
+                    env = env.with("brief", b);
+                }
+                env
+            }
             Err(e) => *e,
         },
         Some(Cmd::Replay { file, out }) => run_recipe("replay", &file, from_recipe(&file, out, true, &cli)),
@@ -2932,6 +2977,7 @@ fn resume(
         a.music_level = b.music_level;
         a.background = b.background;
         a.waveform = b.waveform.unwrap_or(false);
+        a.progress = b.progress.unwrap_or(false);
         a.motion_blur = b.motion_blur.unwrap_or(false);
         a.duck = b.duck.clone();
         a.style = b.style;
@@ -2978,10 +3024,15 @@ fn resume(
     }
     let mut patched = vec![];
     if let Some(p) = patch {
-        let v = match std::fs::read_to_string(&p)
-            .map_err(|e| e.to_string())
-            .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
-        {
+        // The JSON itself, or a file of it: an MCP client may have no way to write a file into the project
+        // (agent-first eval 7 Dec: `"patch": "{\"hook\": null}"` over MCP was "No such file or directory").
+        let text = p.to_string_lossy();
+        let read = if text.trim_start().starts_with('{') {
+            Ok(text.into_owned())
+        } else {
+            std::fs::read_to_string(&p).map_err(|e| e.to_string())
+        };
+        let v = match read.and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())) {
             Ok(v) => v,
             Err(e) => {
                 return Envelope::fail(

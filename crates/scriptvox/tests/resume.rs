@@ -439,7 +439,73 @@ fn only_scene_cuts_one_scene_from_the_cache_with_no_new_run() {
     assert_eq!(out.status.code(), Some(0), "{v}");
     assert!(v["plan_id"].is_string() && v["stages"].is_array(), "{v}");
     assert_eq!(v["patched"][0], "hook", "{v}");
+    // Its step is the same resume without --plan, not `make` (eval 7 Dec).
+    assert_eq!(
+        v["next"][0],
+        format!("scriptvox resume {run} --patch p.json --json"),
+        "{v}"
+    );
     assert_eq!(runs(), now, "{v}");
+    // A number where the brief takes one (`music_from: 5`, `caption_size: 115`) fits a patch too (eval 7 Dec).
+    // The JSON itself works as well as a file (an MCP client may not write files; eval 7 Dec).
+    let out = e
+        .cmd("ok")
+        .args([
+            "resume",
+            &run,
+            "--patch",
+            r#"{"caption_size": "large"}"#,
+            "--plan",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let v = json(&out);
+    assert_eq!(out.status.code(), Some(0), "{v}");
+    assert_eq!(v["patched"][0], "caption_size", "{v}");
+    std::fs::write(e.dir.path().join("num.json"), r#"{"caption_size": 115}"#).unwrap();
+    let out = e
+        .cmd("ok")
+        .args(["resume", &run, "--patch", "num.json", "--plan", "--json"])
+        .output()
+        .unwrap();
+    let v = json(&out);
+    assert_eq!(out.status.code(), Some(0), "{v}");
+    // This run has no music file, so the cut is refused, but for that reason, not the number's type.
+    std::fs::write(e.dir.path().join("num.json"), r#"{"music_from": 5}"#).unwrap();
+    let out = e
+        .cmd("ok")
+        .args(["resume", &run, "--patch", "num.json", "--plan", "--json"])
+        .output()
+        .unwrap();
+    let v = json(&out);
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("this brief has none"),
+        "{v}"
+    );
+    // A patch keeps the brief's rule: captions at the top with a hook is refused, as in a brief (eval 7 Dec).
+    std::fs::write(
+        e.dir.path().join("top.json"),
+        r#"{"hook": "A hook", "caption_at": "top"}"#,
+    )
+    .unwrap();
+    let out = e
+        .cmd("ok")
+        .args(["resume", &run, "--patch", "top.json", "--plan", "--json"])
+        .output()
+        .unwrap();
+    let v = json(&out);
+    assert_eq!(out.status.code(), Some(2), "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("caption_at"),
+        "{v}"
+    );
     // later-1: a cut that fails after the run stays a finding. The run id and the video are not lost.
     let out = e
         .cmd("ok")

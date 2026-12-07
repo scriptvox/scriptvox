@@ -306,6 +306,7 @@ fn run_sdr(a: Args) -> Envelope {
             let env = crate::edit::run(crate::edit::Args {
                 terms: None, // the transcript file above has the term fixes already
                 label: None,
+                lower_third: None,
                 keep_words: None,
                 bleep: None,
                 bleep_with: None,

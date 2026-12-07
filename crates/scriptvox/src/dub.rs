@@ -38,6 +38,7 @@ pub fn sheet(
     terms: Option<&crate::say::Terms>,
     speakers: bool,
     use_system: bool,
+    remake_hint: bool,
 ) -> Envelope {
     if let Some(env) = crate::media_gate::refuse("dub", [input]) {
         return env;
@@ -59,6 +60,17 @@ pub fn sheet(
             "this video has no sound, so it has no lines to time",
             "Write `lines` yourself and pass --lines.",
         );
+    }
+    // A ScriptVox video: say it at the sheet, before any speech to text and before the agent translates (eval 7 Dec:
+    // the warn came only at `--lines`, and speech to text had misheard the brand, which the recipe holds exactly).
+    // `dub --to` passes false: it goes on to the dub.
+    if remake_hint && ff.recipe(input).is_ok() {
+        let mut env = Envelope::ok("dub");
+        env.findings.push(json!({"gate": "base_text", "status": "warn",
+            "detail": "the source is a ScriptVox video: its captions are burned in (a dub draws new ones on them), and its recipe holds its own words and scenes",
+            "fix": format!("Make it again in the new language: `scriptvox explain {}` gives its brief; write its `script` (or each scene's `script`), and the hook and outro, in the new language and run `scriptvox resume <run> --patch` with `lang` and those fields (the patch may be the JSON itself), then `--duration` from the plan's `fit`. To dub it anyway, write the lines yourself (`start`, `end`, `text`) and pass --lines.", input.display())}));
+        env.next = vec![format!("scriptvox explain {} --json", input.display())];
+        return env;
     }
     let total = ff.duration(input).unwrap_or(0.0);
     let doc = match crate::analyze::transcribe_speakers(

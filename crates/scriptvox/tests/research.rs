@@ -1173,7 +1173,8 @@ fn write_fills_cards_from_the_facts_and_drops_a_card_that_does_not_hold() {
     for n in 2..5 {
         assert!(s[n].get("card").is_none(), "{brief}");
     }
-    assert!(!brief.to_string().contains("999"), "{brief}");
+    // The scenes only: the sources hold the fake server's port, which can contain 999 (CI, 7 Dec).
+    assert!(!s.to_string().contains("999"), "{brief}");
     assert_eq!(brief["sources_card"], true);
     assert_eq!(
         v["scenes"][1],

@@ -107,6 +107,24 @@ fn cut_silence_removes_the_pause_and_reframe_makes_it_tall() {
             serde_json::from_slice::<Value>(&o.stdout).unwrap(),
         )
     };
+    // A name and title at the start, with no speech to text (eval 7 Dec).
+    let (code, v) = run(&[
+        "--lower-third",
+        "Mona Saeed|Head of Water Planning",
+        "--out",
+        "lt.mp4",
+    ]);
+    assert_eq!(code, Some(0), "{v}");
+    // The whole picture on a plain colour (eval 7 Dec): square, nothing cut; a colour that is not one is refused.
+    let (code, v) = run(&["--reframe", "1:1", "--fit", "#ffffff", "--out", "sq.mp4"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["metrics"]["size"], "1080x1080", "{v}");
+    let (code, v) = run(&["--reframe", "1:1", "--fit", "#zzz"]);
+    assert_eq!(code, Some(2), "{v}");
+    assert!(
+        v["error"]["fix"].as_str().unwrap().contains("#ffffff"),
+        "{v}"
+    );
     let (code, v) = run(&["--from", "1", "--to", "4", "--out", "clip.mp4"]);
     assert_eq!(code, Some(0), "{v}");
     assert_eq!(v["metrics"]["seconds_before"], 3.0, "{v}");
@@ -1087,6 +1105,17 @@ fn dub_of_a_scriptvox_video_warns_about_its_burned_captions() {
     };
     let (code, v) = run(&["make", "--script", "s.txt", "--out", "made.mp4", "--json"]);
     assert_eq!(code, Some(0), "{v}");
+    // The sheet says it first, with no speech to text, and points to the recipe (eval 7 Dec).
+    let (code, v) = run(&["dub", "made.mp4", "--plan", "--json"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["findings"][0]["gate"], "base_text", "{v}");
+    assert_eq!(v["next"][0], "scriptvox explain made.mp4 --json", "{v}");
+    // A video from a script: the fix does not send the agent to scenes it does not have.
+    let fix = v["findings"][0]["fix"].as_str().unwrap();
+    assert!(
+        fix.contains("its `script` (or each scene's `script`)"),
+        "{fix}"
+    );
     std::fs::write(
         p.join("l.json"),
         r#"{"lines": [{"start": 0.2, "end": 2.0, "text": "A new line."}]}"#,
@@ -1233,7 +1262,7 @@ fn dub_runs_lines_as_one_make_and_keeps_the_source_size() {
     assert_eq!(code, Some(2), "{v}");
     assert!(
         v.to_string()
-            .contains("has 2 entries, the script has 1 sentences"),
+            .contains("has 2 entries, the script has 1 sentences: 1. A new line on its own time."),
         "{v}"
     );
     std::fs::write(p.join("one.txt"), "Une nouvelle ligne.\n").unwrap();

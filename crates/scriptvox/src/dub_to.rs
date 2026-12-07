@@ -81,7 +81,7 @@ fn go(
         Path::new(".scriptvox/dub").join(format!("{}-lines.json", crate::dub::stem(a.input)));
     let translated = crate::translate::out_path(&sheet_file, a.to);
     let sheet = || {
-        let e = crate::dub::sheet(a.input, a.from, a.terms, a.speakers, a.use_system);
+        let e = crate::dub::sheet(a.input, a.from, a.terms, a.speakers, a.use_system, false);
         if e.ok {
             Ok(())
         } else {

@@ -22,3 +22,7 @@ Run on 10 Nov 2026, worktree build, free Edge voice, 16:9, one English script of
 - Tests: `tests/voice_rate.rs` with the stub worker, which writes the rate it got (the worker, the key, the plan id, the metric, the range, the rule with `duration`, the patch with and without a duration, `replay`); `tests/elevenlabs.rs` `a_changed_voice_rate_is_a_new_plan_and_makes_no_call_before_its_approval` with the fake API (no call before approval, `speed` 0.9 in the body, 1.25 refused); `fit.rs` `voice_rate_is_a_percent_inside_the_range_of_the_engine`; `python/tests/test_tts_elevenlabs.py` (the setting and its limits).
 
 Not done: no `make` flag; not a brand file field; `dub` lines and `voices --preview` take no pace; the `kokoro` plugin could pass a speed to its model but does not. Not run: ElevenLabs `speed` on the real API (a paid call; only the fake server saw the request); `kokoro-rust` with a rate (not installed on this machine; its pace argument is the one the fit already used); a listening check of 0.75 and 1.3.
+
+## A pace the fit takes back (7 Dec 2026)
+
+With `duration`, a slower `voice_rate` and a tempo above 1.02 (or a faster rate and a tempo under 0.98) mean the fit undid the pace: 0.9 and tempo 1.098 on a 22 s ad sounded as before. The result has a `voice_rate` warn with `resume <run> --duration N`, N = duration x tempo, rounded up. Followed on the ad: 25 s gave tempo 0.966, the slower voice kept. The plan says it too (7 Dec, later): a `voice_rate` warn from its estimate (1.09x for the ad, 1.098 measured), with about `--duration N`.

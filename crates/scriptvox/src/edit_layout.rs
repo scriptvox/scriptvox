@@ -99,6 +99,33 @@ fn graph(
     g
 }
 
+/// `inset` and `circle`: the `--with` video small in the bottom right corner over the first, with a thin white edge
+/// (eval 7 Dec: a webcam in a circle over a screen recording). The frame stays the first video's size.
+fn pip_graph(circle: bool, (w, h): (u32, u32)) -> String {
+    let m = w * 4 / 100;
+    let e = (w / 270).max(2);
+    let shape = if circle {
+        let d = (w * 28 / 100) / 2 * 2;
+        let ring = |c: &str| format!("{c}='if(gt(hypot(X-W/2,Y-H/2),W/2-{e}),255,{c}(X,Y))'");
+        format!(
+            "scale={d}:{d}:force_original_aspect_ratio=increase,crop={d}:{d},setsar=1,format=rgba,geq={}:{}:{}:a='if(gt(hypot(X-W/2,Y-H/2),W/2),0,255)'",
+            ring("r"),
+            ring("g"),
+            ring("b")
+        )
+    } else {
+        // A tall webcam on a wide frame fits by the height (it ran off the top at 32 percent of the width).
+        format!(
+            "scale={}:{}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=iw+{}:ih+{}:{e}:{e}:white",
+            (w * 32 / 100) / 2 * 2,
+            (h / 2) / 2 * 2,
+            2 * e,
+            2 * e
+        )
+    };
+    format!("[1:v]{shape}[pip];[0:v]setsar=1[main];[main][pip]overlay=W-w-{m}:H-h-{m}[v]")
+}
+
 pub fn step(a: &Args) -> Step {
     let Some(kind) = a.layout.as_deref() else {
         if a.with.is_some() || a.speakers.is_some() || a.swap_speakers {
@@ -110,17 +137,25 @@ pub fn step(a: &Args) -> Step {
         }
         return Step::Next(None);
     };
+    let pip = matches!(kind, "inset" | "circle");
     let side = match kind {
-        "stack" => false,
+        "stack" | "inset" | "circle" => false,
         "side" => true,
         k => {
             return done(
                 Exit::Usage,
                 format!("--layout {k} is not a layout"),
-                "Give --layout stack (two panels, one above the other, 1080x1920) or --layout side (two panels side by side, 1920x1080).",
+                "Give --layout stack (two panels, one above the other, 1080x1920), side (side by side, 1920x1080), inset or circle (the --with video small in a corner over this one).",
             )
         }
     };
+    if pip && (a.with.is_none() || a.speakers.is_some()) {
+        return done(
+            Exit::Usage,
+            format!("--layout {kind} needs --with and takes no --speakers"),
+            "Give the small video with --with, for example `--layout circle --with webcam.mp4` over a screen recording.",
+        );
+    }
     if crate::edit_matte::other_options(a) || a.small.any() {
         return done(
             Exit::Usage,
@@ -233,18 +268,26 @@ pub fn step(a: &Args) -> Step {
             "detail": "no speaker times: a plain split, no panel is lit",
             "fix": "Run `scriptvox analyze <video> --transcript --speakers` (a speech to text row that tells speakers apart) and give its transcript JSON to --speakers."})),
     }
-    let (size, panel) = if side {
+    let (size, panel) = if pip {
+        ((w / 2 * 2, h / 2 * 2), (0, 0))
+    } else if side {
         ((1920, 1080), (960, 1080))
     } else {
         ((1080, 1920), (1080, 960))
     };
-    let g = graph(
-        a.with.is_some(),
-        side,
-        panel,
-        fps.clamp(1.0, 60.0),
-        [&dim[0], &dim[1]],
-    );
+    let g = if pip {
+        // The speaker finding is for panels; a corner picture has none.
+        findings.clear();
+        pip_graph(kind == "circle", size)
+    } else {
+        graph(
+            a.with.is_some(),
+            side,
+            panel,
+            fps.clamp(1.0, 60.0),
+            [&dim[0], &dim[1]],
+        )
+    };
     let stem = a
         .input
         .file_stem()
@@ -323,6 +366,22 @@ pub fn step(a: &Args) -> Step {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_corner_picture_stays_inside_the_frame() {
+        let c = pip_graph(true, (1920, 1080));
+        assert!(
+            c.starts_with("[1:v]scale=536:536:force_original_aspect_ratio=increase,crop=536:536"),
+            "{c}"
+        );
+        assert!(c.ends_with("[main][pip]overlay=W-w-76:H-h-76[v]"), "{c}");
+        // A tall webcam on a wide frame: at most half the height.
+        let r = pip_graph(false, (1920, 1080));
+        assert!(
+            r.starts_with("[1:v]scale=614:540:force_original_aspect_ratio=decrease"),
+            "{r}"
+        );
+    }
 
     #[test]
     fn spans_per_speaker_merge_short_gaps_and_keep_first_talk_order() {
