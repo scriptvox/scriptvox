@@ -65,3 +65,5 @@ block kept alive. Both are fixed.
 - `a_killed_parent_leaves_no_ffmpeg` (Linux): the fake writes its pid and sleeps, the test kills `scriptvox` with
   SIGKILL, and the fake is gone within 5 s. Without the `pre_exec` it ran on.
 - `many_looped_stills_render_and_end`: 12 stills, 1 s chunks, exit 0 in a time limit.
+
+Cores, 8 Dec 2026: every FFmpeg run (made by `Ffmpeg::command`) may use only `SCRIPTVOX_FFMPEG_THREADS` cores, default 2 (`0`: every core). It is the CPU affinity of the process, set between fork and exec, so FFmpeg sizes its own threads to it, whatever the argument list. A render takes longer; a small or shared PC does not stall.

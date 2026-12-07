@@ -156,7 +156,7 @@ impl Ffmpeg {
     /// A command for this FFmpeg that dies with the process that started it (docs/specs/ffmpeg-watchdog.md).
     /// Every FFmpeg run of ScriptVox is made here (not the ffprobe calls and not the version probe in `provision`).
     pub fn command(&self) -> Command {
-        die_with_parent(Command::new(&self.ffmpeg))
+        few_cores(die_with_parent(Command::new(&self.ffmpeg)))
     }
 
     /// Runs FFmpeg in `cwd`. On failure the error holds the last stderr lines.
@@ -833,6 +833,55 @@ pub fn die_with_parent(cmd: Command) -> Command {
     };
     cmd
 }
+/// How many cores one FFmpeg may use: `SCRIPTVOX_FFMPEG_THREADS`, default 2; `0` is every core. A small PC (or one
+/// shared by many agents and tests) stays usable: a render takes longer, the computer does not stall.
+pub fn ffmpeg_cores() -> usize {
+    std::env::var("SCRIPTVOX_FFMPEG_THREADS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(2)
+}
+
+/// FFmpeg on the first `ffmpeg_cores()` cores this process may use (Linux). FFmpeg sizes its threads from the cores
+/// it may use, so every encoder, decoder and filter of every argument list keeps to them, whatever the flags.
+pub fn few_cores(cmd: Command) -> Command {
+    #[cfg(target_os = "linux")]
+    let cmd = {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = cmd;
+        let n = ffmpeg_cores();
+        // SAFETY: the set is made before the fork; sched_getaffinity and CPU_* only fill this plain struct.
+        let set = unsafe {
+            let mut have: libc::cpu_set_t = std::mem::zeroed();
+            let mut set: libc::cpu_set_t = std::mem::zeroed();
+            let mut left = n;
+            if n > 0
+                && libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut have)
+                    == 0
+            {
+                for c in 0..libc::CPU_SETSIZE as usize {
+                    if left > 0 && libc::CPU_ISSET(c, &have) {
+                        libc::CPU_SET(c, &mut set);
+                        left -= 1;
+                    }
+                }
+            }
+            (left < n).then_some(set)
+        };
+        if let Some(set) = set {
+            // SAFETY: only sched_setaffinity (a system call) between fork and exec; a failure is not fatal.
+            unsafe {
+                cmd.pre_exec(move || {
+                    libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set);
+                    Ok(())
+                });
+            }
+        }
+        cmd
+    };
+    cmd
+}
+
 /// A clip whose nominal rate and real average differ by more than 1 percent has no fixed frame grid.
 pub fn variable_rate(nominal: f64, avg: f64) -> bool {
     avg > 0.0 && (nominal - avg).abs() / avg > 0.01
@@ -840,6 +889,21 @@ pub fn variable_rate(nominal: f64, avg: f64) -> bool {
 
 #[cfg(test)]
 mod filter_tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ffmpeg_keeps_to_a_few_cores() {
+        let all = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let want = match super::ffmpeg_cores() {
+            0 => all,
+            n => n.min(all),
+        };
+        let o = super::few_cores(std::process::Command::new("nproc"))
+            .output()
+            .unwrap();
+        let got: usize = String::from_utf8_lossy(&o.stdout).trim().parse().unwrap();
+        assert_eq!(got, want);
+    }
+
     #[test]
     fn filter_names_come_from_the_second_column_after_the_rule() {
         let listing = "Filters:\n  T.. = Timeline support\n  A = Audio input/output\n  ------\n TS aap               AA->A      Apply.\n .. ass               V->V       Render ASS subtitles.\n T. overlay           VV->V      Overlay.\n";

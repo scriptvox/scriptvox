@@ -54,3 +54,4 @@ Not done: the rival's claimed 21.7 KB. The rest is the JSON of 300 fields and th
 - 7 Dec 2026: a field whose value may be left out (`export` `gif`, `edit` `captions`) is typed as its value or a boolean; `true` gives the flag alone, `false` leaves it out (before, `captions: true` became `--captions true`). A flag whose value names its choices (`stack|side|inset|circle`) has them at the end of its description as `Values: ...`, as the first-sentence cut lost them (8 fields).
 
 Roots, 8 Dec 2026: an argument that is a JSON document (an inline brief or patch, `make '{...}'`, `--brief={...}`) gets the same read-root check as a brief file: every path in it, from the working folder, and a named persona.
+Roots, 8 Dec 2026 (second review): under roots `--brief-base` from a client is refused (it moved where a brief's paths point, past this check), as `serve` refuses it; and the brand kit a brief names has its own paths checked too.

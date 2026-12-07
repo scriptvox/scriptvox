@@ -957,6 +957,45 @@ pub(crate) fn outside_roots(
     }
     // A brief that names a saved persona reads its pictures from the data folder.
     let persona_read = |doc: &Value| crate::persona::named_in(doc) && !readable(&personas);
+    // `serve`'s own flag: from a client it would move where a brief's paths point, past the check below.
+    if args
+        .iter()
+        .any(|a| a == "--brief-base" || a.starts_with("--brief-base="))
+    {
+        return Some("--brief-base is not an argument for a client of this server.".into());
+    }
+    // Every path a brief names, and those of the brand kit it names (one level), from these folders.
+    let doc_paths = |doc: &Value, bases: &[&std::path::Path]| -> Option<std::path::PathBuf> {
+        let mut inner = Vec::new();
+        strings_in(doc, &mut inner);
+        let mut kits = Vec::new();
+        if let Some(b) = doc.get("brand").and_then(Value::as_str) {
+            kits.extend(named_paths(b, bases));
+        }
+        let mut bad = inner
+            .iter()
+            .flat_map(|s| named_paths(s, bases))
+            .find(|q| !readable(q));
+        for k in &kits {
+            if bad.is_some() {
+                break;
+            }
+            let Some(kit) = std::fs::read_to_string(k)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            else {
+                continue;
+            };
+            let mut more = Vec::new();
+            strings_in(&kit, &mut more);
+            let dir = k.parent().unwrap_or(bases[0]);
+            bad = more
+                .iter()
+                .flat_map(|s| named_paths(s, &[bases[0], dir]))
+                .find(|q| !readable(q));
+        }
+        bad
+    };
     if tool == "setup" && first == "mcp" && flag_value(&["--config"]).is_empty() {
         return say(
             "write",
@@ -985,12 +1024,8 @@ pub(crate) fn outside_roots(
             if persona_read(&doc) {
                 return say("read", &personas);
             }
-            let mut inner = Vec::new();
-            strings_in(&doc, &mut inner);
-            for q in inner.iter().flat_map(|s| named_paths(s, &[cwd])) {
-                if !readable(&q) {
-                    return say("read", &q);
-                }
+            if let Some(q) = doc_paths(&doc, &[cwd]) {
+                return say("read", &q);
             }
             continue;
         }
@@ -1011,13 +1046,8 @@ pub(crate) fn outside_roots(
             if persona_read(&doc) {
                 return say("read", &personas);
             }
-            let mut inner = Vec::new();
-            strings_in(&doc, &mut inner);
-            let dir = p.parent().unwrap_or(cwd);
-            for q in inner.iter().flat_map(|s| named_paths(s, &[cwd, dir])) {
-                if !readable(&q) {
-                    return say("read", &q);
-                }
+            if let Some(q) = doc_paths(&doc, &[cwd, p.parent().unwrap_or(cwd)]) {
+                return say("read", &q);
             }
         }
     }
@@ -1876,6 +1906,18 @@ mod tests {
         assert!(no("make", &[&inline(&secret)]).is_some(), "inline brief");
         assert!(no("make", &[&format!("--brief={}", inline(&secret))]).is_some());
         assert!(no("make", &[&inline(&a)]).is_none());
+        assert!(
+            no("make", &[&inline(&a), "--brief-base", "/"]).is_some(),
+            "--brief-base"
+        );
+        // A brand kit in the project that names a file outside the roots.
+        std::fs::write(
+            rw.join("kit.json"),
+            serde_json::json!({"logo": secret}).to_string(),
+        )
+        .unwrap();
+        let with_kit = serde_json::json!({"script": "x", "brand": "kit.json"}).to_string();
+        assert!(no("make", &[&with_kit]).is_some(), "brand kit");
         assert!(
             no("edit", &[&a, &format!("--logo={secret}")]).is_some(),
             "flag=value"
