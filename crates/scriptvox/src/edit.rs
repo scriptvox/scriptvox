@@ -1386,6 +1386,10 @@ pub fn run(mut a: Args) -> Envelope {
                 "Give a video file.",
             );
         }
+        // The same media gate as every other edit, before ffprobe or FFmpeg sees the file.
+        if let Some(env) = crate::media_gate::refuse("edit", [&a.input]) {
+            return env;
+        }
         let ff = match Ffmpeg::locate(a.use_system, true) {
             Ok(f) => f,
             Err(e) => return crate::engine_ffmpeg::locate_failure("edit", e),

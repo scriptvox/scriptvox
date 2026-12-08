@@ -2356,6 +2356,24 @@ fn keep_at_copy_copies_and_falls_back() {
         (v["metrics"]["seconds_after"].as_f64().unwrap() - 5.2).abs() < 0.1,
         "{v}"
     );
+    // A quote in the name stays one path in the join list.
+    std::fs::copy(d.path().join("closed.mp4"), d.path().join("it's.mp4")).unwrap();
+    assert_eq!(run("it's.mp4")["smart_cut"]["used"], true);
+    // A playlist is refused by the media gate before ffprobe or FFmpeg opens it.
+    std::fs::write(d.path().join("list.m3u8"), "#EXTM3U\nclosed.mp4\n").unwrap();
+    let o = common::bin()
+        .current_dir(d.path())
+        .env("SCRIPTVOX_FFMPEG", &ff)
+        .args(["edit", "list.m3u8", "--keep", "1-5@copy", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        o.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert!(String::from_utf8_lossy(&o.stdout).contains("not a media file"));
     // With another option it is refused.
     let o = common::bin()
         .current_dir(d.path())

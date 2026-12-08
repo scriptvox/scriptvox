@@ -79,7 +79,7 @@ fn probe(ff: &Ffmpeg, input: &Path) -> Result<Source, String> {
         let o = std::process::Command::new(&ff.ffprobe)
             .args(["-v", "error", "-select_streams", "v:0"])
             .args(args)
-            .arg(input)
+            .args(crate::media_gate::input(input)?)
             .output()
             .map_err(|e| e.to_string())?;
         Ok(String::from_utf8_lossy(&o.stdout).into_owned())
@@ -248,23 +248,36 @@ pub fn run(
             t(p.last - 1)
         };
         *(if p.copy { &mut copied } else { &mut encoded }) += end - t(p.first);
-        list.push_str(&format!("file '{}'\n", part.display()));
+        // A concat list line: the quote escaped as the format wants; a line break in a path would start a new line.
+        let path = part.to_string_lossy();
+        if path.contains(['\n', '\r']) {
+            return Err("the work folder's path holds a line break".into());
+        }
+        list.push_str(&format!("file '{}'\n", path.replace('\'', "'\\''")));
     }
     let list_file = work.join("pieces.txt");
     std::fs::write(&list_file, list).map_err(|e| e.to_string())?;
     let picture = std::path::absolute(work.join("picture.mp4")).map_err(|e| e.to_string())?;
     ff.run(
         Path::new("."),
-        &["-f", "concat", "-safe", "0", "-i"]
-            .iter()
-            .map(|s| s.to_string())
-            .chain([
-                list_file.display().to_string(),
-                "-c".into(),
-                "copy".into(),
-                picture.display().to_string(),
-            ])
-            .collect::<Vec<_>>(),
+        &[
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .chain([
+            list_file.display().to_string(),
+            "-c".into(),
+            "copy".into(),
+            picture.display().to_string(),
+        ])
+        .collect::<Vec<_>>(),
         None,
     )?;
     // The sound, cut once on the picture's own frame times and encoded as one piece onto the joined picture.
@@ -343,8 +356,8 @@ fn check(
 ) -> Result<(), String> {
     let o = ff
         .command()
-        .args(["-v", "error", "-i"])
-        .arg(out)
+        .args(["-v", "error"])
+        .args(crate::media_gate::input(out)?)
         .args(["-map", "0:v:0", "-f", "framemd5", "-"])
         .output()
         .map_err(|e| e.to_string())?;
@@ -368,8 +381,7 @@ fn check(
         ff.command()
             .args(["-v", "error"])
             .args(seek)
-            .arg("-i")
-            .arg(file)
+            .args(crate::media_gate::input(file).unwrap_or_default())
             .args([
                 "-vf",
                 &format!("select={select},scale=160:90"),
