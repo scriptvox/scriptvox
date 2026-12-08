@@ -13,7 +13,7 @@ const RATE: f64 = 48000.0;
 /// Samples of the source that a step reads past its end, 0.25 s.
 const MORE: u64 = 12000;
 pub const FIX: &str =
-    "Give seconds and a speed: --speed \"12-15@0.5\" (commas for more), or a plain number for the whole video.";
+    "Give times and a speed: --speed \"12-15@0.5\" or \"1:00-2:00@2\" (commas for more), or a plain number for the whole video.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Range {
@@ -38,7 +38,9 @@ pub fn parse(spec: &str, total: f64) -> Result<Vec<Range>, String> {
         let (span, speed) = part.split_once('@').ok_or_else(bad)?;
         let (from, to) = span.split_once('-').ok_or_else(bad)?;
         let num = |t: &str| t.trim().parse::<f64>().ok().filter(|v| v.is_finite());
-        let (Some(from), Some(to), Some(speed)) = (num(from), num(to), num(speed)) else {
+        // Times as seconds or M:SS (H:MM:SS), as a person says them (eval 8 Dec, sentence 35).
+        let at = |t: &str| num(t).or_else(|| seconds(t)).filter(|v| v.is_finite());
+        let (Some(from), Some(to), Some(speed)) = (at(from), at(to), num(speed)) else {
             return Err(bad());
         };
         if !(0.5..=2.0).contains(&speed) {
@@ -235,6 +237,15 @@ mod tests {
 
     #[test]
     fn a_range_parses_and_a_bad_one_names_itself() {
+        assert_eq!(
+            parse("1:00-2:00@2, 3:00-3:30@2", 300.0).unwrap()[1],
+            Range {
+                from: 180.0,
+                to: 210.0,
+                speed: 2.0
+            }
+        );
+        assert!(parse("1:00-2:00@1:00", 300.0).is_err());
         let r = parse("12-15@0.5, 20-24@2", 30.0).unwrap();
         assert_eq!(
             r,

@@ -19,3 +19,5 @@ A still talk gets slow pushes in. Ideas from public docs of Captions, Drift and 
 | With `--cut-silence` | exit 2 with the reason |
 
 Not run: smoothness in motion (a still sheet cannot show it, and no person watched), Arabic, `--zoom` with `--reframe` or `--logo`.
+
+8 Dec 2026 (eval sentence 45): `--emphasis` with `--captions-file` (and no `--captions`) was refused by a clap rule, though the file implies `--captions karaoke`. The rule is now in `edit` after that step, so `--captions-file talk.srt --emphasis important --zoom-on-emphasis` pushes in on the word with no speech service. Test: `cut_silence_removes_the_pause_and_reframe_makes_it_tall` (`tests/edit.rs`).

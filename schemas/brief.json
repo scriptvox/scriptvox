@@ -1016,7 +1016,7 @@
       ]
     },
     "brand": {
-      "description": "A brand kit (a JSON file inside the project, path relative to the brief) with the look of a series: lang, tts, voice, aspect, size, fps,\ncaptions, caption_at, caption_size, caption_outline, caption_box, font, style, background, music_level, transition, look, sfx, music, music_prompt, logo, accent, outro, card_style, say. A field in the brief wins. Its logo, font, .cube look and music file are relative to the kit.",
+      "description": "A brand kit (a JSON file inside the project, path relative to the brief) with the look of a series: lang, tts, voice, aspect, size, fps,\ncaptions, caption_at, caption_size, caption_outline, caption_box, caption_colour, font, style, background, music_level, transition, look, sfx, music, music_prompt, logo, accent, outro, card_style, say. A field in the brief wins. Its logo, font, .cube look and music file are relative to the kit.",
       "type": [
         "string",
         "null"
@@ -1045,6 +1045,13 @@
         "mixed",
         null
       ],
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "caption_colour": {
+      "description": "The caption words' colour, `#RRGGBB` (default white). The spoken word keeps `accent` (yellow by default):\nyellow words need another `accent`.",
       "type": [
         "string",
         "null"

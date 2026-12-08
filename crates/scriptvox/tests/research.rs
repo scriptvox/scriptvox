@@ -351,7 +351,8 @@ fn research_checks_each_fact_in_code() {
         ]
     );
     // An invented sentence, and a number that is not in its sentence: dropped by the code, and counted.
-    let all = doc.to_string();
+    // The facts only: the page addresses carry a random port, which once held "470" (34703, 8 Dec 2026).
+    let all = doc["facts"].to_string();
     assert!(!all.contains("90 km") && !all.contains("470"), "{all}");
     assert_eq!(doc["dropped"]["no_sentence"], 1);
     assert_eq!(doc["dropped"]["number_not_in_sentence"], 1);

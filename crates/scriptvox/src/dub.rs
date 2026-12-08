@@ -319,6 +319,7 @@ pub fn brief(b: &Brief) -> Result<PathBuf, Box<Envelope>> {
         ("caption_size", json!(cs.size)),
         ("caption_outline", json!(cs.outline)),
         ("caption_box", json!(cs.box_)),
+        ("caption_colour", json!(cs.colour)),
     ] {
         if !v.is_null() {
             body[k] = v;

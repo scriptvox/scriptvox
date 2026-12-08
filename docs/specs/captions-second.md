@@ -53,3 +53,5 @@ same times, 0.5 to 2.5 s and 5.5 to 7.5 s. Frames at 1.5, 3.5 and 6.5 s read by 
 
 A second line timed by its own SRT. A full `dub` render with the second line read by eye: only its checks and
 `--plan` ran (the same layout code as `make` draws it).
+
+8 Dec 2026: a count that differs in `edit` lists the captions' sentences in the error, numbered (at most 60), so an agent writes one line for each; `analyze` sentences may differ, because they also end at pauses and speaker turns.

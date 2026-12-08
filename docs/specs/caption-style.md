@@ -54,3 +54,16 @@ scriptvox clips <video> [the same three flags]
 Tests: `edit_takes_the_caption_style_flags_and_writes_the_style_of_make` (`tests/caption_style.rs`: the same values give the same `Cap` style as the `make` test), `dub_runs_lines_as_one_make_and_keeps_the_source_size` (the brief of the dub holds the fields) and `clips_refuses_bad_ranges_before_any_call` (`tests/edit.rs`).
 
 Real run (13 Nov, 1280x720, captions from an SRT file): no flag gives 56 px with a box; `--caption-box 0 --caption-outline 6 --caption-size 150%` gives 84 px, no box, a 4 px outline. Both frames were looked at. Not run: `dub` and `clips` with a real voice or a real speech row.
+
+## Text colour (8 Dec 2026, eval sentence 33)
+
+"Make the captions yellow and bigger": the size was there, the colour was not (`--accent` colours only the spoken word, and the words before it stayed white).
+
+- Brief `caption_colour` (also `caption_color`), flag `--caption-colour` (also `--caption-color`) on `edit`, `dub` and `clips`: `#RRGGBB`, default white. It is in the brand file list, the plan id (only when set) and `resume --patch`.
+- It takes the place of white in the `Cap` style and in the turns back to white inside its lines (`reveal`, an emphasised word). The hook, cards, labels and the second line keep their colours. It is put in after the `accent`, so a text colour equal to the default accent is not repainted.
+- The spoken word keeps the `accent`. The default accent is yellow, so yellow words hide the highlight: `edit` warns (gate `caption_colour`, the fix names `--accent`). `make` does not warn; the field's text says it.
+- Refused, exit 2: not `#RRGGBB`; a colour under 3 to 1 contrast on black (the letters sit on the black box or inside a black outline).
+
+Tests: `the_text_colour_takes_the_place_of_white_in_the_captions_only`, `a_text_colour_must_be_a_colour_that_reads_on_black` (`caption_style.rs`), and the `edit` and brief cases in `tests/caption_style.rs`. No frame was looked at (no render on this PC on 8 Dec); the style lines are checked.
+
+8 Dec 2026 (eval sentence 61): "Make the subtitles bigger and at the top." `edit` had the size but no place; brief `caption_at` was for `make` only. Now `--caption-size large@top` (or `@middle`, `@bottom`; `@top` alone keeps the size) places the captions as `make` does: top at 12 percent of the height with centre-top alignment, middle with its bottom at 62 percent. Top is refused with `--hook` or `--captions-second`, which use that space; another place is exit 2. No new field: the MCP tool list is at its size limit. Test: `caption_size_at_top_puts_the_captions_at_the_top` (`tests/edit.rs`: on a black clip the top band has the text, the lower band stays dark). Real run checked by eye.

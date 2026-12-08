@@ -60,3 +60,9 @@ Measurement that set the air: the speech row's times against the exact word time
 - Text burned in the source picture is not hidden (a `make` video shows the word in its own captions).
 - Not run: a real speaker, a noisy room, a talk longer than 15 s, a paid speech row, 5.1 sound, Windows, the MCP tool call itself (only the tool list was read).
 - Sound that starts later than the picture in the source is not handled apart.
+
+## Times (8 Dec 2026, eval sentence 56)
+
+"Mute the part from 1:20 to 1:25": `--bleep` took words only, so a part with no word to name (a noise, a name said off camera) needed speech to text and a match. Now when every entry is a time range (seconds or M:SS), those parts of the source are replaced and no speech is heard: `--bleep "1:20-1:25" --bleep-with silence` mutes them. The air on each side is 0 unless `--bleep-pad` is given. A range past the end is exit 2. A list that mixes words and ranges is read as words. Real run: a tone at -15.5 dB, muted from 1 to 2 s, measured -91 dB in that part and -15.5 dB on each side.
+
+Tests: `a_bleep_of_times_mutes_those_parts` (`edit.rs`) and `cut_silence_removes_the_pause_and_reframe_makes_it_tall` (`tests/edit.rs`: one replaced window, with no speech row).

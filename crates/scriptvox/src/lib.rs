@@ -123,6 +123,7 @@ pub mod speech_arabic;
 pub mod split;
 pub mod stick;
 pub mod store;
+pub mod subsync;
 pub mod supervise;
 pub mod template;
 pub mod text_rows;

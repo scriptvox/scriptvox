@@ -69,7 +69,16 @@ pub fn parse_holds(given: &[String], total: f64) -> Result<Vec<Hold>, String> {
     for g in given {
         let bad = || format!("--hold {g}: not AT@SECONDS");
         let (at, s) = g.split_once('@').ok_or_else(bad)?;
-        let at: f64 = at.trim().parse().map_err(|_| bad())?;
+        // `end` holds the last frame (eval 8 Dec, sentence 66); a time is seconds or M:SS.
+        let at: f64 = match at.trim() {
+            "end" => total,
+            t => t
+                .split(':')
+                .try_fold(0.0, |acc: f64, n| {
+                    n.trim().parse::<f64>().ok().map(|x| acc * 60.0 + x)
+                })
+                .ok_or_else(bad)?,
+        };
         let seconds: f64 = s.trim().parse().map_err(|_| bad())?;
         if !(at.is_finite() && (0.0..=total).contains(&at)) {
             return Err(format!(
@@ -127,6 +136,17 @@ pub fn tilt_zoom(deg: f64, (w, h): (u32, u32)) -> f64 {
     a.cos() + a.sin() * shape
 }
 
+/// A quarter or half turn as its filter, for a video filmed sideways or upside down (eval 8 Dec, sentence 57): the
+/// picture is turned whole, with no zoom, and a quarter turn swaps the frame's width and height.
+pub fn right_angle(deg: f64) -> Option<&'static str> {
+    match deg {
+        d if d == 90.0 || d == -270.0 => Some("transpose=clock"),
+        d if d == -90.0 || d == 270.0 => Some("transpose=cclock"),
+        d if d.abs() == 180.0 => Some("hflip,vflip"),
+        _ => None,
+    }
+}
+
 /// The filter graph for the picture and the sound of pass 1. `[0:v]` to `[v]`, and `[0:a]` to `[a]` with `sound`.
 /// `crop` is the box of `--remove-bars`; `size` is the frame after it; then the frame rate and the length of the source.
 pub fn graph(
@@ -146,7 +166,9 @@ pub fn graph(
     if let Some((w, h, x, y)) = crop {
         v.push(format!("crop={w}:{h}:{x}:{y}"));
     }
-    if let Some(deg) = tilt {
+    if let Some(turn) = tilt.and_then(right_angle) {
+        v.push(turn.into());
+    } else if let Some(deg) = tilt {
         let k = tilt_zoom(deg, size);
         let up = |x: u32| ((f64::from(x) * k / 2.0).ceil() as u32) * 2;
         v.push(format!(
@@ -307,10 +329,10 @@ pub fn step(a: &Args) -> Step {
         );
     }
     if let Some(t) = o.tilt {
-        if !(t.is_finite() && t != 0.0 && t.abs() <= MAX_TILT) {
+        if !(t.is_finite() && t != 0.0 && (t.abs() <= MAX_TILT || right_angle(t).is_some())) {
             return done(
                 Exit::Usage,
-                format!("--tilt takes -{MAX_TILT} to {MAX_TILT} degrees and not 0, not {t}"),
+                format!("--tilt takes -{MAX_TILT} to {MAX_TILT} degrees and not 0, or 90, -90 or 180 for a whole turn, not {t}"),
                 "Give for example --tilt -2.5 (a minus turns the picture to the left).",
             );
         }
@@ -424,7 +446,7 @@ pub fn step(a: &Args) -> Step {
     if let Some(t) = o.tilt {
         info.insert(
             "tilt".into(),
-            json!({"degrees": t, "zoom": (tilt_zoom(t, size) * 1000.0).round() / 1000.0}),
+            json!({"degrees": t, "zoom": if right_angle(t).is_some() { 1.0 } else { (tilt_zoom(t, size) * 1000.0).round() / 1000.0 }}),
         );
     }
     if !holds.is_empty() {
@@ -658,6 +680,9 @@ mod tests {
             .unwrap_err()
             .contains("same place"));
         assert!(parse_holds(&vec!["1@1".to_string(); 17], 10.0).is_err());
+        // The last frame and M:SS (eval 8 Dec, sentence 66).
+        assert_eq!(parse_holds(&s(&["end@3"]), 10.0).unwrap()[0].at, 10.0);
+        assert_eq!(parse_holds(&s(&["1:05@1"]), 70.0).unwrap()[0].at, 65.0);
     }
 
     #[test]
@@ -670,6 +695,27 @@ mod tests {
                     [Parsed_idet_0 @ 0x1] Multi frame detection: TFF:   148 BFF:     1 Progressive:     0 Undetermined:     1\n";
         assert_eq!(parse_idet(idet), Some((149, 0)));
         assert_eq!(parse_idet(""), None);
+    }
+
+    #[test]
+    fn a_whole_turn_is_a_transpose_or_flips() {
+        assert_eq!(right_angle(90.0), Some("transpose=clock"));
+        assert_eq!(right_angle(-90.0), Some("transpose=cclock"));
+        assert_eq!(right_angle(180.0), Some("hflip,vflip"));
+        assert_eq!(right_angle(12.0), None);
+        let g = graph(
+            false,
+            None,
+            Some(90.0),
+            &[],
+            (1920, 1080),
+            (25.0, 3.0),
+            false,
+        );
+        assert!(
+            g.contains("transpose=clock") && !g.contains("rotate="),
+            "{g}"
+        );
     }
 
     #[test]

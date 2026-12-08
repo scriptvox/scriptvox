@@ -129,6 +129,8 @@ fn bad_values_are_usage_errors_and_only_set_fields_change_the_plan_id() {
         (r#", "caption_box": 0.5, "captions": "reveal""#, "reveal"),
         (r#", "caption_size": "300%""#, "200%"),
         (r#", "caption_size": "big""#, "percent"),
+        (r##", "caption_colour": "#202020""##, "too dark"),
+        (r#", "caption_color": "yellow""#, "#RRGGBB"),
     ] {
         let (code, v) = plan(bad);
         assert_eq!(code, Some(2), "{bad}: {v}");
@@ -147,6 +149,7 @@ fn bad_values_are_usage_errors_and_only_set_fields_change_the_plan_id() {
     assert_ne!(none, boxed);
     assert_ne!(none, id(r#", "caption_outline": 3"#));
     assert_ne!(none, id(r#", "caption_size": "115%""#));
+    assert_ne!(none, id(r##", "caption_colour": "#FFD400""##));
     // A bare number is the same percent.
     assert_eq!(
         id(r#", "caption_size": 115"#),
@@ -225,6 +228,40 @@ fn edit_takes_the_caption_style_flags_and_writes_the_style_of_make() {
         new.contains(",&H00000000,&H59000000,") && new.contains(",1,5,0,2,"),
         "{new}"
     );
+    // Yellow words (eval 8 Dec, sentence 33): the unsaid words take the colour. With the default yellow highlight
+    // the highlight is lost, so a warning names --accent; with a white accent there is none.
+    let run_edit = |args: &[&str]| {
+        let mut all = vec![
+            "edit",
+            "in.mp4",
+            "--captions-file",
+            "c.srt",
+            "--out",
+            "o.mp4",
+        ];
+        all.extend(args);
+        let (code, v) = run(p, &ff, &all);
+        assert_eq!(code, Some(0), "{v}");
+        let ass = std::fs::read_to_string(p.join(".scriptvox/edit/in/captions.ass")).unwrap();
+        let lost = v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["gate"] == "caption_colour");
+        (ass, lost)
+    };
+    let (ass, lost) = run_edit(&["--caption-colour", "#FFD400", "--caption-size", "large"]);
+    assert!(
+        ass.contains("Style: Cap,Noto Sans,105,&H0000E5FF,&H0000D4FF,"),
+        "{ass}"
+    );
+    assert!(lost);
+    let (ass, lost) = run_edit(&["--caption-color", "#FFD400", "--accent", "#FFFFFF"]);
+    assert!(
+        ass.contains("Style: Cap,Noto Sans,84,&H00FFFFFF,&H0000D4FF,"),
+        "{ass}"
+    );
+    assert!(!lost);
     // The refusals of the one check, with a fix line that names the flag; and the flags need captions.
     for (args, want) in [
         (
@@ -238,6 +275,10 @@ fn edit_takes_the_caption_style_flags_and_writes_the_style_of_make() {
         (
             vec!["--captions", "reveal", "--caption-box", "0.5"],
             "reveal has no box",
+        ),
+        (
+            vec!["--captions", "pop", "--caption-colour", "#111111"],
+            "too dark",
         ),
         (vec!["--from", "0", "--caption-box", "0"], "need --captions"),
     ] {

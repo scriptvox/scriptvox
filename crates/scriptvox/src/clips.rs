@@ -24,7 +24,37 @@ pub struct Args {
     /// (`docs/specs/clips-vision.md`).
     pub vision: bool,
     pub terms: Option<crate::say::Terms>,
+    /// `--parts "12-42 A hook; 1:40-2:10"`: the agent's own parts, in place of a service.
+    pub parts: Option<String>,
     pub use_system: bool,
+}
+
+/// `12-42 A hook; 1:40-2:10`: each part a span (seconds or M:SS) and an optional hook, inside the video.
+pub fn parse_parts(s: &str, total: f64) -> Result<Vec<(Span, String)>, String> {
+    let secs = |t: &str| -> Option<f64> {
+        t.split(':').try_fold(0.0, |acc, n| {
+            n.trim().parse::<f64>().ok().map(|v| acc * 60.0 + v)
+        })
+    };
+    let mut out = Vec::new();
+    for part in s.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let (span, hook) = part.split_once(char::is_whitespace).unwrap_or((part, ""));
+        let (a, b) = span
+            .split_once('-')
+            .and_then(|(a, b)| Some((secs(a)?, secs(b)?)))
+            .ok_or(format!("\"{part}\" does not start with FROM-TO"))?;
+        if !(a >= 0.0 && a < b) {
+            return Err(format!("\"{part}\": the start must come before the end"));
+        }
+        if b > total + 0.5 {
+            return Err(format!("\"{part}\" ends after the video ({total:.0} s)"));
+        }
+        out.push(((a, b.min(total)), hook.trim().to_string()));
+    }
+    if out.is_empty() {
+        return Err("no part given".into());
+    }
+    Ok(out)
 }
 
 fn fail(exit: Exit, msg: impl Into<String>, fix: &str) -> Envelope {
@@ -258,7 +288,7 @@ fn run_sdr(a: Args) -> Envelope {
             &format!("Give --aspect {made}, or use the original footage."),
         );
     }
-    if total < a.min {
+    if total < a.min && a.parts.is_none() {
         return fail(
             Exit::Usage,
             format!(
@@ -268,7 +298,39 @@ fn run_sdr(a: Args) -> Envelope {
             "Lower --min, or use `scriptvox edit` on this video.",
         );
     }
-    let (spans, texts, picks, doc_file, units) = match if a.vision {
+    let given = match a.parts.as_deref().map(|p| parse_parts(p, total)) {
+        Some(Err(e)) => {
+            return fail(
+                Exit::Usage,
+                format!("--parts: {e}"),
+                "Give FROM-TO and an optional hook for each part, split by ';': --parts \"12-42 A hook; 1:40-2:10\".",
+            )
+        }
+        Some(Ok(_)) if a.vision => {
+            return fail(Exit::Usage, "--parts and --by vision both pick the parts", "Keep one of the two.")
+        }
+        Some(Ok(p)) => Some(p),
+        None => None,
+    };
+    let (spans, texts, picks, doc_file, units) = match if let Some(g) = &given {
+        // The agent's parts: no service, no transcript here; each short hears its own speech for the captions.
+        Ok((
+            g.iter().map(|x| x.0).collect(),
+            vec![String::new(); g.len()],
+            g.iter()
+                .enumerate()
+                .map(|(i, x)| Pick {
+                    first: i,
+                    last: i,
+                    score: 0,
+                    hook: x.1.clone(),
+                    why: "given".into(),
+                })
+                .collect(),
+            None,
+            g.len(),
+        ))
+    } else if a.vision {
         vision_picks(&a, &ff, total)
     } else {
         talk_picks(&a, &ff, total)
@@ -277,7 +339,11 @@ fn run_sdr(a: Args) -> Envelope {
         Err(env) => return *env,
     };
     // A little air around the first and last word, as the edit skill says; a shot is cut on its own cuts.
-    let (before, after) = if a.vision { (0.0, 0.0) } else { (0.15, 0.2) };
+    let (before, after) = if a.vision || given.is_some() {
+        (0.0, 0.0)
+    } else {
+        (0.15, 0.2)
+    };
     let stem = a
         .input
         .file_stem()
@@ -326,6 +392,9 @@ fn run_sdr(a: Args) -> Envelope {
                 pad: 0.15,
                 noise_db: -35.0,
                 reframe: Some(a.aspect.clone()),
+                reframe_at: vec![],
+                caption_at: None,
+                captions_sync: false,
                 track: a.track,
                 crop_text: false,
                 cut_fillers: false,
@@ -365,6 +434,13 @@ fn run_sdr(a: Args) -> Envelope {
                 max_spend: None,
                 lipsync: None,
                 logo: None,
+                logo_corner: None,
+                logo_width: None,
+                progress: false,
+                loudness: false,
+                look: None,
+                hook_at: None,
+                fade: None,
                 accent: None,
                 out: Some(out),
                 use_system: a.use_system,
@@ -715,6 +791,26 @@ mod tests {
         assert!(parse_scores(r#"{"shots":[{"score":0}]}"#, 1)
             .unwrap_err()
             .contains("1 to 10"));
+    }
+
+    #[test]
+    fn given_parts_are_read_and_bad_ones_named() {
+        let p = parse_parts("12-42 A strong hook; 1:40-2:10", 300.0).unwrap();
+        assert_eq!(
+            p,
+            vec![
+                ((12.0, 42.0), "A strong hook".into()),
+                ((100.0, 130.0), String::new())
+            ]
+        );
+        assert!(parse_parts("42-12", 300.0)
+            .unwrap_err()
+            .contains("before the end"));
+        assert!(parse_parts("10-400", 300.0)
+            .unwrap_err()
+            .contains("after the video"));
+        assert!(parse_parts("Intro 0-10", 300.0).is_err());
+        assert!(parse_parts(" ; ", 300.0).is_err());
     }
 
     #[test]

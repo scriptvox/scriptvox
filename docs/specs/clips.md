@@ -14,3 +14,7 @@ Measured: 116 s English talk with 3 strong parts between a slide check, an annex
 
 Real talk (5 Nov 2026, rerun): TEDxGeneva 2014, 13.6 min, CC BY 3.0, from Wikimedia Commons, not in the tree. Plan 46 s; 3 shorts with `--track` 219 s. See daily item 159 for the 3 faults it found and the limits left.
 
+
+## `--parts` (8 Dec 2026)
+
+`clips talk.mp4 --parts "12-42 A hook; 1:40-2:10"`: the agent's own parts (seconds or M:SS, then an optional hook), split by `;`, in place of a service. No vision service and no transcript in `clips`; each short is cut, cropped (`--aspect`, `--track`) and captioned by `edit`, which hears its own speech. No air is added around a given part. A bad part (no FROM-TO, start not before end, past the end) is exit 2 before any cut; `--parts` with `--by vision` is exit 2. `--min`, `--max` and `--count` do not apply.

@@ -988,10 +988,12 @@ pub(crate) fn outside_roots(
             };
             let mut more = Vec::new();
             strings_in(&kit, &mut more);
-            let dir = k.parent().unwrap_or(bases[0]);
+            // Merged into the brief, a kit's paths are read from the brief's folders, or from the kit's own.
+            let mut from = bases.to_vec();
+            from.extend(k.parent());
             bad = more
                 .iter()
-                .flat_map(|s| named_paths(s, &[bases[0], dir]))
+                .flat_map(|s| named_paths(s, &from))
                 .find(|q| !readable(q));
         }
         bad
@@ -1696,6 +1698,13 @@ mod tests {
         // 4 Dec 2026: `plan` on the 5 local model tools (77,868 bytes); not raised.
         // 4 Dec 2026: `edit-image --angle` (78,047 bytes); not raised.
         // 4 Dec 2026: the colour hint in `edit-image --prompt` (78,102 bytes); not raised.
+        // 8 Dec 2026: `caption_colour` on edit, dub and clips; help lines trimmed to stay under, not raised.
+        // 8 Dec 2026: `--logo FILE@CORNER,WIDTH` in the flag text, no new field (79,99x bytes); not raised.
+        // 8 Dec 2026: `--reframe FRAME@CENTRES` in the flag text, `--fit` help trimmed; not raised.
+        // 8 Dec 2026: `edit --progress`; the first sentence of `export --chapters` shortened; not raised.
+        // 8 Dec 2026: `edit --loudness`; the first sentence of `clips --parts` shortened; not raised.
+        // 8 Dec 2026: `edit --look`; the first sentences of `--words` and `--enhance` shortened; not raised.
+        // 8 Dec 2026: `edit --fade`; the first sentences of `--layout` and `--background` shortened; not raised.
         assert!(bytes < 80_000, "tools/list is {bytes} bytes");
         let tool = |n: &str| list.iter().find(|t| t["name"] == n).unwrap().clone();
         // The first sentence keeps the values a field takes.
@@ -1918,6 +1927,22 @@ mod tests {
         .unwrap();
         let with_kit = serde_json::json!({"script": "x", "brand": "kit.json"}).to_string();
         assert!(no("make", &[&with_kit]).is_some(), "brand kit");
+        // A brief file in a sub folder, its kit naming a file next to the brief, outside the roots by a link.
+        let sub = rw.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(out.join("secret.mp4"), sub.join("s.mp4")).unwrap();
+        std::fs::write(rw.join("k2.json"), r#"{"logo": "s.mp4"}"#).unwrap();
+        std::fs::write(
+            sub.join("b.json"),
+            r#"{"script": "x", "brand": "../k2.json"}"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        assert!(
+            no("make", &["--brief", "sub/b.json"]).is_some(),
+            "kit path from the brief's folder"
+        );
         assert!(
             no("edit", &[&a, &format!("--logo={secret}")]).is_some(),
             "flag=value"

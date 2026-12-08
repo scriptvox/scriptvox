@@ -81,3 +81,7 @@ Frames of the bars, tilt and mixed results were read by eye on one sheet.
 ## Inputs are plain media only
 
 A review asked whether the encode passes give FFmpeg an input that is not checked. They do not: `edit` checks the input by its first bytes before any step (`media-inputs.md`), and `Ffmpeg::run` checks every `-i` of every encode again, the loop pass included. The measuring passes (`cropdetect`, `idet`, the field order) build their input with the same gate. Test `a_playlist_as_the_input_is_refused_by_each_operation_before_ffmpeg_starts`: a concat list and an HLS list named `.mp4` are refused by each of the 6 flags (exit 2), and a recording FFmpeg and ffprobe show that neither was started on the file.
+
+8 Dec 2026 (eval sentence 57): `--tilt 90`, `-90` (or 270) and `180` turn a video filmed sideways or upside down whole (`transpose` or two flips), with no zoom; a quarter turn swaps the width and height. Other angles stay -15 to 15. Tests: `a_whole_turn_is_a_transpose_or_flips` (`edit_small.rs`), and 640x360 to 360x640 in `tests/edit.rs`. Real run: a 180 turn puts the source corner colours in the opposite corners.
+
+8 Dec 2026 (eval sentence 66): "Freeze the last frame for 3 seconds at the end." `--hold` took seconds only, so an agent had to read the length first. Now the time is seconds, M:SS, or `end` (the last frame): `--hold end@3`. Real run on a 4 s clip: 7.0 s, the frames at 4.5, 5.5 and 6.5 s all show the source's 3.96 s frame. Test: `holds_are_parsed_sorted_and_checked` (`edit_small.rs`).

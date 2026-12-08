@@ -15,3 +15,9 @@ Eval: a 4 min 53 s talk made for the test (Edge narration over a still, no burne
 59 s, 40 sentences (12.5 KB of JSON); the skill's rule (start 0.15 s before the first sentence, end 0.2 s after the
 last) cut sentences 3 to 7 in 6 s; `check --hear` 115 of 120 words; captions read and end with the last word (sheet).
 The slideshow gate failed because the test talk is one still picture, as expected.
+
+## Alone (8 Dec 2026, eval sentence 42)
+
+"Make my voice louder and the music quieter": every edit already brings the sound to -14 LUFS, but with no other change the edit was refused as "nothing to do". Now `edit --loudness` is that step alone: the picture is copied (the same bytes), the sound measured and brought to -14 LUFS in one linear pass. A test tone at -55.8 LUFS came out at -14.0. The music under a voice in the same clip cannot be lowered on its own: that needs voice apart from music, gap G218. To make room in the MCP tool list, the first sentence of `clips --parts` was shortened.
+
+Test: `cut_silence_removes_the_pause_and_reframe_makes_it_tall` (`tests/edit.rs`: `--loudness` alone, `loudness_lufs` within 1 of -14).

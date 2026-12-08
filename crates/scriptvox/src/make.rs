@@ -325,6 +325,9 @@ pub struct Args {
     pub caption_outline: Option<f64>,
     #[serde(default)]
     pub caption_box: Option<f64>,
+    /// Brief `caption_colour`: the caption words' colour, `#RRGGBB`.
+    #[serde(default)]
+    pub caption_colour: Option<String>,
     /// Brief `caption_case`: upper, lower or mixed (as written).
     #[serde(default)]
     pub caption_case: Option<String>,
@@ -961,6 +964,7 @@ impl Args {
             size: self.caption_size.clone(),
             outline: self.caption_outline,
             box_: self.caption_box,
+            colour: self.caption_colour.clone(),
         }
     }
 }
@@ -3049,6 +3053,9 @@ pub fn run(mut a: Args) -> Envelope {
     if let Some(b) = a.caption_box {
         id_input["caption_box"] = json!(b);
     }
+    if let Some(c) = &a.caption_colour {
+        id_input["caption_colour"] = json!(c);
+    }
     if a.judge_takes {
         id_input["judge_takes"] = json!(true);
     }
@@ -3901,7 +3908,7 @@ pub fn run(mut a: Args) -> Envelope {
             };
             let ass = match &a.hook {
                 Some(hook) if !hook.trim().is_empty() => {
-                    hook_ass(&ass, hook, family, font, size, w)
+                    hook_ass(&ass, hook, (family, font), size, w, None)
                 }
                 _ => ass,
             };
@@ -4006,6 +4013,8 @@ pub fn run(mut a: Args) -> Envelope {
             if let Some(c) = a.accent.as_deref().and_then(crate::captions::ass_colour) {
                 ass = ass.replace(crate::captions::ACCENT, &c);
             }
+            // After the accent, so a text colour equal to the default accent stays.
+            ass = crate::caption_style::text_colour(&ass, a.caption_colour.as_deref());
             // `captions: none`: no caption line in the picture (a talk to cut later, a platform that adds its own);
             // the hook, cards and labels stay, and the SRT and VTT files are still written (eval 7 Dec 2026).
             if a.captions.as_deref() == Some("none") {
@@ -9262,7 +9271,7 @@ fn wave_band(caption_at: Option<&str>, h: u32) -> (u32, u32) {
 /// The waveform's colour as 6 hex digits: the accent when it is a checked `#RRGGBB`, else the captions' yellow.
 /// Only checked text reaches the filter graph: the accent can come from a recipe in an MP4, and any other text
 /// there would be read by FFmpeg as part of the graph.
-fn wave_colour(accent: Option<&str>) -> &str {
+pub(crate) fn wave_colour(accent: Option<&str>) -> &str {
     accent
         .filter(|c| crate::captions::ass_colour(c).is_some())
         .map_or("FFE500", |c| c.trim_start_matches('#'))
@@ -9641,13 +9650,21 @@ pub(crate) fn missing_music_fix(name: &str) -> String {
 }
 
 /// The hook headline added to an ASS document. Measured like the captions: libass never re-wraps (WrapStyle 2).
-pub fn hook_ass(ass: &str, hook: &str, family: &str, font: &[u8], size: u32, w: u32) -> String {
+/// `at`: its start and end in seconds; None is the first `HOOK_S`.
+pub fn hook_ass(
+    ass: &str,
+    hook: &str,
+    (family, font): (&str, &[u8]),
+    size: u32,
+    w: u32,
+    at: Option<(f64, f64)>,
+) -> String {
     let hook_size = size * 3 / 2;
     let hm = Measurer::new(font.to_vec(), hook_size as f32).expect("embedded font parses");
     // Balanced, so the hook never ends on one lone word.
     let wrap = |t: &str, _: u32, max: f32| crate::captions::wrap(t, max, |s| hm.width(s));
     let lines = crate::cards::balanced(&wrap, hook.trim(), hook_size, w as f32 * 0.86);
-    crate::captions::with_hook(ass, &lines, family, hook_size, HOOK_S)
+    crate::captions::with_hook(ass, &lines, family, hook_size, at.unwrap_or((0.0, HOOK_S)))
 }
 
 /// Why a row named in a brief cannot make this scene.

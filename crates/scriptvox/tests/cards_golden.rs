@@ -332,7 +332,14 @@ fn ass_for(name: &str, lang: &str, c: &Card) -> String {
     if name.starts_with("hook-") {
         // The card's text as the hook, as `make` adds it.
         let hook = c.text.as_deref().unwrap();
-        return scriptvox::make::hook_ass(&to_ass(&[], &[], &st), hook, family, font, size, W);
+        return scriptvox::make::hook_ass(
+            &to_ass(&[], &[], &st),
+            hook,
+            (family, font),
+            size,
+            W,
+            None,
+        );
     }
     insert(&to_ass(&[], &[], &st), family, size, &ev)
 }

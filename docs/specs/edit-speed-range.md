@@ -90,3 +90,9 @@ a cut in the same call, a variable-rate phone clip, a video longer than 14 s.
   level holds (measured above), the phase of a steady tone can jump. Not heard by a person.
 - `--speed` is text now, in the CLI and in the MCP input schema (it was a number). A number still works in both.
 - Closed 13 Nov 2026: a plain `--speed 1.25` (and `--duration`) moves the caption files of the run too. It is one step over the whole video with no ease, through the same map and the same rule (no cut, no `--from/--to`, no `--captions`). The result has `speed` with `speed` and `captions_retimed`, and no `ranges`. Test `a_plain_speed_moves_the_caption_files_with_the_video`: cues at 1, 2, 5 and 5.5 s land at 0.8, 1.6, 4.0 and 4.4 s in the `.srt` and the `.vtt`, and the sound burst of 5 s is heard at 4.0 s.
+
+8 Dec 2026 (eval sentence 35): a range takes its times as seconds or M:SS (H:MM:SS), `1:00-2:00@2`; the speed stays a plain number. Test: `a_range_parses_and_a_bad_one_names_itself`.
+
+## Reverse (8 Dec 2026, eval sentence 67)
+
+"Make the video play backwards." `edit --speed reverse` plays the picture and the sound backwards (`reverse`, `areverse`), after any cut, with the same length. FFmpeg holds every frame in memory for it, so a result over 60 s is refused with a fix to cut the part first. Not with `--captions` (the speech is backwards) or `--duration`. The answer's `speed` has `reverse: true`. Real run: 0.5 s into the result shows the source's 3.44 s frame, and 3.5 s shows 0.44 s; a 180 s video is refused. Test: `cut_silence_removes_the_pause_and_reframe_makes_it_tall` (`tests/edit.rs`).

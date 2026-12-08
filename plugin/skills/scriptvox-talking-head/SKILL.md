@@ -61,7 +61,7 @@ Not available: multi-camera, and a crop that follows whoever speaks. Say so. For
 
 ## 5. Sound
 
-- `--clean-voice light`: start here. Read `clean_voice.noise_floor_db_before` and `_after` (null when no noise floor was found). Measured on added noise: -44 dB to -49 (light), -50.5 (medium), -52 (strong), no words lost. A strong level can change a voice, and nobody has listened to it on a real talk. Do not run it on clean sound.
+- `--clean-voice light`: start here. Read `clean_voice.noise_gap_db_before` and `_after`: the level over the noise floor, higher is cleaner (null when no noise floor was found). The floor fields alone rise with the -14 LUFS step. Measured on added noise: -44 dB to -49 (light), -50.5 (medium), -52 (strong), no words lost. A strong level can change a voice, and nobody has listened to it on a real talk. Do not run it on clean sound.
 - `--music calm`: only if the user asks. The speech ducks it. `edit` brings the result to -14 LUFS.
 
 ## 6. Captions, last

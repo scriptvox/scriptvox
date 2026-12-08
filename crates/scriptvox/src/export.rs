@@ -848,7 +848,10 @@ fn folder(a: Args) -> Envelope {
         .and_then(|c| c["landed"].as_f64());
     // No hook, no first card, burned captions: the cover frame shows a caption page in the middle of a sentence
     // (agent-first eval 7 Dec, a thumbnail for a video on a recording).
-    let caption_cover = made.is_none()
+    // A video file has no request to read, so nothing is known of its captions (eval 8 Dec, sentence 48: the warning
+    // and its `resume` fix were given for a plain file).
+    let caption_cover = file.is_none()
+        && made.is_none()
         && card_at.is_none()
         && req["hook"].as_str().is_none_or(|h| h.trim().is_empty())
         && req["captions"].as_str() != Some("none");
@@ -1310,11 +1313,7 @@ fn folder(a: Args) -> Envelope {
             "fix": "Join the short chapters, or give at least 3."}));
     }
     if caption_cover {
-        let run = if file.is_some() {
-            "<run>"
-        } else {
-            a.run.as_str()
-        };
+        let run = a.run.as_str();
         env.findings.push(json!({"gate": "cover", "status": "warn",
             "detail": "the video has no hook, so cover.jpg has no title: it is a frame of its first second, a caption page in the middle of a sentence",
             "fix": format!("For a cover with a title: add a `hook` (`scriptvox resume {run} --patch <file>` with `{{\"hook\": \"...\"}}`; its title frame is the cover), or make one with `--cover-prompt`.")}));

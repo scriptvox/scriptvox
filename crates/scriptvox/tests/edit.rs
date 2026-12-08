@@ -153,6 +153,193 @@ fn cut_silence_removes_the_pause_and_reframe_makes_it_tall() {
     assert_eq!(v["metrics"]["size"], "640x360", "{v}");
     let (code, _) = run(&["--logo", "none.png"]);
     assert_eq!(code, Some(2));
+    // The top left corner at a tenth of the width (eval 8 Dec, sentence 34): the red logo is at x 25 to 89, y 18 on.
+    let red_at = |file: &str, x: u32, y: u32| {
+        let o = std::process::Command::new(&ff)
+            .current_dir(d.path())
+            .args(["-v", "error", "-ss", "1", "-i", file, "-vf"])
+            .arg(format!("crop=2:2:{x}:{y}"))
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .output()
+            .unwrap();
+        let p = o.stdout;
+        p.len() == 12 && p[0] > 180 && p[1] < 90 && p[2] < 90
+    };
+    // The agent's own centre (eval 8 Dec, sentence 36), with no vision service: a bad centre is refused.
+    let (code, v) = run(&["--reframe", "9:16@1.5"]);
+    assert_eq!(code, Some(2), "{v}");
+    let mk = |at: &str, out: &str| {
+        let o = common::bin()
+            .current_dir(d.path())
+            .env("SCRIPTVOX_DATA", d.path().join("no-data"))
+            .env("SCRIPTVOX_FFMPEG", &ff)
+            .env("SCRIPTVOX_CONFIG", d.path().join("cfg"))
+            .args(["edit", "logo.mp4", "--reframe", at, "--out", out, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&o.stdout)
+        );
+    };
+    mk("9:16@1", "right.mp4");
+    mk("9:16@0=0,1=0", "leftside.mp4");
+    let (code, v) = run(&["--reframe", "9:16@0.3", "--track"]);
+    assert_eq!(code, Some(2), "{v}");
+    assert!(
+        v["error"]["message"].as_str().unwrap().contains("--track"),
+        "{v}"
+    );
+    // A progress bar alone is an edit (eval 8 Dec, sentence 37): red (the accent) along the bottom, 4 px high; at
+    // x 400 of 640 it is there late in the result and not early.
+    let (code, v) = run(&["--progress", "--accent", "#FF0000", "--out", "bar.mp4"]);
+    assert_eq!(code, Some(0), "{v}");
+    let red_at_t = |file: &str, t: &str| {
+        let o = std::process::Command::new(&ff)
+            .current_dir(d.path())
+            .args([
+                "-v",
+                "error",
+                "-ss",
+                t,
+                "-i",
+                file,
+                "-vf",
+                "crop=2:2:400:356",
+            ])
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .output()
+            .unwrap();
+        let p = o.stdout;
+        p.len() == 12 && p[0] > 180 && p[1] < 90 && p[2] < 90
+    };
+    // The source may be red there itself: late the bar is red where the source is not; early the two are alike.
+    let late = format!(
+        "{:.2}",
+        v["metrics"]["seconds_after"].as_f64().unwrap() * 0.9
+    );
+    assert!(
+        red_at_t("bar.mp4", &late) && !red_at_t("in.mp4", &late),
+        "{v}"
+    );
+    assert_eq!(red_at_t("bar.mp4", "0.5"), red_at_t("in.mp4", "0.5"));
+    // The sound alone to -14 LUFS (eval 8 Dec, sentence 42): an edit of its own.
+    let (code, v) = run(&["--loudness", "--out", "loud.mp4"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert!(
+        (v["metrics"]["loudness_lufs"].as_f64().unwrap() + 14.0).abs() <= 1.0,
+        "{v}"
+    );
+    // A look alone (eval 8 Dec, sentence 44): `warm` moves the frame's mean colour to red from blue; a wrong name is
+    // a usage error.
+    let (code, v) = run(&["--look", "warm", "--out", "warm.mp4"]);
+    assert_eq!(code, Some(0), "{v}");
+    let warmth = |file: &str| {
+        let o = std::process::Command::new(&ff)
+            .current_dir(d.path())
+            .args([
+                "-v",
+                "error",
+                "-ss",
+                "1",
+                "-i",
+                file,
+                "-vf",
+                "scale=1:1:flags=area",
+            ])
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .output()
+            .unwrap();
+        o.stdout[0] as i32 - o.stdout[2] as i32
+    };
+    assert!(warmth("warm.mp4") > warmth("in.mp4") + 5);
+    let (code, v) = run(&["--look", "nope"]);
+    assert_eq!(code, Some(2), "{v}");
+    // A look on a part (eval 8 Dec, sentence 55): mono from 1 s to the end; early the frame keeps its colour.
+    let (code, v) = run(&["--look", "mono@0:01-end", "--out", "mono.mp4"]);
+    assert_eq!(code, Some(0), "{v}");
+    let spread = |t: &str| {
+        let o = std::process::Command::new(&ff)
+            .current_dir(d.path())
+            .args([
+                "-v",
+                "error",
+                "-ss",
+                t,
+                "-i",
+                "mono.mp4",
+                "-vf",
+                "scale=1:1:flags=area",
+            ])
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .output()
+            .unwrap();
+        let p = o.stdout;
+        (p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2])) as i32
+    };
+    assert!(spread("0.5") > 8 && spread("2.0") <= 4);
+    // Fades to and from black (eval 8 Dec, sentence 54): the mean of the first and last frames is near black, the
+    // middle is not; a fade longer than half the result is refused.
+    let (code, v) = run(&["--fade", "0.5", "--out", "fade.mp4"]);
+    assert_eq!(code, Some(0), "{v}");
+    let mean_at = |t: f64| {
+        let o = std::process::Command::new(&ff)
+            .current_dir(d.path())
+            .args([
+                "-v",
+                "error",
+                "-ss",
+                &format!("{t:.2}"),
+                "-i",
+                "fade.mp4",
+                "-vf",
+                "scale=1:1:flags=area",
+            ])
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .output()
+            .unwrap();
+        o.stdout.iter().map(|&x| x as u32).sum::<u32>()
+    };
+    let len = v["metrics"]["seconds_after"].as_f64().unwrap();
+    assert!(mean_at(0.02) < 60 && mean_at(len - 0.05) < 60 && mean_at(len / 2.0) > 150);
+    let (code, v) = run(&["--fade", "40"]);
+    assert_eq!(code, Some(2), "{v}");
+    // A part muted by its times (eval 8 Dec, sentence 56): no speech to text (this run has no speech row).
+    let (code, v) = run(&[
+        "--bleep",
+        "0:01-0:02",
+        "--bleep-with",
+        "silence",
+        "--out",
+        "muted.mp4",
+    ]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(
+        v["bleep"]["replaced"].as_array().map(Vec::len),
+        Some(1),
+        "{v}"
+    );
+    // A sideways video turned whole (eval 8 Dec, sentence 57): 640x360 becomes 360x640, no zoom.
+    let (code, v) = run(&["--tilt", "90", "--out", "turned.mp4"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["metrics"]["size"], "360x640", "{v}");
+    let (code, v) = run(&["--logo", "logo.png@left,0.1", "--out", "left.mp4"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert!(red_at("left.mp4", 50, 26) && !red_at("logo.mp4", 50, 26));
+    assert!(red_at("logo.mp4", 560, 26) && !red_at("left.mp4", 560, 26));
+    // 1080x1920 crops of the 640x360 picture scaled by 16/3: the logo (x 513 to 615, y 18 to 50) is at x 403 to
+    // 947, y 96 to 267 of a crop centred at 1, and outside a crop held at 0.
+    assert!(red_at("right.mp4", 600, 180) && !red_at("leftside.mp4", 600, 180));
+    for bad in ["logo.png@bottom", "logo.png@left,0.9"] {
+        let (code, v) = run(&["--logo", bad]);
+        assert_eq!(code, Some(2), "{v}");
+        assert!(
+            v["error"]["fix"].as_str().unwrap().contains("@left,0.1"),
+            "{v}"
+        );
+    }
     let (code, _) = run(&["--logo", "logo.png", "--accent", "#000080"]);
     assert_eq!(code, Some(2));
     // Music: the picture alone stays as it is; a missing file or an unknown level is refused.
@@ -166,6 +353,93 @@ fn cut_silence_removes_the_pause_and_reframe_makes_it_tall() {
     // A hook alone needs no speech and no key; emphasis without captions names what it needs.
     let (code, v) = run(&["--hook", "The short version", "--out", "hook.mp4"]);
     assert_eq!(code, Some(0), "{v}");
+    // Big text at a time (eval 8 Dec, sentence 51): the hook's line runs from 1 s to 2.5 s.
+    let (code, v) = run(&[
+        "--hook",
+        "Sale ends Friday@0:01-0:02.5",
+        "--out",
+        "hook2.mp4",
+    ]);
+    assert_eq!(code, Some(0), "{v}");
+    let ass = std::fs::read_to_string(d.path().join(".scriptvox/edit/in/captions.ass")).unwrap();
+    assert!(
+        ass.contains("Dialogue: 1,0:00:01.00,0:00:02.50,Hook,"),
+        "{ass}"
+    );
+    assert!(
+        ass.contains("Sale ends Friday") && !ass.contains("@0:01"),
+        "{ass}"
+    );
+    // Backwards (eval 8 Dec, sentence 67): the same length, marked in the answer; with captions it is refused.
+    let (code, v) = run(&["--speed", "reverse", "--out", "rev.mp4"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["speed"]["reverse"], true, "{v}");
+    let (code, v) = run(&["--speed", "reverse", "--captions"]);
+    assert_eq!(code, Some(2), "{v}");
+    // A voice-over in place of the sound (eval 8 Dec, sentence 68): the file's 1200 Hz tone, then silence.
+    let st = std::process::Command::new(&ff)
+        .current_dir(d.path())
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=1200:d=1",
+            "vo.wav",
+        ])
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let (code, v) = run(&[
+        "--music",
+        "vo.wav",
+        "--music-level",
+        "replace",
+        "--out",
+        "vo.mp4",
+    ]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["music"]["replaced"], true, "{v}");
+    assert!(v["findings"].to_string().contains("voice_length"), "{v}");
+    // The last seconds (eval 8 Dec, sentence 69): "@-2" runs from 2 s before the end to the end.
+    let (code, v) = run(&["--hook", "my-site.com@-2", "--out", "last.mp4"]);
+    assert_eq!(code, Some(0), "{v}");
+    let len = v["metrics"]["seconds_after"].as_f64().unwrap();
+    let ass = std::fs::read_to_string(d.path().join(".scriptvox/edit/in/captions.ass")).unwrap();
+    let line = ass
+        .lines()
+        .find(|l| l.contains(",Hook,,"))
+        .expect("a hook line");
+    assert!(line.contains("my-site.com"), "{line}");
+    let secs = |t: &str| {
+        t.split(':')
+            .fold(0.0, |acc, n| acc * 60.0 + n.parse::<f64>().unwrap())
+    };
+    let f: Vec<&str> = line.split(',').collect();
+    let (from, to) = (secs(f[1]), secs(f[2]));
+    assert!(
+        (to - len).abs() < 0.05 && (to - from - 2.0).abs() < 0.05,
+        "{line} len {len}"
+    );
+    // A countdown (eval 8 Dec, sentence 64): three timed hooks, one line each.
+    let (code, v) = run(&["--hook", "3@0-1; 2@1-2; 1@2-3", "--out", "count.mp4"]);
+    assert_eq!(code, Some(0), "{v}");
+    let ass = std::fs::read_to_string(d.path().join(".scriptvox/edit/in/captions.ass")).unwrap();
+    let hooks: Vec<&str> = ass.lines().filter(|l| l.contains(",Hook,,")).collect();
+    assert_eq!(hooks.len(), 3, "{ass}");
+    for (n, at) in [
+        ("3", "0:00:00.00,0:00:01.00"),
+        ("2", "0:00:01.00,0:00:02.00"),
+        ("1", "0:00:02.00,0:00:03.00"),
+    ] {
+        assert!(
+            hooks
+                .iter()
+                .any(|l| l.contains(at) && l.ends_with(&format!("}}{n}"))),
+            "{n} {ass}"
+        );
+    }
     let (code, v) = run(&["--emphasis", "word"]);
     assert_eq!(code, Some(2), "{v}");
     assert!(
@@ -175,6 +449,22 @@ fn cut_silence_removes_the_pause_and_reframe_makes_it_tall() {
             .contains("--captions"),
         "{v}"
     );
+    // With a captions file no --captions is needed (eval 8 Dec, sentence 45): a push in on the marked word.
+    std::fs::write(
+        d.path().join("imp.srt"),
+        "1\n00:00:00,200 --> 00:00:02,600\nThis is really important today\n",
+    )
+    .unwrap();
+    let (code, v) = run(&[
+        "--captions-file",
+        "imp.srt",
+        "--emphasis",
+        "important",
+        "--zoom-on-emphasis",
+        "--out",
+        "imp.mp4",
+    ]);
+    assert_eq!(code, Some(0), "{v}");
     let (code, v) = run(&["--captions", "fancy"]);
     assert_eq!(code, Some(2), "{v}");
     let (code, v) = run(&["--captions"]);
@@ -892,6 +1182,15 @@ fn export_takes_a_file_and_says_its_terms_are_unknown() {
     // No receipt: terms not known, so null and no note (audit M1).
     assert_eq!(meta["commercial_ok"], serde_json::Value::Null);
     assert!(v["terms_note"].is_null(), "{v}");
+    // A plain file has no request, so no cover warning about captions (sentence 48).
+    assert!(
+        v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["gate"] != "cover"),
+        "{v}"
+    );
     // Chapters an agent gives (sentence 29): in the MP4 and metadata.json; under YouTube's rules, a warning.
     let ex = |ch: &str| {
         let o = common::bin()
@@ -973,6 +1272,56 @@ fn join_takes_the_shown_shape_of_a_turned_clip_and_keeps_earlier_results() {
     assert_eq!(a["metrics"]["size"], "180x320", "{a}");
     let b = join();
     assert_ne!(a["artifacts"]["video"], b["artifacts"]["video"], "{b}");
+}
+
+#[test]
+fn clips_takes_the_agents_own_parts_with_no_service() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    assert!(std::process::Command::new(&ff)
+        .current_dir(d.path())
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x180:r=25:d=6"
+        ])
+        .args(["-pix_fmt", "yuv420p", "-y", "talk.mp4"])
+        .status()
+        .unwrap()
+        .success());
+    let run = |args: &[&str]| {
+        let o = common::bin()
+            .current_dir(d.path())
+            .env("SCRIPTVOX_FFMPEG", &ff)
+            .args(["clips", "talk.mp4"])
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        (
+            o.status.code(),
+            serde_json::from_slice::<Value>(&o.stdout).unwrap(),
+        )
+    };
+    // Eval 8 Dec, sentence 32: no vision service is set here, and the agent's parts are taken as they are.
+    let (code, v) = run(&["--parts", "0-2 First hook; 0:03-0:05", "--plan"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["metrics"]["clips"], 2, "{v}");
+    let rows = v["clips"]
+        .as_array()
+        .or(v["parts"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    let all = v.to_string();
+    assert!(
+        all.contains("First hook") && all.contains("\"from\":3.0"),
+        "{v} {rows:?}"
+    );
+    assert_eq!(run(&["--parts", "0-9"]).0, Some(2));
+    assert_eq!(run(&["--parts", "0-2", "--by", "vision"]).0, Some(2));
 }
 
 #[test]
@@ -1497,7 +1846,7 @@ fn captions_second_goes_under_each_sentence_and_a_wrong_count_is_refused() {
     assert_eq!(code, Some(2), "{v}");
     assert!(
         v.to_string()
-            .contains("1 lines, the captions have 2 sentences"),
+            .contains("1 lines, the captions have 2 sentences: 1. Rain falls. | 2. Drains work!"),
         "{v}"
     );
     let (code, v) = run("يسقط المطر.\n\nالمصارف تعمل!\n");
@@ -1778,4 +2127,159 @@ fn a_failed_gate_read_is_not_a_clean_pass() {
         let v: Value = serde_json::from_slice(&o.stdout).unwrap();
         assert_eq!(o.status.code(), Some(3), "{args:?}: {v}");
     }
+}
+
+// "Make the subtitles bigger and put them at the top" (eval 8 Dec, sentence 61): `--caption-size large@top` places
+// the captions as brief `caption_at` does. On a black clip the top band gets the light text and the bottom stays dark.
+#[test]
+fn caption_size_at_top_puts_the_captions_at_the_top() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let st = std::process::Command::new(&ff)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=640x360:d=3",
+        ])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=mono:d=3",
+            "-shortest",
+        ])
+        .args(["-c:v", "libx264", "-c:a", "aac"])
+        .arg(d.path().join("a.mp4"))
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let srt = "1\n00:00:00,100 --> 00:00:02,900\nRain falls hard today.\n";
+    std::fs::write(d.path().join("a.srt"), srt).unwrap();
+    let run = |size: &str, out: &str| {
+        let o = common::bin()
+            .current_dir(d.path())
+            .env("SCRIPTVOX_FFMPEG", &ff)
+            .args([
+                "edit",
+                "a.mp4",
+                "--captions-file",
+                "a.srt",
+                "--caption-size",
+                size,
+            ])
+            .args(["--out", out, "--json"])
+            .output()
+            .unwrap();
+        (
+            o.status.code(),
+            serde_json::from_slice::<Value>(&o.stdout).unwrap(),
+        )
+    };
+    let (code, v) = run("large@top", "t.mp4");
+    assert_eq!(code, Some(0), "{v}");
+    // The brightest value in a band of the frame at 1.5 s.
+    let peak = |y: u32| {
+        let o = std::process::Command::new(&ff)
+            .current_dir(d.path())
+            .args(["-v", "error", "-ss", "1.5", "-i", "t.mp4"])
+            .args(["-vf", &format!("crop=640:120:0:{y}"), "-frames:v", "1"])
+            .args(["-f", "rawvideo", "-pix_fmt", "gray", "-"])
+            .output()
+            .unwrap();
+        o.stdout.into_iter().max().unwrap_or(0)
+    };
+    assert!(
+        peak(0) > 150 && peak(240) < 60,
+        "top {} bottom {}",
+        peak(0),
+        peak(240)
+    );
+    let (code, v) = run("large@side", "x.mp4");
+    assert_eq!(code, Some(2), "{v}");
+}
+
+// Licence backlog row 22: an SRT 1.5 s late is fitted to the speech of its video with `@sync`, no speech to text.
+#[test]
+fn captions_file_at_sync_fits_a_late_file() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let spans = [
+        (1.0, 2.5),
+        (4.0, 4.8),
+        (7.0, 9.2),
+        (11.0, 11.6),
+        (13.5, 16.0),
+    ];
+    let on: Vec<String> = spans
+        .iter()
+        .map(|(a, b)| format!("between(t\\,{a}\\,{b})"))
+        .collect();
+    let src = format!(
+        "aevalsrc=0.3*sin(2*PI*300*t)*({}):s=48000:d=18",
+        on.join("+")
+    );
+    let st = std::process::Command::new(&ff)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=320x240:d=18",
+            "-f",
+            "lavfi",
+            "-i",
+            &src,
+        ])
+        .args(["-shortest", "-c:v", "libx264", "-c:a", "aac"])
+        .arg(d.path().join("a.mp4"))
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let clock = |t: f64| {
+        let ms = (t * 1000.0).round() as u64;
+        format!("00:00:{:02},{:03}", ms / 1000, ms % 1000)
+    };
+    let srt: Vec<String> = spans
+        .iter()
+        .enumerate()
+        .map(|(i, (a, b))| {
+            format!(
+                "{}\n{} --> {}\nLine {}\n",
+                i + 1,
+                clock(a + 1.5),
+                clock(b + 1.5),
+                i + 1
+            )
+        })
+        .collect();
+    std::fs::write(d.path().join("late.srt"), srt.join("\n")).unwrap();
+    let o = common::bin()
+        .current_dir(d.path())
+        .env("SCRIPTVOX_FFMPEG", &ff)
+        .args([
+            "edit",
+            "a.mp4",
+            "--captions-file",
+            "late.srt@sync",
+            "--out",
+            "b.mp4",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{v}");
+    let s = &v["captions_sync"];
+    assert_eq!(s["shifts_s"].as_array().map(Vec::len), Some(1), "{v}");
+    assert!(
+        (s["shifts_s"][0].as_f64().unwrap() + 1.5).abs() < 0.06,
+        "{v}"
+    );
+    assert!(s["on_speech_after"].as_f64().unwrap() > 0.95, "{v}");
+    let fixed = std::fs::read_to_string(d.path().join("b.synced.srt")).unwrap();
+    assert!(fixed.contains("00:00:01,000 --> 00:00:02,500"), "{fixed}");
 }

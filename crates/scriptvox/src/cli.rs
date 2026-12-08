@@ -108,8 +108,8 @@ pub enum Cmd {
         /// The narration text, one file.
         #[arg(long)]
         script: Option<PathBuf>,
-        /// A brief (JSON, see `scriptvox schema brief`): a file, or the JSON itself (text that starts with `{`, as an
-        /// MCP client gives it; its paths are then from the project folder). Flags override its fields.
+        /// A brief (JSON, see `scriptvox schema brief`): a file, or the JSON itself (text starting with `{`; its paths
+        /// are from the project folder). Flags override its fields.
         #[arg(long, conflicts_with = "script", value_name = "FILE|JSON")]
         brief: Option<PathBuf>,
         /// Language code (en, ar). Default: detected from the script.
@@ -749,8 +749,8 @@ pub enum Cmd {
         /// A folder or `.zip` to hand on: the export plus brief, receipt, sheets and an index.html with relative links.
         #[arg(long, value_name = "FOLDER|ZIP", conflicts_with = "dir")]
         bundle: Option<PathBuf>,
-        /// Chapters to use in place of the scenes' own (a video file has none): a time and a title each, split by ';',
-        /// the first at 0:00 (`0:00 Intro; 1:20 Setup; 3:05 Questions`). Take the times from `analyze --transcript`.
+        /// Chapters as `0:00 Intro; 1:20 Setup`, in place of the scenes' own. A time and a title each, split by ';', the
+        /// first at 0:00; a video file has none of its own. Take the times from `analyze --transcript`.
         /// They go in the MP4, metadata.json and the YouTube description (at least 3, each 10 s or longer).
         #[arg(long, value_name = "TEXT")]
         chapters: Option<String>,
@@ -869,11 +869,12 @@ pub enum Cmd {
         /// Sound below this level counts as silence (dB).
         #[arg(long, default_value_t = -35.0, allow_hyphen_values = true)]
         noise_db: f64,
-        /// Crop to 9:16, 16:9, 1:1, 4:5, 3:4, 4:3, 2:3 or 21:9 around the centre.
+        /// Crop to 9:16, 16:9, 1:1, 4:5, 3:4, 4:3, 2:3 or 21:9; "9:16@0.3" or "9:16@0=0.3,12=0.6" sets the centre. The
+        /// centre is a share of the width; the times are seconds or M:SS of the input, eased in between.
         #[arg(long)]
         reframe: Option<String>,
-        /// With --reframe: `blur` keeps all of the picture over a blurred copy, or a colour as `#RRGGBB` keeps it on that
-        /// plain colour (`#ffffff`: white), and nothing is cut. Default: `crop`.
+        /// With --reframe: `blur` keeps the whole picture over a blurred copy, `#RRGGBB` on that colour; nothing is cut.
+        /// Default: `crop`.
         #[arg(long, value_name = "crop|blur|#RRGGBB")]
         fit: Option<String>,
         /// With --reframe: follow the subject instead of the centre. Needs a vision service (`SCRIPTVOX_VISION_URL`).
@@ -895,7 +896,8 @@ pub enum Cmd {
         #[arg(long)]
         subject: Option<String>,
         /// Keep only these parts, in time order (a later part cannot come first): "12.3-30.5,41-58.2" (seconds). Cut a talk by its transcript:
-        /// pick sentences from `analyze --transcript`. Not with --from/--to or --cut-silence.
+        /// pick sentences from `analyze --transcript`. Times may be M:SS, and `end` is the end: "0-2:10, 2:11.5-end" cuts
+        /// one part out. Not with --from/--to or --cut-silence.
         #[arg(long)]
         keep: Option<String>,
         /// Cut by words: copy the `transcript.file` of `analyze --transcript`, delete words from its `words` list, and
@@ -912,7 +914,8 @@ pub enum Cmd {
         /// Case and punctuation do not count; another form ("words") is another entry. With --captions the word is
         /// `****`. The result lists each match, and warns for an entry that was not heard; when none was heard nothing
         /// is written (exit 3). Needs speech to text, or --words. Not with a cut, --speed, --duration, --from/--to or
-        /// --lipsync: use two calls. Listen to the result before a release.
+        /// --lipsync: use two calls. Listen to the result before a release. Or times, "1:20-1:25,2:00-2:02": those parts
+        /// of the sound are replaced and nothing is heard first (with `--bleep-with silence`, a part muted).
         #[arg(long, value_name = "WORDS")]
         bleep: Option<String>,
         /// With --bleep: `tone` (default, 1 kHz, a little under the voice) or `silence`. The word is not mixed under it.
@@ -923,12 +926,13 @@ pub enum Cmd {
         /// words next to it suffer.
         #[arg(long, value_name = "SECONDS")]
         bleep_pad: Option<f64>,
-        /// With --bleep: the heard words with their times, instead of speech to text: the `transcript.file` of
+        /// With --bleep: the heard words with their times. In place of speech to text: the `transcript.file` of
         /// `analyze --transcript`, or JSON with `words` (text, start, end). --captions then spell these words too.
         #[arg(long, value_name = "FILE")]
         words: Option<PathBuf>,
         /// Captions from a file on its own times: SRT, or JSON with `words` (text, start, end). No speech to text, so no
         /// sound leaves. Implies --captions karaoke. Not with a cut, --speed, --text or --terms; with --from/--to, the words of that part.
+        /// "late.srt@sync" first fits an early, late or other-frame-rate SRT to the video's speech (no speech to text).
         #[arg(long, value_name = "FILE")]
         captions_file: Option<PathBuf>,
         /// With --captions: a text file with the words of the speech. The captions spell these, on the heard times. Gate
@@ -946,7 +950,7 @@ pub enum Cmd {
         /// A small push in (1.12x) on each --emphasis word. Needs --emphasis and --captions.
         #[arg(long)]
         zoom_on_emphasis: bool,
-        /// Lower the noise under a voice: light, medium or strong. Reports `noise_floor_db_before` and `_after`. Start
+        /// Lower the noise under a voice: light, medium or strong. Reports `noise_gap_db_before` and `_after` (level over the noise floor, higher is cleaner). Start
         /// with light: a strong level can thin a voice, and a measure cannot hear that.
         /// Every level also finds mains hum (50 or 60 Hz and harmonics) and low rumble (under 46 Hz), removes only
         /// what it found (a notch per harmonic, a 60 Hz high-pass), and reports it: `clean_voice.hum` and `.rumble`
@@ -959,9 +963,10 @@ pub enum Cmd {
         #[arg(long)]
         cut_retakes: bool,
         /// Play faster or slower: 0.5 to 2 (1.25 is a quarter faster). The voice keeps its pitch. --captions are heard
-        /// after it. Or only a part: "12-15@0.5" (seconds of the video after any cut, then the speed; commas for more,
+        /// after it. Or only a part: "12-15@0.5" or "1:00-2:00@2" (times after any cut, then the speed; commas for more,
         /// at most 8) with an ease in and out of 0.4 s; caption files beside the input (.srt, .vtt) are written again
-        /// beside the result on the new times.
+        /// beside the result on the new times. Or `reverse`: the picture and the sound backwards (at most 60 s, not
+        /// with --captions).
         #[arg(long, value_name = "SPEED|FROM-TO@SPEED")]
         speed: Option<String>,
         /// Blur a fixed box, repeat for more: "x,y,w,h@12-15", pixels and seconds of the source (faces, plates, a
@@ -984,7 +989,10 @@ pub enum Cmd {
         /// Language of the speech for --captions (ar, en); default: detected.
         #[arg(long)]
         lang: Option<String>,
-        /// A headline shown big for the first 1.6 s: the hook of a clip cut from a long video.
+        /// A headline shown big for the first 1.6 s: the hook of a clip cut from a long video. Or big text at a time of
+        /// the result: "Sale ends Friday@0:05-0:08", or "site.com@-3" on the last 3 s. Several, split by ';', each
+        /// with its time: a countdown is
+        /// "3@0-1; 2@1-2; 1@2-3".
         #[arg(long)]
         hook: Option<String>,
         /// A small line in the top left corner for the whole video, for example "Made with AI". The words are yours: scriptvox makes no claim that a rule is met.
@@ -995,7 +1003,7 @@ pub enum Cmd {
         #[arg(long, value_name = "NAME|TITLE")]
         lower_third: Option<String>,
         /// Words of the speech to mark in --captions, comma separated: the accent colour and a size up.
-        #[arg(long, requires = "captions")]
+        #[arg(long)]
         emphasis: Option<String>,
         /// A small second caption line under the captions, for example a translation: a text file, one line per
         /// sentence of the speech, in order. Needs --captions (or --captions-file).
@@ -1014,7 +1022,8 @@ pub enum Cmd {
         music_to: Option<String>,
         #[command(flatten)]
         caption_style: crate::caption_style::Style,
-        /// How loud the bed is against the speech: `quiet`, `normal` (default) or `loud`.
+        /// How loud the bed is against the speech: `quiet`, `normal` (default) or `loud`. Or `replace`: the --music
+        /// file is the whole sound, a voice-over in place of the video's own (no loop, no fade, cut or padded).
         #[arg(long, requires = "music")]
         music_level: Option<String>,
         /// A sound effect at a set time, repeat for more (at most 32): "whoosh@12.0". NAME is `whoosh`, `pop`, `tick`
@@ -1032,7 +1041,8 @@ pub enum Cmd {
         #[arg(long)]
         remove_bars: bool,
         /// Hold a frame, repeat for more (at most 16): "4.0@2" keeps the frame at 4.0 s of the source for 2 s more
-        /// (at most 60), with silence under it. The video gets longer.
+        /// (at most 60), with silence under it. The video gets longer. The time may be M:SS, or `end` for the last
+        /// frame: "end@3".
         #[arg(long, value_name = "AT@SECONDS")]
         hold: Vec<String>,
         /// Play the video this many times, 2 to 100 (the result is at most 600 s).
@@ -1046,20 +1056,35 @@ pub enum Cmd {
         #[arg(long)]
         deinterlace: bool,
         /// Turn the picture by this many degrees, -15 to 15 (a minus turns it to the left), for a horizon that is not
-        /// level. The picture is zoomed in just enough that no corner is empty; the frame size stays.
+        /// level. The picture is zoomed in just enough that no corner is empty; the frame size stays. Or 90, -90 or 180:
+        /// a video filmed sideways or upside down turned whole, no zoom (90 and -90 swap the width and height).
         #[arg(long, value_name = "DEGREES", allow_hyphen_values = true)]
         tilt: Option<f64>,
         /// A new voice file: a lip sync row moves the mouth in the video to it, before the other steps. Sends the video
         /// and the voice to that row.
         #[arg(long)]
         lipsync: Option<PathBuf>,
-        /// A logo (PNG, transparent background) in the top right corner, 16 percent of the width.
+        /// A thin bar along the bottom that fills to the end. In the --accent colour; under a b-roll while it shows.
+        #[arg(long)]
+        progress: bool,
+        /// Fade in from black at the start and out to black at the end, over this many seconds (0.2 to 3), picture and
+        /// sound.
+        #[arg(long, value_name = "SECONDS")]
+        fade: Option<f64>,
+        /// A colour look: warm, golden, cool, film, teal_orange or another of the brief's `look`, or a .cube file.
+        /// On a part only: "mono@0:05-end" (seconds or M:SS of the result).
+        #[arg(long)]
+        look: Option<String>,
+        /// Only the sound to -14 LUFS. As every edit does: a quiet voice louder; the picture is copied.
+        #[arg(long)]
+        loudness: bool,
+        /// A logo PNG, top right, 0.16 of the width; or "logo.png@left,0.1" (top corner, width 0.05-0.4).
         #[arg(long)]
         logo: Option<PathBuf>,
-        /// Brand colour for the spoken-word highlight of --captions, as #RRGGBB.
+        /// Spoken-word colour of --captions: #RRGGBB.
         #[arg(long)]
         accent: Option<String>,
-        /// A clean background behind the subject: `#RRGGBB` (a plain colour), `blur` (the same picture, blurred), or a
+        /// A clean background behind the subject. `#RRGGBB` (a plain colour), `blur` (the same picture, blurred), or a
         /// picture or a clip inside this project (a clip repeats to the length). Sends a small copy of the picture,
         /// with no sound, to the matte row for a mask of the subject; a paid row needs `--plan`, then `--approve`. At
         /// most 60 s. Not with a cut, --from/--to, --speed, --reframe or --lipsync: use two calls.
@@ -1069,14 +1094,14 @@ pub enum Cmd {
         /// with alpha (no sound) beside it. By the matte row's mask, as --background. Alone: no other edit option.
         #[arg(long)]
         alpha: bool,
-        /// A small or soft clip made larger and sharper by the upscale row: the same clip at the row's size (the short
+        /// A small or soft clip larger and sharper, by the upscale row. The same clip at the row's size (the short
         /// side to 1080 on the built-in row), the sound and the length kept. Sends the picture, with no sound, to that
         /// row; `--plan` shows the cost, the size and the time, and a paid row needs `--approve`. At most 10 s. Alone:
         /// no other edit option.
         #[arg(long)]
         enhance: bool,
-        /// Two in one frame: `stack` (one above the other, 1080x1920) or `side` (side by side, 1920x1080), the left and
-        /// right half of one wide video or this video and --with; or `inset` / `circle`: the --with video small in the
+        /// Two in one frame. `stack` (one above the other, 1080x1920) or `side` (side by side, 1920x1080): the left and
+        /// right half of one wide video, or this video and --with; `inset` / `circle`: the --with video small in the
         /// bottom right corner over this one, at this one's size (a webcam over a screen recording). Alone: no other
         /// edit option.
         #[arg(long, value_name = "stack|side|inset|circle")]
@@ -1194,6 +1219,11 @@ pub enum Cmd {
         /// shots).
         #[arg(long, default_value = "talk", value_parser = ["talk", "vision"])]
         by: String,
+        /// Your own parts, as "12-42 A hook; 1:40-2:10". Seconds or M:SS, then an optional hook, split by ';'. No vision
+        /// service; each short is cut, cropped and captioned as the others. Take the times from `analyze --transcript`.
+        /// Not with --by vision.
+        #[arg(long, value_name = "FROM-TO [HOOK];...")]
+        parts: Option<String>,
     },
     /// Collect facts about a topic with their sources, before the script: writes `research.json`. Opt-in: needs a
     /// text row (`scriptvox connect <name> --url <base> --text --model <id>`); with none it stops with exit 10.

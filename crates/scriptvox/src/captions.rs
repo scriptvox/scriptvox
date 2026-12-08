@@ -1382,15 +1382,21 @@ pub fn wrap(text: &str, max_width: f32, width: impl Fn(&str) -> f32) -> Vec<Stri
 
 /// Adds a hook title card to an ASS document: a big centred headline in a box for
 /// the first `secs` seconds, with a short pop-in (the usual short-form opening).
-pub fn with_hook(ass: &str, lines: &[String], font: &str, size: u32, secs: f64) -> String {
+pub fn with_hook(
+    ass: &str,
+    lines: &[String],
+    font: &str,
+    size: u32,
+    (from, to): (f64, f64),
+) -> String {
     let style = format!(
         "Style: Hook,{font},{size},&H00FFFFFF,&H00FFFFFF,&H59000000,&H59000000,1,0,0,0,100,100,0,0,4,{},0,5,80,80,0,-1",
         size / 5
     );
     let line = format!(
         "Dialogue: 1,{},{},Hook,,0,0,0,,{{\\fad(80,200)\\fscx80\\fscy80\\t(0,180,\\fscx100\\fscy100)}}{}",
-        clock(0.0, '.', true),
-        clock(secs, '.', true),
+        clock(from, '.', true),
+        clock(to, '.', true),
         lines.iter().map(|l| format!("{}{}", rtl_mark(l), ass_escape(l))).collect::<Vec<_>>().join("\\N")
     );
     let mut out = String::with_capacity(ass.len() + 256);
@@ -2233,7 +2239,7 @@ mod tests {
             &["Stop {scrolling}".to_string()],
             "Noto Sans",
             130,
-            1.6,
+            (0.0, 1.6),
         );
         assert!(h.contains("Style: Hook,Noto Sans,130,"));
         assert!(h.contains("Dialogue: 1,0:00:00.00,0:00:01.60,Hook,"));

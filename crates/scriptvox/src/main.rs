@@ -662,7 +662,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             env
         }
         Some(Cmd::Judge { target, brief, frames, endpoint, model, min_score }) => judge(target, brief, frames, endpoint, model, min_score, cli.use_system),
-        Some(Cmd::Clips { input, count, min, max, aspect, track, captions, caption_style, lang, plan, terms, by }) => scriptvox::clips::run(scriptvox::clips::Args {
+        Some(Cmd::Clips { input, count, min, max, aspect, track, captions, caption_style, lang, plan, terms, by, parts }) => scriptvox::clips::run(scriptvox::clips::Args {
             caption_style,
             terms: match load_terms("clips", terms) {
                 Ok(t) => t,
@@ -678,6 +678,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             lang,
             plan,
             vision: by == "vision",
+            parts,
             use_system: cli.use_system,
         }),
         Some(Cmd::Fetch {
@@ -708,7 +709,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             out,
             use_system: cli.use_system,
         }),
-        Some(Cmd::Edit { input, cut_silence, cut_still, min_silence, pad, noise_db, reframe, fit, track, crop_text, cut_fillers, subject, keep, keep_words, keep_timeline, bleep, bleep_with, bleep_pad, words, clean_voice, captions_file, captions_second, text, broll, zoom, zoom_on_emphasis, cut_retakes, speed, duration, blur, from, to, captions, lang, hook, label, lower_third, emphasis, music, music_from, music_to, caption_style, music_level, sfx, sfx_level, remove_bars, hold, r#loop, loop_to, deinterlace, tilt, lipsync, logo, accent, background, alpha, enhance, out, terms, layout, with, speakers, swap_speakers }) => match keep_from_timeline(keep, keep_timeline.as_deref(), &input, cli.use_system) { Err(e) => *e, Ok(keep) => scriptvox::edit::run(scriptvox::edit::Args {
+        Some(Cmd::Edit { input, cut_silence, cut_still, min_silence, pad, noise_db, reframe, fit, track, crop_text, cut_fillers, subject, keep, keep_words, keep_timeline, bleep, bleep_with, bleep_pad, words, clean_voice, captions_file, captions_second, text, broll, zoom, zoom_on_emphasis, cut_retakes, speed, duration, blur, from, to, captions, lang, hook, label, lower_third, emphasis, music, music_from, music_to, caption_style, music_level, sfx, sfx_level, remove_bars, hold, r#loop, loop_to, deinterlace, tilt, lipsync, logo, progress, loudness, look, fade, accent, background, alpha, enhance, out, terms, layout, with, speakers, swap_speakers }) => match keep_from_timeline(keep, keep_timeline.as_deref(), &input, cli.use_system) { Err(e) => *e, Ok(keep) => scriptvox::edit::run(scriptvox::edit::Args {
             small: scriptvox::edit_small::Ops { remove_bars, hold, loop_n: r#loop, loop_to, deinterlace, tilt },
             layout,
             with,
@@ -770,6 +771,16 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             sfx_level,
             lipsync,
             logo,
+            reframe_at: vec![],
+            caption_at: None,
+            captions_sync: false,
+            logo_corner: None,
+            logo_width: None,
+            progress,
+            loudness,
+            look,
+            hook_at: None,
+            fade,
             accent,
             out,
             use_system: cli.use_system,
@@ -1004,6 +1015,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 size: b.size,
                 caption_outline: b.caption_outline,
                 caption_box: b.caption_box,
+                caption_colour: b.caption_colour.clone(),
                 caption_case: b.caption_case.clone(),
                 loop_seam: b.r#loop.unwrap_or(false),
                 voice_rate: b.voice_rate,
@@ -3002,6 +3014,7 @@ fn resume(
         a.size = b.size.or(a.size);
         a.caption_outline = b.caption_outline;
         a.caption_box = b.caption_box;
+        a.caption_colour = b.caption_colour;
         a.caption_case = b.caption_case;
         a.loop_seam = b.r#loop.unwrap_or(false);
         a.voice_rate = b.voice_rate.or(a.voice_rate);

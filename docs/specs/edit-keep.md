@@ -16,3 +16,9 @@ Measured 3 Nov 2026 on a 52 s talk of 12 distinct sentences (Edge voice over a s
 Test-data lesson: a talk made of one sentence said 40 times is not a valid speech test. Whisper rejects repeated
 text (compression check) and falls back to random decoding, so the same audio gave 115 of 120 words once and 23 of
 120 later. Use distinct sentences.
+
+## M:SS and `end` (8 Dec 2026, eval sentence 43)
+
+"Cut out the part where I cough at about 2:10": there is no cut-this-part flag, and an agent had to write the parts to keep in seconds and know the video's length. Now the times may be M:SS (H:MM:SS) and the last end may be `end`, set to the length once it is read: `--keep "0-2:10, 2:11.5-end"` cuts one part out. On a 3 s clip, `--keep "0-1, 0:01.5-end"` gave 2.48 s with one cut. `end` as a start, or a part after an `end`, is refused.
+
+Test: `keep_parts_parse_in_order` (`edit.rs`).

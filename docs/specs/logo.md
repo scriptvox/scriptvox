@@ -31,3 +31,9 @@ watermark. ScriptVox had none, and every self-hosted video needs the entity's ma
   Measured 3 Nov: a 5 s card, text from 11.4 to 16.1 s, seen at 12, 14.5 and 15.9 s (`night-output/logo/outro-hold.png`).
 - Tests: the graph for both corners and the clamps (unit); the brief checks (unit); a real render checked by eye.
 - A logo whose alpha is 0 on every pixel (FFmpeg `alphaextract,signalstats`, YMAX 0) gives finding `logo` (warn) on `make`: before, such a file passed and the video had no logo, with no word (eval 7 Dec; r_849daa warns, r_a1686e with a solid logo does not).
+
+## The place on `edit` (8 Dec 2026, eval sentence 34)
+
+"Put my logo small in the top left corner": `edit --logo` had only the top right at 0.16. Now `--logo logo.png@left,0.1` gives the top corner (`left` or `right`) and the width share (0.05 to 0.4), the same values and overlay as the brief's `logo` object. No new flag: the MCP tool list is at its size cap. A bottom corner is exit 2 (the captions are at the bottom), as is a width outside the range; the fix line gives the example. A file whose own name has `@` is taken as it is. The MCP roots check already splits a value at `@`, so the file is still checked.
+
+Tests: `a_logo_takes_its_top_corner_and_width_after_an_at` (`edit.rs`) and `cut_silence_removes_the_pause_and_reframe_makes_it_tall` (`tests/edit.rs`: a red logo, the pixel at the top left and top right of each result).

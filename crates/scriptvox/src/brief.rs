@@ -574,6 +574,14 @@ pub struct Brief {
     /// read on the picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption_box: Option<f64>,
+    /// The caption words' colour, `#RRGGBB` (default white). The spoken word keeps `accent` (yellow by default):
+    /// yellow words need another `accent`.
+    #[serde(
+        default,
+        alias = "caption_color",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub caption_colour: Option<String>,
     /// The colours of the cards, the hook and the end card: `dark` (default, light text on dark boxes) or `paper` for a light `background`: dark text, light boxes, thin rules, and the `accent` for headers, marks and numbers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_style: Option<String>,
@@ -639,7 +647,7 @@ pub struct Brief {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sources_card: Option<bool>,
     /// A brand kit (a JSON file inside the project, path relative to the brief) with the look of a series: lang, tts, voice, aspect, size, fps,
-    /// captions, caption_at, caption_size, caption_outline, caption_box, font, style, background, music_level, transition, look, sfx, music, music_prompt, logo, accent, outro, card_style, say. A field in the brief wins. Its logo, font, .cube look and music file are relative to the kit.
+    /// captions, caption_at, caption_size, caption_outline, caption_box, caption_colour, font, style, background, music_level, transition, look, sfx, music, music_prompt, logo, accent, outro, card_style, say. A field in the brief wins. Its logo, font, .cube look and music file are relative to the kit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brand: Option<PathBuf>,
 }
@@ -1117,9 +1125,12 @@ impl Brief {
             return Err(e);
         }
         crate::size::check(b.size)?;
-        if let Some(e) =
-            crate::caption_style::problem(b.caption_outline, b.caption_box, b.captions.as_deref())
-        {
+        if let Some(e) = crate::caption_style::problem(
+            b.caption_outline,
+            b.caption_box,
+            b.caption_colour.as_deref(),
+            b.captions.as_deref(),
+        ) {
             return Err(e);
         }
         // The range only: `make` checks it against the engine it picks.
@@ -1349,7 +1360,7 @@ pub const COMMON_FIELDS: [&str; 25] = [
 ];
 
 /// The brief fields a brand file may hold: the look and sound of a series, nothing about one video's content.
-pub const BRAND_KEYS: [&str; 25] = [
+pub const BRAND_KEYS: [&str; 26] = [
     "lang",
     "tts",
     "voice",
@@ -1370,6 +1381,7 @@ pub const BRAND_KEYS: [&str; 25] = [
     "caption_size",
     "caption_outline",
     "caption_box",
+    "caption_colour",
     "style",
     "background",
     "music_level",

@@ -18,6 +18,12 @@ pub struct Args {
     pub pad: f64,
     pub noise_db: f64,
     pub reframe: Option<String>,
+    /// Set by `run` from `reframe` after an `@`: the crop's centre as a share of the width, at seconds of the input.
+    pub reframe_at: Vec<(f64, f64)>,
+    /// Set by `run` from `--caption-size` after an `@`: `top` or `middle`, as brief `caption_at` (eval 8 Dec, s61).
+    pub caption_at: Option<String>,
+    /// Set by `run` from `--captions-file FILE@sync`: fit the file to the speech first.
+    pub captions_sync: bool,
     /// `blur`: the whole picture over a blurred copy. Default: the crop.
     pub fit: Option<String>,
     /// Follow the subject (a vision row gives its box) instead of the centre crop.
@@ -75,6 +81,8 @@ pub struct Args {
     pub lang: Option<String>,
     /// A big headline for the first 1.6 s.
     pub hook: Option<String>,
+    /// Set by `run` from `hook` after an `@`: its start and end, seconds of the result (eval 8 Dec, sentence 51).
+    pub hook_at: Option<(f64, f64)>,
     /// A small line in the corner for the whole video.
     pub label: Option<String>,
     /// "Name|Title" as a lower third at the start.
@@ -91,8 +99,20 @@ pub struct Args {
     pub sfx: Vec<String>,
     /// quiet, normal or loud.
     pub sfx_level: Option<String>,
-    /// A logo (PNG) in the top right corner, 16 percent of the width.
+    /// A logo (PNG) in the top right corner, 16 percent of the width; or `logo.png@left,0.1` (the top corner, the
+    /// width as a share of the frame). `run` reads the place into the two fields below and keeps the file here.
     pub logo: Option<PathBuf>,
+    /// A thin bar along the bottom that fills to the end of the result, in the accent colour (brief `progress`).
+    pub progress: bool,
+    /// Only the -14 LUFS of every edit, the picture copied: a quiet voice louder (eval 8 Dec, sentence 42).
+    pub loudness: bool,
+    /// A look of `media::LOOKS` or a .cube file, as brief `look` (eval 8 Dec, sentence 44).
+    pub look: Option<String>,
+    /// Fade in from black and out to black, seconds, picture and sound (eval 8 Dec, sentence 54).
+    pub fade: Option<f64>,
+    /// Set by `run` from `logo`: `left` or `right`, and the width share.
+    pub logo_corner: Option<String>,
+    pub logo_width: Option<f32>,
     /// The brand colour for the spoken-word highlight (#RRGGBB).
     pub accent: Option<String>,
     pub terms: Option<crate::say::Terms>,
@@ -532,17 +552,28 @@ fn zoom_filter(zooms: &[Zoom], (w, h): (u32, u32), fps: f64) -> String {
 
 /// The noise filter of a `--clean-voice` level. Measured 7 Nov 2026 on a voice over pink noise: `afftdn` took the floor
 /// from -44 dB to -49, -50.5 and -52 dB and left the voice level alone (-17.26 dB RMS). `anlmdn` moved it 0.4 dB.
-fn clean_filter(level: &str) -> Option<&'static str> {
-    match level {
-        "light" => Some("afftdn=nr=8:nf=-45:tn=1"),
-        "medium" => Some("afftdn=nr=14:nf=-50:tn=1"),
-        "strong" => Some("afftdn=nr=24:nf=-60:tn=1"),
-        _ => None,
-    }
+/// `floor` is the input's measured noise floor: `afftdn` starts from it (8 Dec 2026, eval sentence 62: on pink noise
+/// at -41 dB the fixed -60 gained 0.8 dB of voice over the gaps, the measured floor 3 dB). Without it, the old guess.
+fn clean_filter(level: &str, floor: Option<f64>) -> Option<String> {
+    let (nr, guess) = match level {
+        "light" => (8, -45.0),
+        "medium" => (14, -50.0),
+        "strong" => (24, -60.0),
+        _ => return None,
+    };
+    let nf = floor.map_or(guess, |f| f.clamp(-80.0, -20.0));
+    Some(format!("afftdn=nr={nr}:nf={nf:.1}:tn=1"))
 }
 
 /// The noise floor of a file's sound in dB, from FFmpeg `astats`. None: no sound, or digital silence under the voice.
 pub fn noise_floor(ff: &Ffmpeg, input: &Path) -> Option<f64> {
+    levels(ff, input).map(|(floor, _)| floor)
+}
+
+/// The noise floor and the RMS level of a file's sound in dB, from one `astats` pass. Their gap does not move when
+/// the whole sound is made louder, as `edit` does to -14 LUFS, so it compares a clean with its source (eval 8 Dec,
+/// sentence 62: the floor alone rose 16 dB after a clean, from the loudness step).
+fn levels(ff: &Ffmpeg, input: &Path) -> Option<(f64, f64)> {
     let o = ff
         .command()
         .args(["-hide_banner", "-nostats"])
@@ -550,7 +581,7 @@ pub fn noise_floor(ff: &Ffmpeg, input: &Path) -> Option<f64> {
         .args([
             "-vn",
             "-af",
-            "astats=measure_perchannel=none:measure_overall=Noise_floor",
+            "astats=measure_perchannel=none:measure_overall=Noise_floor+RMS_level",
             "-f",
             "null",
             "-",
@@ -558,11 +589,17 @@ pub fn noise_floor(ff: &Ffmpeg, input: &Path) -> Option<f64> {
         .output()
         .ok()?;
     let log = String::from_utf8_lossy(&o.stderr);
-    let v = log
-        .lines()
-        .rev()
-        .find_map(|l| l.split("Noise floor dB:").nth(1))?;
-    v.trim().parse().ok().filter(|v: &f64| v.is_finite())
+    let read = |key: &str| {
+        log.lines()
+            .rev()
+            .find_map(|l| l.split(key).nth(1))
+            .and_then(|v| v.trim().parse().ok())
+            .filter(|v: &f64| v.is_finite())
+    };
+    Some((
+        read("Noise floor dB:")?,
+        read("RMS level dB:").unwrap_or(f64::NAN),
+    ))
 }
 
 #[derive(serde::Deserialize)]
@@ -873,7 +910,9 @@ pub fn word_parts(
     Ok((parts, gone))
 }
 
-/// Parts to keep from "a-b,c-d": in order, not overlapping, each at least 0.3 s.
+/// Parts to keep from "a-b,c-d": in order, not overlapping, each at least 0.3 s. Times in seconds or M:SS, and `end`
+/// for the end of the video (infinity here, the length once it is read): "0-2:10, 2:11.5-end" cuts one cough out with
+/// no length known (eval 8 Dec, sentence 43).
 pub fn parse_keep(spec: &str) -> Result<Vec<(f64, f64)>, String> {
     let mut out: Vec<(f64, f64)> = Vec::new();
     for part in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
@@ -881,14 +920,16 @@ pub fn parse_keep(spec: &str) -> Result<Vec<(f64, f64)>, String> {
             .split_once('-')
             .and_then(|(a, b)| {
                 let num = |x: &str| {
-                    x.trim()
-                        .parse::<f64>()
-                        .ok()
+                    x.split(':')
+                        .try_fold(0.0, |acc: f64, n| {
+                            n.trim().parse::<f64>().ok().map(|v| acc * 60.0 + v)
+                        })
                         .filter(|v| v.is_finite() && *v >= 0.0)
                 };
-                Some((num(a)?, num(b)?))
+                let end = (b.trim() == "end").then_some(f64::INFINITY);
+                Some((num(a)?, end.or_else(|| num(b))?))
             })
-            .ok_or_else(|| format!("{part} is not start-end in seconds"))?;
+            .ok_or_else(|| format!("{part} is not start-end in seconds, M:SS or end"))?;
         if b - a < 0.3 {
             return Err(format!("{part} keeps under 0.3 s"));
         }
@@ -952,6 +993,30 @@ fn parse_bleep(spec: &str) -> Result<Vec<(String, Vec<String>)>, String> {
         return Err("no word to hide".into());
     }
     Ok(out)
+}
+
+/// `--bleep "1:20-1:25"`: when every entry is a time range (seconds or M:SS), those stretches of the source are
+/// replaced and no speech is heard: muting a part (eval 8 Dec, sentence 56). None when any entry is not a range.
+fn bleep_times(spec: &str) -> Option<Vec<(f64, f64)>> {
+    let secs = |t: &str| {
+        t.trim()
+            .split(':')
+            .try_fold(0.0, |acc: f64, n| {
+                n.trim().parse::<f64>().ok().map(|x| acc * 60.0 + x)
+            })
+            .filter(|x| x.is_finite() && *x >= 0.0)
+    };
+    let out: Option<Vec<(f64, f64)>> = spec
+        .split(',')
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .map(|e| {
+            let (f, t) = e.split_once('-')?;
+            let (f, t) = (secs(f)?, secs(t)?);
+            (t > f).then_some((f, t))
+        })
+        .collect();
+    out.filter(|v| !v.is_empty())
 }
 
 /// Where each entry is said, as (first word, last word, entry) indexes, and the entries never said. An entry of
@@ -1169,7 +1234,183 @@ fn mask_words(words: &mut [crate::captions::Word], b: &Bleep) -> usize {
     n
 }
 
+/// `--logo` as given: the file alone, or `FILE@CORNER[,WIDTH]` (eval 8 Dec, sentence 34). A file whose own name has
+/// `@` is taken as it is.
+pub fn logo_place(v: &Path) -> Result<(PathBuf, Option<String>, Option<f32>), String> {
+    let s = v.to_string_lossy();
+    let Some((file, at)) = s.rsplit_once('@').filter(|_| !v.is_file()) else {
+        return Ok((v.to_path_buf(), None, None));
+    };
+    let (corner, width) = at.split_once(',').map_or((at, None), |(c, w)| (c, Some(w)));
+    let corner = corner.trim().to_lowercase();
+    if !matches!(corner.as_str(), "left" | "right") {
+        return Err(format!("--logo {s}: the corner is left or right (the top corners: the captions are at the bottom)"));
+    }
+    let width = match width {
+        None => None,
+        Some(w) => Some(
+            w.trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|w| (0.05..=0.4).contains(w))
+                .ok_or_else(|| {
+                    format!("--logo {s}: the width is a share of the frame width, 0.05 to 0.4")
+                })?,
+        ),
+    };
+    Ok((PathBuf::from(file), Some(corner), width))
+}
+
+/// `--reframe` as given: the frame alone, or `FRAME@X` (the crop's centre, a share of the width) or
+/// `FRAME@T=X,T=X` (centres at seconds or M:SS of the input, eased in between): an agent's own subject path, with
+/// no vision service (eval 8 Dec, sentence 36).
+pub fn reframe_place(v: &str) -> Result<(String, Vec<(f64, f64)>), String> {
+    let Some((frame, at)) = v.split_once('@') else {
+        return Ok((v.to_string(), vec![]));
+    };
+    let bad = || {
+        format!("--reframe {v}: after the @ give a centre from 0 to 1, or times and centres as 0=0.3,12=0.6")
+    };
+    let num = |t: &str| t.trim().parse::<f64>().ok().filter(|x| x.is_finite());
+    let secs = |t: &str| {
+        t.split(':')
+            .try_fold(0.0, |acc, n| num(n).map(|x| acc * 60.0 + x))
+    };
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for p in at.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (t, x) = match p.split_once('=') {
+            Some((t, x)) => (secs(t).ok_or_else(bad)?, num(x).ok_or_else(bad)?),
+            None if !at.contains('=') => (0.0, num(p).ok_or_else(bad)?),
+            None => return Err(bad()),
+        };
+        if !(0.0..=1.0).contains(&x) || t < 0.0 || out.last().is_some_and(|l| t <= l.0) {
+            return Err(format!(
+                "--reframe {v}: each centre is 0 to 1, and the times go up"
+            ));
+        }
+        out.push((t, x));
+    }
+    if out.is_empty() || (out.len() > 1 && !at.contains('=')) || out.len() > 200 {
+        return Err(bad());
+    }
+    Ok((frame.to_string(), out))
+}
+
+/// `--hook` as given: the text alone (the first 1.6 s), or `TEXT@FROM-TO` (seconds or M:SS of the result). The part
+/// after the last `@` is a time only when it reads as one, so a text with an `@` in it stays whole.
+pub fn hook_place(v: &str) -> (String, Option<(f64, f64)>) {
+    let secs = |t: &str| {
+        t.trim()
+            .split(':')
+            .try_fold(0.0, |acc: f64, n| {
+                n.trim().parse::<f64>().ok().map(|x| acc * 60.0 + x)
+            })
+            .filter(|x| x.is_finite() && *x >= 0.0)
+    };
+    v.rsplit_once('@')
+        .and_then(|(text, at)| {
+            // `@-3`: the last 3 s of the result (eval 8 Dec, sentence 69). Held as (-3, 0) until the length is known.
+            if let Some(n) = at.trim().strip_prefix('-').and_then(secs) {
+                return (n >= 0.5 && !text.trim().is_empty())
+                    .then(|| (text.trim().to_string(), Some((-n, 0.0))));
+            }
+            let (f, t) = at.split_once('-')?;
+            let (f, t) = (secs(f)?, secs(t)?);
+            (t - f >= 0.5 && !text.trim().is_empty())
+                .then(|| (text.trim().to_string(), Some((f, t))))
+        })
+        .unwrap_or((v.to_string(), None))
+}
+
+/// `--hook "3@0-1; 2@1-2; 1@2-3"`: several timed headlines, one after another (a countdown, eval 8 Dec, sentence
+/// 64). None unless there are two or more and each has its time.
+fn hook_list(v: &str) -> Option<Vec<(String, (f64, f64))>> {
+    let list: Option<Vec<_>> = v
+        .split(';')
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| match hook_place(p) {
+            (text, Some(at)) => Some((text, at)),
+            _ => None,
+        })
+        .collect();
+    list.filter(|l| l.len() >= 2)
+}
+
+/// The longest result `--speed reverse` makes (all its frames are held in memory).
+const REVERSE_MAX_S: f64 = 60.0;
+
 pub fn run(mut a: Args) -> Envelope {
+    // `--captions-file late.srt@sync`: fit the file to the speech first (`subsync.rs`, licence backlog row 22).
+    if let Some(p) = a
+        .captions_file
+        .as_ref()
+        .and_then(|p| p.to_str())
+        .and_then(|s| s.strip_suffix("@sync"))
+        .map(PathBuf::from)
+    {
+        a.captions_file = Some(p);
+        a.captions_sync = true;
+    }
+    // A list stays whole here and is placed entry by entry where the captions are drawn.
+    if let Some(h) = a.hook.take() {
+        (a.hook, a.hook_at) = match hook_list(&h) {
+            Some(_) => (Some(h), None),
+            None => {
+                let (text, at) = hook_place(&h);
+                (Some(text), at)
+            }
+        };
+    }
+    if let Some((size, at)) = a
+        .caption_style
+        .size
+        .clone()
+        .as_deref()
+        .and_then(|s| s.rsplit_once('@'))
+    {
+        if !matches!(at, "top" | "middle" | "bottom") {
+            return fail(
+                Exit::Usage,
+                format!("--caption-size {size}@{at}: the place is top, middle or bottom"),
+                "Example: --caption-size large@top.",
+            );
+        }
+        a.caption_style.size = (!size.is_empty()).then(|| size.to_string());
+        a.caption_at = (at != "bottom").then(|| at.to_string());
+        if a.caption_at.as_deref() == Some("top")
+            && (a.hook.is_some() || a.captions_second.is_some())
+        {
+            return fail(
+                Exit::Usage,
+                "captions at the top are not with --hook or --captions-second: they use that space",
+                "Keep the captions at the bottom with a larger size, or drop --hook and --captions-second.",
+            );
+        }
+    }
+    if let Some(r) = a.reframe.take() {
+        match reframe_place(&r) {
+            Ok((frame, at)) => (a.reframe, a.reframe_at) = (Some(frame), at),
+            Err(e) => {
+                return fail(
+                    Exit::Usage,
+                    e,
+                    "Example: --reframe 9:16@0.3 (the centre at 30 percent of the width), or --reframe \"9:16@0=0.3,12=0.6\" (seconds of the input).",
+                )
+            }
+        }
+    }
+    if let Some(l) = a.logo.take() {
+        match logo_place(&l) {
+            Ok((file, corner, width)) => {
+                (a.logo, a.logo_corner, a.logo_width) = (Some(file), corner, width)
+            }
+            Err(e) => return fail(
+                Exit::Usage,
+                e,
+                "Example: --logo logo.png@left,0.1 (the top left corner, a tenth of the width).",
+            ),
+        }
+    }
     if let Some(d) = a.duration {
         if a.speed.is_some() || !(d.is_finite() && d > 0.0) {
             return fail(
@@ -1184,17 +1425,38 @@ pub fn run(mut a: Args) -> Envelope {
     if a.captions_file.is_some() && a.captions.is_none() {
         a.captions = Some("karaoke".into());
     }
+    // Here and not as a clap rule, so --captions-file counts (eval 8 Dec, sentence 45).
+    if a.emphasis.is_some() && a.captions.is_none() {
+        return fail(
+            Exit::Usage,
+            "--emphasis marks words in the captions, so it needs --captions or --captions-file",
+            "Add --captions karaoke, or --captions-file with the words and their times.",
+        );
+    }
     if a.caption_style.is_set() && a.captions.is_none() {
         return fail(
             Exit::Usage,
-            "--caption-size, --caption-outline and --caption-box need --captions",
+            "--caption-size, --caption-outline, --caption-box and --caption-colour need --captions",
             "Give --captions karaoke, pop or reveal, or drop the caption style flags.",
         );
     }
     if let Some((e, fix)) = a.caption_style.check(a.captions.as_deref()) {
         return fail(Exit::Usage, e, fix);
     }
-    if let Some(spec) = &a.speed_ranges {
+    if a.speed_ranges.as_deref() == Some("reverse")
+        && (a.captions.is_some() || a.duration.is_some())
+    {
+        return fail(
+            Exit::Usage,
+            "--speed reverse plays the speech backwards: not with --captions or --duration",
+            "Run the reverse alone, then a second edit for the rest.",
+        );
+    }
+    if a.speed_ranges.as_deref() == Some("reverse") {
+        // The stand-in speed of a range, so every rule for --speed holds; the reverse itself is placed below.
+        a.speed = Some(1.0);
+    }
+    if let Some(spec) = a.speed_ranges.as_deref().filter(|s| *s != "reverse") {
         if a.duration.is_some() {
             return fail(
                 Exit::Usage,
@@ -1367,6 +1629,10 @@ fn run_sdr(mut a: Args) -> Envelope {
         && a.to.is_none()
         && a.captions.is_none()
         && a.logo.is_none()
+        && !a.progress
+        && !a.loudness
+        && a.look.is_none()
+        && a.fade.is_none()
         && a.keep.is_none()
         && a.keep_words.is_none()
         && !a.cut_retakes
@@ -1439,6 +1705,10 @@ fn run_sdr(mut a: Args) -> Envelope {
         && !clip
         && a.captions.is_none()
         && a.logo.is_none()
+        && !a.progress
+        && !a.loudness
+        && a.look.is_none()
+        && a.fade.is_none()
         && a.keep.is_none()
         && a.keep_words.is_none()
         && a.bleep.is_none()
@@ -1458,12 +1728,20 @@ fn run_sdr(mut a: Args) -> Envelope {
         return fail(
             Exit::Usage,
             "nothing to do",
-            "Give --cut-silence, --cut-fillers, --reframe 9:16, --from/--to, --keep, --keep-words, --cut-retakes, --bleep, --clean-voice, --zoom, --broll, --blur, --background, --alpha, --enhance, --captions, --hook, --lower-third, --music, --sfx, or a mix. Alone: --remove-bars, --hold, --loop, --loop-to, --deinterlace, --tilt.",
+            "Give --cut-silence, --cut-fillers, --reframe 9:16, --from/--to, --keep, --keep-words, --cut-retakes, --bleep, --clean-voice, --zoom, --broll, --blur, --background, --alpha, --enhance, --captions, --hook, --lower-third, --progress, --loudness, --look, --fade, --music, --sfx, or a mix. Alone: --remove-bars, --hold, --loop, --loop-to, --deinterlace, --tilt.",
         );
     }
-    let music_level = match crate::audio::music_gap_db(a.music_level.as_deref()) {
+    // `replace`: the file is the whole sound, a voice-over in place of the video's own (eval 8 Dec, sentence 68).
+    let replace = a.music_level.as_deref() == Some("replace");
+    let music_level = match crate::audio::music_gap_db(a.music_level.as_deref().filter(|_| !replace)) {
         Ok(l) => l,
-        Err(e) => return fail(Exit::Usage, e, "Use --music-level quiet, normal or loud."),
+        Err(e) => {
+            return fail(
+                Exit::Usage,
+                e,
+                "Use --music-level quiet, normal, loud, or replace (the file in place of the video's sound).",
+            )
+        }
     };
     // Music from an address: the checks of `fetch` that cost no request, before any other work (as `make`).
     let music_url = a.music.clone().filter(|m| crate::fetch::is_address(m));
@@ -1584,7 +1862,7 @@ fn run_sdr(mut a: Args) -> Envelope {
             return fail(
                 Exit::Usage,
                 e,
-                "Give --keep like 12.3-30.5,41-58.2 (seconds, in time order: --keep cannot move a later part to the front).",
+                "Give --keep like 12.3-30.5,41-58.2 or 0-2:10,2:11.5-end (seconds or M:SS, in time order: --keep cannot move a later part to the front).",
             )
         }
         Some(Ok(_)) if clip || a.cut_silence => {
@@ -1645,7 +1923,8 @@ fn run_sdr(mut a: Args) -> Envelope {
     // With --words the bleep and the captions both read that file.
     let hears = a.cut_fillers
         || (a.words.is_none()
-            && (a.bleep.is_some() || (a.captions.is_some() && a.captions_file.is_none())));
+            && ((a.bleep.is_some() && a.bleep.as_deref().and_then(bleep_times).is_none())
+                || (a.captions.is_some() && a.captions_file.is_none())));
     if hears && crate::opentts::stt_row(false).is_none() {
         return fail(
             Exit::NeedsInput,
@@ -1677,6 +1956,27 @@ fn run_sdr(mut a: Args) -> Envelope {
             Exit::Usage,
             "--fit needs --reframe",
             "Give --reframe 9:16 --fit blur.",
+        );
+    }
+    // Checked before any work: a bad name or .cube file is a usage error.
+    // `NAME@FROM-TO` (seconds or M:SS of the result, `end` for its end): the look on that part only (eval 8 Dec,
+    // sentence 55). A .cube path with an `@` in it stays whole when the part after it is not a range.
+    let (look_name, look_at) = match a.look.as_deref().and_then(|l| l.rsplit_once('@')) {
+        Some((name, at)) => match parse_keep(at) {
+            Ok(r) if r.len() == 1 => (Some(name.to_string()), Some(r[0])),
+            _ => (a.look.clone(), None),
+        },
+        None => (a.look.clone(), None),
+    };
+    let look = match crate::media::look(look_name.as_deref()) {
+        Ok(l) => l,
+        Err(e) => return fail(Exit::Usage, e, "Give --look warm, golden, cool, film or another name of brief `look`, or a .cube file in this folder."),
+    };
+    if !a.reframe_at.is_empty() && (blur || a.track) {
+        return fail(
+            Exit::Usage,
+            "a centre after --reframe @ places the crop, so it does not go with --track or --fit blur or a colour",
+            "Give one of them.",
         );
     }
     if blur && a.track {
@@ -1718,6 +2018,10 @@ fn run_sdr(mut a: Args) -> Envelope {
         Ok(d) => d,
         Err(e) => return fail(Exit::Usage, e, "Give a video FFmpeg can read."),
     };
+    // `--keep ...-end`: to the end of the video.
+    for p in keep_parts.iter_mut().flatten() {
+        p.1 = p.1.min(total);
+    }
     let stem = a
         .input
         .file_stem()
@@ -1726,6 +2030,20 @@ fn run_sdr(mut a: Args) -> Envelope {
         .to_string();
     let work = PathBuf::from(".scriptvox/edit").join(&stem);
     let _ = std::fs::create_dir_all(&work);
+    let mut sync_info = None;
+    if let (true, Some(file)) = (a.captions_sync, a.captions_file.clone()) {
+        match sync_captions(&ff, &a, &file, total, &work) {
+            Ok((synced, info)) => {
+                a.captions_file = Some(synced);
+                sync_info = Some(info);
+            }
+            Err(e) => return fail(
+                Exit::Usage,
+                e,
+                "Give an SRT file of this video's speech, with the video's sound; or drop @sync.",
+            ),
+        }
+    }
     // The one download, before the encode, so a refused address leaves no half-made video. `fetch::music` keeps the
     // file in the store: a second edit with the same address and cut sends no request.
     let mut music_info = None;
@@ -1823,7 +2141,7 @@ fn run_sdr(mut a: Args) -> Envelope {
     let mut hum = None;
     // First, so the noise is learned over the whole recording and not across a cut.
     if let Some(level) = &a.clean_voice {
-        let Some(f) = clean_filter(level) else {
+        let Some(f) = clean_filter(level, noise_floor(&ff, &a.input)) else {
             return fail(
                 Exit::Usage,
                 format!("unknown --clean-voice {level}"),
@@ -1836,7 +2154,7 @@ fn run_sdr(mut a: Args) -> Envelope {
         // Mains hum and rumble first: what is found gets its own narrow filter (`edit-hum-rumble.md`).
         hum = crate::hum::read(&ff, &a.input).map(|pcm| crate::hum::find(&pcm));
         af.extend(hum.iter().flat_map(crate::hum::Report::filters));
-        af.push(f.to_string());
+        af.push(f);
     }
     let mut kept = total;
     let mut cuts = 0;
@@ -1943,7 +2261,9 @@ fn run_sdr(mut a: Args) -> Envelope {
             if !ff.has_stream(&a.input, "audio") {
                 return fail(Exit::Usage, "the video has no sound", "Drop --bleep.");
             }
+            let times = a.bleep.as_deref().and_then(bleep_times);
             let heard = match &a.words {
+                _ if times.is_some() => vec![],
                 Some(file) => match read_words(file) {
                     Ok(w) => w,
                     Err(e) => {
@@ -1970,8 +2290,35 @@ fn run_sdr(mut a: Args) -> Envelope {
                 },
             };
             let (runs, not_heard) = bleep_hits(&heard, &wanted);
-            if runs.is_empty() {
-                return fail(
+            if let Some(t) = times {
+                if let Some(&(_, e)) = t.iter().find(|p| p.1 > total + 0.05) {
+                    return fail(
+                        Exit::Usage,
+                        format!("--bleep runs to {e:.2} s, past the end ({total:.2} s)"),
+                        "Give times inside the video.",
+                    );
+                }
+                let matches: Vec<Bleeped> = t
+                    .iter()
+                    .map(|&(start, end)| Bleeped {
+                        word: format!("{start}-{end}"),
+                        start,
+                        end,
+                    })
+                    .collect();
+                let pad = a.bleep_pad.map_or((0.0, 0.0), |p| (p, p));
+                let windows = bleep_windows(&matches, total, pad);
+                Some(Bleep {
+                    wanted,
+                    heard,
+                    matches,
+                    not_heard: vec![],
+                    windows,
+                    pad,
+                })
+            } else {
+                if runs.is_empty() {
+                    return fail(
                     Exit::GateFailed,
                     format!(
                         "none of the --bleep words was heard in {} words: {}",
@@ -1980,26 +2327,27 @@ fn run_sdr(mut a: Args) -> Envelope {
                     ),
                     "Nothing was written. `scriptvox analyze <video> --transcript` shows how the speech row spells each word: give that spelling, or the right times in a --words file.",
                 );
-            }
-            let ms = |t: f64| (t * 1000.0).round() / 1000.0;
-            let matches: Vec<Bleeped> = runs
-                .iter()
-                .map(|&(first, last, entry)| Bleeped {
-                    word: wanted[entry].0.clone(),
-                    start: ms(heard[first].start),
-                    end: ms(heard[last].end),
+                }
+                let ms = |t: f64| (t * 1000.0).round() / 1000.0;
+                let matches: Vec<Bleeped> = runs
+                    .iter()
+                    .map(|&(first, last, entry)| Bleeped {
+                        word: wanted[entry].0.clone(),
+                        start: ms(heard[first].start),
+                        end: ms(heard[last].end),
+                    })
+                    .collect();
+                let pad = a.bleep_pad.map_or(BLEEP_PAD, |p| (p, p));
+                let windows = bleep_windows(&matches, total, pad);
+                Some(Bleep {
+                    wanted,
+                    heard,
+                    matches,
+                    not_heard,
+                    windows,
+                    pad,
                 })
-                .collect();
-            let pad = a.bleep_pad.map_or(BLEEP_PAD, |p| (p, p));
-            let windows = bleep_windows(&matches, total, pad);
-            Some(Bleep {
-                wanted,
-                heard,
-                matches,
-                not_heard,
-                windows,
-                pad,
-            })
+            }
         }
     };
     let mut zooms = match parse_zooms(&a.zoom, total) {
@@ -2310,6 +2658,10 @@ fn run_sdr(mut a: Args) -> Envelope {
             format!("scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x{c},setsar=1")
         } else if blur {
             crate::media::fit_blur(w, h, 0)
+        } else if !a.reframe_at.is_empty() {
+            let ts: Vec<f64> = a.reframe_at.iter().map(|p| p.0).collect();
+            let cx: Vec<f64> = a.reframe_at.iter().map(|p| p.1).collect();
+            crate::track::crop_filter(w, h, &ts, &cx, &vec![0.5; ts.len()])
         } else if a.track {
             match crate::track::track(&ff, &a.input, total, a.subject.as_deref()) {
                 Ok(tr) => {
@@ -2355,6 +2707,22 @@ fn run_sdr(mut a: Args) -> Envelope {
     let mut speed_steps = Vec::new();
     let mut speed_info = None;
     let mut uncut = false;
+    // `--speed reverse` (eval 8 Dec, sentence 67): the picture and the sound backwards. FFmpeg holds every frame in
+    // memory for it, so the result is at most REVERSE_MAX_S.
+    if a.speed_ranges.as_deref() == Some("reverse") {
+        if kept > REVERSE_MAX_S {
+            return fail(
+                Exit::Usage,
+                format!("--speed reverse keeps every frame in memory: {kept:.1} s is over {REVERSE_MAX_S:.0} s"),
+                "Cut the part first (--from/--to or --keep), then reverse it.",
+            );
+        }
+        vf.push("reverse".into());
+        af.push("areverse".into());
+        speed_info = Some(json!({"reverse": true}));
+        a.speed_ranges = None;
+        a.speed = None;
+    }
     if let Some(spec) = a.speed_ranges.as_deref() {
         let ranges = match crate::edit_speed::parse(spec, kept) {
             Ok(r) => r,
@@ -2448,6 +2816,10 @@ fn run_sdr(mut a: Args) -> Envelope {
         if !af.is_empty() {
             sound.extend(["-af".into(), af.join(",")]);
         }
+        // A hook on the last seconds, now that the result's length is known.
+        if let Some((f, _)) = a.hook_at.filter(|(f, _)| *f < 0.0) {
+            a.hook_at = Some(((kept + f).max(0.0), kept));
+        }
         match write_captions(
             &ff,
             sound,
@@ -2482,6 +2854,25 @@ fn run_sdr(mut a: Args) -> Envelope {
             .unwrap_or_default();
         zooms = emphasis_zooms(&at);
     }
+    if let Some(d) = a.fade {
+        if !(0.2..=3.0).contains(&d) || 2.0 * d > kept {
+            return fail(
+                Exit::Usage,
+                format!("--fade {d} is 0.2 to 3 s, and both fades fit in the result ({kept:.2} s)"),
+                "Give --fade 0.5, or a shorter fade for a short video.",
+            );
+        }
+    }
+    // Before the zoom and the bar, so the bar keeps its own colour. On a part: a graded copy over the picture there.
+    match (look, look_at) {
+        (Some(f), Some((from, to))) => {
+            let to = to.min(kept);
+            vf.push(format!(
+                "split[lk0][lk1];[lk1]{f}[lk2];[lk0][lk2]overlay=enable='between(t,{from:.3},{to:.3})'"
+            ));
+        }
+        (l, _) => vf.extend(l),
+    }
     if !zooms.is_empty() {
         let Some((fw, fh)) = size else {
             return fail(
@@ -2493,18 +2884,47 @@ fn run_sdr(mut a: Args) -> Envelope {
         // Before the captions and the logo, so a push never moves or hides them.
         vf.push(zoom_filter(&zooms, (fw as u32, fh as u32), fps));
     }
+    // After the cuts, the speed and the zoom, so `t` is the time of the result (eval 8 Dec, sentence 37). A colour
+    // source inside the chain, so the three picture paths below take it with no other input; as `make` draws it.
+    if a.progress {
+        let Some((w, h)) = size else {
+            return fail(
+                Exit::Usage,
+                "cannot read the size of this video",
+                "Drop --progress.",
+            );
+        };
+        let bh = (h as u32 / 120).max(4) / 2 * 2;
+        let c = crate::make::wave_colour(a.accent.as_deref());
+        vf.push(format!(
+            "null[pm];color=c=0x{c}:s={w}x{bh}[pc];[pm][pc]overlay=x='-w+w*t/{kept:.3}':y=H-h:shortest=1"
+        ));
+    }
+    // Last of the picture chain, so the bar and the look fade too; the logo and b-roll sit over it.
+    if let Some(d) = a.fade {
+        let out = kept - d;
+        vf.push(format!(
+            "fade=t=in:d={d:.3},fade=t=out:st={out:.3}:d={d:.3}"
+        ));
+        af.push(format!(
+            "afade=t=in:d={d:.3},afade=t=out:st={out:.3}:d={d:.3}"
+        ));
+    }
     // Music alone does not touch the picture.
     // Only a codec an MP4 can hold: VP8 or ProRes would stop the copy.
-    let picture_copied =
-        (a.music.is_some() || !sfx.is_empty() || a.clean_voice.is_some() || bleep.is_some())
-            && brolls.is_empty()
-            && !clip
-            && vf.is_empty()
-            && cap.is_none()
-            && a.logo.is_none()
-            && ff
-                .video_codec(&a.input)
-                .is_some_and(|c| matches!(c.as_str(), "h264" | "hevc" | "av1" | "mpeg4"));
+    let picture_copied = (a.music.is_some()
+        || !sfx.is_empty()
+        || a.clean_voice.is_some()
+        || bleep.is_some()
+        || a.loudness)
+        && brolls.is_empty()
+        && !clip
+        && vf.is_empty()
+        && cap.is_none()
+        && a.logo.is_none()
+        && ff
+            .video_codec(&a.input)
+            .is_some_and(|c| matches!(c.as_str(), "h264" | "hevc" | "av1" | "mpeg4"));
     match (&a.logo, size) {
         (Some(l), Some((w, h))) => {
             // The logo needs a second input, so the picture goes through a graph (same overlay as `make`).
@@ -2516,8 +2936,8 @@ fn run_sdr(mut a: Args) -> Envelope {
             };
             let logo = crate::brief::Logo {
                 file: l.clone(),
-                corner: None,
-                width: None,
+                corner: a.logo_corner.clone(),
+                width: a.logo_width,
                 opacity: None,
             };
             args.extend(["-i".into(), abs(l)]);
@@ -2603,8 +3023,15 @@ fn run_sdr(mut a: Args) -> Envelope {
             );
         }
     }
+    let mut replaced = None;
     if let Some(m) = &music {
-        if let Err(e) = add_music(&ff, &out, &work, m, music_level) {
+        let done = match m {
+            crate::audio::Music::File(p) if replace => {
+                replace_sound(&ff, &out, &work, p).map(|l| replaced = Some(l))
+            }
+            _ => add_music(&ff, &out, &work, m, music_level),
+        };
+        if let Err(e) = done {
             return fail(Exit::Error, e, "Check the music file plays.");
         }
     }
@@ -2714,6 +3141,15 @@ fn run_sdr(mut a: Args) -> Envelope {
             }
         }
     }
+    if crate::caption_style::highlight_lost(a.caption_style.colour.as_deref(), a.accent.as_deref())
+    {
+        env.findings.push(json!({
+            "gate": "caption_colour",
+            "status": "warn",
+            "detail": "the caption words are near the colour of the spoken-word highlight, so the highlight cannot be seen",
+            "fix": "Give --accent another colour (for example #FFFFFF with yellow words), or another --caption-colour.",
+        }));
+    }
     // The output must be as long as the edit says, whatever the reason it is not.
     let got = ff.duration(&out).unwrap_or(kept);
     if (got - kept).abs() > 0.5 {
@@ -2785,6 +3221,33 @@ fn run_sdr(mut a: Args) -> Envelope {
     if let Some(v) = sfx_info {
         env = env.with("sfx", v);
     }
+    if let Some(mut v) = sync_info {
+        let copy = out.with_extension("synced.srt");
+        if let Some(f) = &a.captions_file {
+            if std::fs::copy(f, &copy).is_ok() {
+                env.artifacts.insert(
+                    "synced_srt".into(),
+                    json!(std::path::absolute(&copy).unwrap_or(copy)),
+                );
+            }
+        }
+        let after = v["on_speech_after"].as_f64().unwrap_or(0.0);
+        if after < 0.5 {
+            env.findings.push(json!({"gate": "captions_sync", "status": "warn",
+                "detail": format!("after the fit only {:.0} percent of the caption time is on speech", after * 100.0),
+                "fix": "Check the file belongs to this video and language; a noisy sound needs --noise-db higher (for example -25)."}));
+        }
+        v["note"] = json!("A fit moves each cue by the shift shown (one shift, or a jump at a cut-out break) and may scale all times for another frame rate. Watch the result.");
+        env = env.with("captions_sync", v);
+    }
+    if let Some(len) = replaced {
+        env = env.with("music", json!({"replaced": true, "file_s": (len * 100.0).round() / 100.0, "video_s": (kept * 100.0).round() / 100.0}));
+        if (len - kept).abs() > 0.5 {
+            env.findings.push(json!({"gate": "voice_length", "status": "warn",
+                "detail": format!("the sound file is {len:.2} s and the video {kept:.2} s: {}", if len > kept { "its end was cut" } else { "silence follows it" }),
+                "fix": "Fit them: --speed or --hold on the video, or a sound file of the video's length."}));
+        }
+    }
     // A library track: its source beside the video and in the answer. Nothing is drawn on the picture.
     if let Some((t, _)) = &library {
         let credits = out.with_extension("credits.txt");
@@ -2834,8 +3297,16 @@ fn run_sdr(mut a: Args) -> Envelope {
         env = env.with("speed", v);
     }
     if let Some(level) = &a.clean_voice {
-        let mut v = json!({"level": level, "noise_floor_db_before": noise_floor(&ff, &a.input),
-                "noise_floor_db_after": noise_floor(&ff, &out)});
+        let (before, after) = (levels(&ff, &a.input), levels(&ff, &out));
+        // RMS level minus the floor: higher is cleaner, and the -14 LUFS step does not move it.
+        let gap = |l: Option<(f64, f64)>| {
+            l.map(|(f, r)| ((r - f) * 10.0).round() / 10.0)
+                .filter(|g| g.is_finite())
+        };
+        let mut v = json!({"level": level, "noise_floor_db_before": before.map(|l| l.0),
+                "noise_floor_db_after": after.map(|l| l.0),
+                "noise_gap_db_before": gap(before), "noise_gap_db_after": gap(after),
+                "note": "Compare noise_gap_db (the level over the noise floor, higher is cleaner): the floor alone moves with the -14 LUFS step."});
         if let Some(h) = &hum {
             let after = crate::hum::read(&ff, &out);
             (v["hum"], v["rumble"]) = h.result(after.as_deref());
@@ -2853,7 +3324,11 @@ fn run_sdr(mut a: Args) -> Envelope {
             "bleep",
             json!({"with": a.bleep_with.as_deref().unwrap_or("tone"), "pad_s": b.pad, "fade_s": BLEEP_FADE, "replaced": b.windows,
                 "heard": b.heard.len(), "matches": b.matches, "not_heard": b.not_heard,
-                "note": "Only what speech to text heard and matched is hidden, in the sound and in new captions. Text already burned in the picture stays. Listen to the result before a release."}),
+                "note": if a.bleep.as_deref().and_then(bleep_times).is_some() {
+                    "The given times are replaced in the sound; the picture is not touched. Listen to the result before a release."
+                } else {
+                    "Only what speech to text heard and matched is hidden, in the sound and in new captions. Text already burned in the picture stays. Listen to the result before a release."
+                }}),
         );
     }
     if let Some(v) = word_info {
@@ -3048,6 +3523,98 @@ fn add_music(
     std::fs::rename(&tmp, out).map_err(|e| e.to_string())
 }
 
+/// `@sync` on --captions-file: the file's cues fitted to the speech of the input (silences by FFmpeg, the fit by
+/// `subsync::fit`), written to the work folder. The synced file and what moved.
+fn sync_captions(
+    ff: &Ffmpeg,
+    a: &Args,
+    file: &Path,
+    total: f64,
+    work: &Path,
+) -> Result<(PathBuf, serde_json::Value), String> {
+    if !file
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("srt"))
+    {
+        return Err(format!("{}: @sync fits an SRT file", file.display()));
+    }
+    if !ff.has_stream(&a.input, "audio") {
+        return Err("@sync needs the video's sound, and it has none".into());
+    }
+    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let text = decode_srt(&bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+    let cues = crate::subsync::cues(&text);
+    let log = ff
+        .command()
+        .args(["-hide_banner", "-nostdin"])
+        .args(crate::media_gate::input(&a.input).unwrap_or_default())
+        .args([
+            "-vn",
+            "-af",
+            &format!("silencedetect=n={}dB:d=0.3", a.noise_db),
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
+        .map_err(|e| e.to_string())?;
+    let speech = crate::subsync::speech(&parse_silences(&log, total), total);
+    let reach = (total / 2.0).clamp(5.0, 60.0);
+    let fit = crate::subsync::fit(&cues, &speech, total, reach)
+        .ok_or_else(|| format!("{} has no cues to fit", file.display()))?;
+    let out = std::path::absolute(work.join("synced.srt")).unwrap_or(work.join("synced.srt"));
+    std::fs::write(&out, crate::subsync::retime(&text, &fit)).map_err(|e| e.to_string())?;
+    let r = |v: f64| (v * 1000.0).round() / 1000.0;
+    Ok((
+        out,
+        serde_json::json!({"cues": cues.len(), "scale": r(fit.scale), "shifts_s": fit.jumps().iter().map(|&s| r(s)).collect::<Vec<_>>(),
+            "on_speech_before": r(fit.on_speech_before), "on_speech_after": r(fit.on_speech_after), "reach_s": r(reach)}),
+    ))
+}
+
+/// `--music-level replace`: `file` becomes the whole sound of `out`, from its start, cut or padded with silence to
+/// the picture's length (no loop, no fade, no duck); the -14 LUFS step follows. The file's length in seconds.
+fn replace_sound(ff: &Ffmpeg, out: &Path, work: &Path, file: &Path) -> Result<f64, String> {
+    let abs = |p: &Path| {
+        std::path::absolute(p)
+            .unwrap_or(p.to_path_buf())
+            .display()
+            .to_string()
+    };
+    let secs = ff.duration(out)?;
+    let len = ff.duration(file)?;
+    let tmp = out.with_extension("voice.mp4");
+    let args: Vec<String> = [
+        "-i",
+        &abs(out),
+        "-i",
+        &abs(file),
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-c:v",
+        "copy",
+        "-af",
+        "aresample=48000,apad",
+        "-t",
+        &format!("{secs:.3}"),
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movflags",
+        "+faststart",
+        &abs(&tmp),
+    ]
+    .map(String::from)
+    .to_vec();
+    ff.run(work, &args, None)?;
+    std::fs::rename(&tmp, out).map_err(|e| e.to_string())?;
+    Ok(len)
+}
+
 /// Speech to text (a speech to text row) on the sound that `input` (FFmpeg input and sound filter arguments)
 /// gives, then the same captions as `make` in `work/captions.ass` for a `(w, h)` picture.
 fn write_captions(
@@ -3163,18 +3730,35 @@ fn write_captions(
     }
     let (family, font, size, pages, mut st) =
         crate::make::caption_pages(&words, &lang, (w, h), style, a.caption_style.scale());
-    let sentences = {
-        let texts: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
-        crate::captions::sentences(&texts).len()
-    };
+    // As `make` places brief `caption_at`.
+    match a.caption_at.as_deref() {
+        Some("middle") => st.margin_v = h * 38 / 100,
+        Some("top") => {
+            st.alignment = 8;
+            st.margin_v = h * 12 / 100;
+        }
+        _ => {}
+    }
+    let texts: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+    let split = crate::captions::sentences(&texts);
+    let sentences = split.len();
     if !second.is_empty() && sentences != second.len() {
+        // The sentences as the captions split them (only at . ! ?, not at pauses as `analyze` does): one line each.
+        let list: Vec<String> = split
+            .iter()
+            .take(60)
+            .enumerate()
+            .map(|(i, r)| format!("{}. {}", i + 1, texts[r.clone()].join(" ")))
+            .collect();
         return Err((
             Exit::Usage,
             format!(
-                "--captions-second has {} lines, the captions have {sentences} sentences",
-                second.len()
+                "--captions-second has {} lines, the captions have {sentences} sentences: {}{}",
+                second.len(),
+                list.join(" | "),
+                if sentences > 60 { " | ..." } else { "" }
             ),
-            "Give one line per sentence, in order. With --text the sentences are yours; else they are what speech to text heard.",
+            "Give one line per sentence above, in order. The captions end a sentence only at . ! ? (`analyze` also splits at pauses and speakers).",
         ));
     }
     // The second line under the main captions, which move up (as `make` does with brief `captions_second`).
@@ -3206,7 +3790,14 @@ fn write_captions(
         ass = crate::captions::with_second(&ass, &cues, fam2, *size2, base_margin);
     }
     if let Some(hook) = a.hook.as_deref().filter(|h| !h.trim().is_empty()) {
-        ass = crate::make::hook_ass(&ass, hook, family, font, size, w);
+        match hook_list(hook) {
+            Some(list) => {
+                for (text, at) in &list {
+                    ass = crate::make::hook_ass(&ass, text, (family, font), size, w, Some(*at));
+                }
+            }
+            None => ass = crate::make::hook_ass(&ass, hook, (family, font), size, w, a.hook_at),
+        }
     }
     if let Some(label) = a.label.as_deref().filter(|l| !l.trim().is_empty()) {
         ass = crate::captions::with_label(&ass, label.trim(), family, (size * 3 / 5).max(14));
@@ -3243,6 +3834,8 @@ fn write_captions(
     if let Some(c) = accent.and_then(crate::captions::ass_colour) {
         ass = ass.replace(crate::captions::ACCENT, &c);
     }
+    // After the accent, so a text colour equal to the default accent stays.
+    ass = crate::caption_style::text_colour(&ass, a.caption_style.colour.as_deref());
     let _ = std::fs::write(
         work.join("captions.srt"),
         crate::captions::to_srt(&pages, &words),
@@ -3489,6 +4082,60 @@ pub fn filler_keep(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_hook_takes_its_time_after_an_at() {
+        assert_eq!(hook_place("Stop"), ("Stop".into(), None));
+        assert_eq!(
+            hook_place("Sale ends Friday@0:05-0:08"),
+            ("Sale ends Friday".into(), Some((5.0, 8.0)))
+        );
+        // Not a time: the text stays whole.
+        assert_eq!(hook_place("mail me@home"), ("mail me@home".into(), None));
+        assert_eq!(hook_place("x@5-5.2").1, None);
+        // The last seconds: a negative start, set from the length later.
+        assert_eq!(
+            hook_place("my-site.com@-3"),
+            ("my-site.com".into(), Some((-3.0, 0.0)))
+        );
+        assert_eq!(hook_place("x@-0.2").1, None);
+    }
+
+    #[test]
+    fn a_reframe_takes_the_agents_own_centres_after_an_at() {
+        let r = |v: &str| reframe_place(v);
+        assert_eq!(r("9:16").unwrap(), ("9:16".into(), vec![]));
+        assert_eq!(r("9:16@0.3").unwrap(), ("9:16".into(), vec![(0.0, 0.3)]));
+        assert_eq!(
+            r("9:16@0=0.3, 1:05=0.6").unwrap(),
+            ("9:16".into(), vec![(0.0, 0.3), (65.0, 0.6)])
+        );
+        for bad in [
+            "9:16@1.3",
+            "9:16@5=0.3,2=0.4",
+            "9:16@0.3,0.4",
+            "9:16@x",
+            "9:16@",
+        ] {
+            assert!(r(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_logo_takes_its_top_corner_and_width_after_an_at() {
+        let p = |v: &str| logo_place(Path::new(v));
+        assert_eq!(p("logo.png").unwrap(), ("logo.png".into(), None, None));
+        assert_eq!(
+            p("logo.png@Left").unwrap(),
+            ("logo.png".into(), Some("left".into()), None)
+        );
+        assert_eq!(
+            p("a/logo.png@right,0.1").unwrap(),
+            ("a/logo.png".into(), Some("right".into()), Some(0.1))
+        );
+        assert!(p("logo.png@bottom").unwrap_err().contains("left or right"));
+        assert!(p("logo.png@left,0.5").unwrap_err().contains("0.05 to 0.4"));
+    }
+
+    #[test]
     fn a_subject_bigger_than_the_crop_is_named() {
         let w = too_big_for_crop((0.5, 0.4), 0.31, 1.0).unwrap();
         assert!(w.contains("50 percent") && w.contains("31 percent"), "{w}");
@@ -3499,6 +4146,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_hook_list_needs_a_time_on_each() {
+        let l = hook_list("3@0-1; 2@1-2; 1@2-3").unwrap();
+        assert_eq!(l[2], ("1".to_string(), (2.0, 3.0)));
+        // One entry, an entry with no time, or a ';' in plain text: a single hook as before.
+        assert!(hook_list("Sale@0-2").is_none());
+        assert!(hook_list("3@0-1; Go").is_none());
+        assert!(hook_list("Wait; then look").is_none());
+    }
+
+    #[test]
+    fn a_bleep_of_times_mutes_those_parts() {
+        assert_eq!(
+            bleep_times("1:20-1:25, 2:00-2:01.5"),
+            Some(vec![(80.0, 85.0), (120.0, 121.5)])
+        );
+        // Words, or a mix, are words.
+        assert_eq!(bleep_times("damn"), None);
+        assert_eq!(bleep_times("1:20-1:25, damn"), None);
+        assert_eq!(bleep_times("5-3"), None);
+    }
 
     #[test]
     fn bleep_entries_match_whole_words_in_a_row_in_both_scripts() {
@@ -3935,9 +4604,18 @@ mod tests {
     #[test]
     fn clean_voice_has_three_levels() {
         for l in ["light", "medium", "strong"] {
-            assert!(clean_filter(l).is_some_and(|f| f.starts_with("afftdn")));
+            assert!(clean_filter(l, None).is_some_and(|f| f.starts_with("afftdn")));
         }
-        assert_eq!(clean_filter("max"), None);
+        assert_eq!(clean_filter("max", None), None);
+        // From the measured floor, held inside afftdn's range.
+        assert_eq!(
+            clean_filter("strong", Some(-41.13)).unwrap(),
+            "afftdn=nr=24:nf=-41.1:tn=1"
+        );
+        assert_eq!(
+            clean_filter("light", Some(-95.0)).unwrap(),
+            "afftdn=nr=8:nf=-80.0:tn=1"
+        );
     }
 
     #[test]
@@ -3951,6 +4629,11 @@ mod tests {
         assert!(parse_keep("ten-20").is_err());
         assert!(parse_keep("nan-5").is_err() && parse_keep("nan-nan").is_err());
         assert!(parse_keep("").is_err());
+        assert_eq!(
+            parse_keep("0-2:10, 2:11.5-end").unwrap(),
+            vec![(0.0, 130.0), (131.5, f64::INFINITY)]
+        );
+        assert!(parse_keep("end-5").is_err() && parse_keep("5-end,6-8").is_err());
     }
 
     #[test]
