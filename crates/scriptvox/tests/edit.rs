@@ -2283,3 +2283,93 @@ fn captions_file_at_sync_fits_a_late_file() {
     let fixed = std::fs::read_to_string(d.path().join("b.synced.srt")).unwrap();
     assert!(fixed.contains("00:00:01,000 --> 00:00:02,500"), "{fixed}");
 }
+
+// Licence backlog row 9: `--keep ...@copy` copies between keyframes and checks the join; an open-GOP source falls back.
+#[test]
+fn keep_at_copy_copies_and_falls_back() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    for (name, params) in [
+        ("closed.mp4", "keyint=30:bframes=2"),
+        ("open.mp4", "keyint=30:bframes=3:open-gop=1"),
+    ] {
+        let st = std::process::Command::new(&ff)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=320x240:r=30:d=8",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=d=8",
+            ])
+            .args([
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-x264-params",
+                params,
+                "-c:a",
+                "aac",
+                "-shortest",
+            ])
+            .arg(d.path().join(name))
+            .status()
+            .unwrap();
+        assert!(st.success());
+    }
+    let run = |name: &str| -> Value {
+        let o = common::bin()
+            .current_dir(d.path())
+            .env("SCRIPTVOX_FFMPEG", &ff)
+            .args([
+                "edit",
+                name,
+                "--keep",
+                "1.3-6.5@copy",
+                "--out",
+                &format!("cut-{name}"),
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(o.status.code(), Some(0), "{v}");
+        v
+    };
+    let v = run("closed.mp4");
+    let s = &v["smart_cut"];
+    assert_eq!(s["used"], true, "{v}");
+    assert_eq!(s["frames"], 156, "{v}");
+    assert!(s["copied_s"].as_f64().unwrap() >= 3.9, "{v}");
+    assert!(
+        (v["metrics"]["seconds_after"].as_f64().unwrap() - 5.2).abs() < 0.1,
+        "{v}"
+    );
+    let v = run("open.mp4");
+    assert_eq!(v["smart_cut"]["used"], false, "{v}");
+    assert!(
+        (v["metrics"]["seconds_after"].as_f64().unwrap() - 5.2).abs() < 0.1,
+        "{v}"
+    );
+    // With another option it is refused.
+    let o = common::bin()
+        .current_dir(d.path())
+        .env("SCRIPTVOX_FFMPEG", &ff)
+        .args([
+            "edit",
+            "closed.mp4",
+            "--keep",
+            "1-5@copy",
+            "--fade",
+            "in",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+}

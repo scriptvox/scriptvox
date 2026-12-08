@@ -897,7 +897,8 @@ pub enum Cmd {
         subject: Option<String>,
         /// Keep only these parts, in time order (a later part cannot come first): "12.3-30.5,41-58.2" (seconds). Cut a talk by its transcript:
         /// pick sentences from `analyze --transcript`. Times may be M:SS, and `end` is the end: "0-2:10, 2:11.5-end" cuts
-        /// one part out. Not with --from/--to or --cut-silence.
+        /// one part out. Not with --from/--to or --cut-silence. "...@copy" alone: encode only near each cut and copy the rest
+        /// (fast, no quality loss), checked frame by frame, or the normal encode with the reason.
         #[arg(long)]
         keep: Option<String>,
         /// Cut by words: copy the `transcript.file` of `analyze --transcript`, delete words from its `words` list, and

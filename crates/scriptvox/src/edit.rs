@@ -1351,6 +1351,77 @@ pub fn run(mut a: Args) -> Envelope {
         a.captions_file = Some(p);
         a.captions_sync = true;
     }
+    // `--keep "0:10-0:25@copy"`: the source's own packets between keyframes (`smartcut.rs`, licence backlog row 9).
+    let mut smart_note = None;
+    if let Some(k) = a
+        .keep
+        .as_deref()
+        .and_then(|k| k.strip_suffix("@copy"))
+        .map(str::to_string)
+    {
+        a.keep = None;
+        let alone = !crate::edit_matte::other_options(&a) && !a.small.any();
+        a.keep = Some(k.clone());
+        if !alone {
+            return fail(
+                Exit::Usage,
+                "--keep ...@copy cuts only: it does not mix with another edit option",
+                "Cut with @copy first, then run `scriptvox edit <result>` with the other options; or drop @copy for one encode.",
+            );
+        }
+        let ranges = match parse_keep(&k) {
+            Ok(r) => r,
+            Err(e) => {
+                return fail(
+                    Exit::Usage,
+                    e,
+                    "Give --keep like 0:10-0:25@copy or 12-30,41-58@copy.",
+                )
+            }
+        };
+        if !a.input.is_file() {
+            return fail(
+                Exit::Usage,
+                format!("{} does not exist", a.input.display()),
+                "Give a video file.",
+            );
+        }
+        let ff = match Ffmpeg::locate(a.use_system, true) {
+            Ok(f) => f,
+            Err(e) => return crate::engine_ffmpeg::locate_failure("edit", e),
+        };
+        let stem = a
+            .input
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("video")
+            .to_string();
+        let out = a
+            .out
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("scriptvox-out").join(format!("{stem}-edit.mp4")));
+        if let Some(p) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let _ = std::fs::create_dir_all(p);
+        }
+        let before = ff.duration(&a.input).unwrap_or(0.0);
+        let work = PathBuf::from(".scriptvox/edit")
+            .join(&stem)
+            .join("smartcut");
+        match crate::smartcut::run(&ff, &a.input, &ranges, &out, &work) {
+            Ok(info) => {
+                let want: f64 = ranges.iter().map(|(x, y)| y.min(before) - x).sum();
+                let mut m = serde_json::Map::new();
+                m.insert("smart_cut".into(), info);
+                return crate::edit_small::result(&ff, &out, before, want, m);
+            }
+            Err(reason) => {
+                let _ = std::fs::remove_file(&out);
+                smart_note = Some(
+                    json!({"used": false, "reason": reason, "note": "encoded the normal way instead"}),
+                );
+            }
+        }
+    }
     // A list stays whole here and is placed entry by entry where the captions are drawn.
     if let Some(h) = a.hook.take() {
         (a.hook, a.hook_at) = match hook_list(&h) {
@@ -1551,6 +1622,9 @@ pub fn run(mut a: Args) -> Envelope {
         }
     };
     let mut env = run_sdr(a);
+    if let Some(n) = smart_note {
+        env = env.with("smart_cut", n);
+    }
     if let Some(c) = cost {
         env.metrics.insert("cost_usd".into(), json!(c));
     }

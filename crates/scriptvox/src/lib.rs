@@ -117,6 +117,7 @@ mod serve_chat;
 pub mod shots;
 pub mod size;
 pub mod skill;
+pub mod smartcut;
 pub mod song;
 pub mod sources_card;
 pub mod speech_arabic;
