@@ -29,6 +29,8 @@ pub struct Fit {
     pub shifts: Vec<f64>,
     pub on_speech_before: f64,
     pub on_speech_after: f64,
+    /// Share of the video that is speech: near 0 or near 1 means the sound gives little to fit on.
+    pub speech_share: f64,
 }
 
 impl Fit {
@@ -130,11 +132,25 @@ pub fn fit(cues: &[(f64, f64)], speech: &[(f64, f64)], total: f64, reach: f64) -
                     shifts: picks,
                     on_speech_before: before,
                     on_speech_after: on / length,
+                    speech_share: 0.0,
                 },
             ));
         }
     }
-    best.map(|(_, f)| f)
+    let share = speech
+        .iter()
+        .map(|(a, b)| (b.min(total) - a.max(0.0)).max(0.0))
+        .sum::<f64>()
+        / total;
+    let (_, mut f) = best?;
+    f.speech_share = share;
+    // A move must buy a clear gain over leaving the file as it is: 0.5 s of overlap, or 2 percent of the cue time.
+    if (f.on_speech_after - before) * length < (0.5f64).max(0.02 * length) {
+        f.scale = 1.0;
+        f.shifts = vec![0.0; cues.len()];
+        f.on_speech_after = before;
+    }
+    Some(f)
 }
 
 /// For one scale: the shift of each cue that gives the most overlap, less SPLIT_COST per change of shift. Returns
@@ -151,10 +167,7 @@ fn path(cues: &[(f64, f64)], mask: &Mask, shifts: &[f64], scale: f64) -> (f64, V
     let mut jumped = vec![vec![false; k]; cues.len()];
     let mut from = vec![0usize; cues.len()];
     for c in 1..cues.len() {
-        let (top, top_j) =
-            row.iter()
-                .enumerate()
-                .fold((f64::MIN, 0), |m, (j, &v)| if v > m.0 { (v, j) } else { m });
+        let (top, top_j) = best_of(&row, shifts);
         from[c] = top_j;
         let mut next = vec![0.0; k];
         for j in 0..k {
@@ -165,10 +178,7 @@ fn path(cues: &[(f64, f64)], mask: &Mask, shifts: &[f64], scale: f64) -> (f64, V
         row = next;
     }
     // The end: the best shift of the last cue, then back.
-    let (score, mut j) =
-        row.iter()
-            .enumerate()
-            .fold((f64::MIN, 0), |m, (j, &v)| if v > m.0 { (v, j) } else { m });
+    let (score, mut j) = best_of(&row, shifts);
     let mut picks = vec![0.0; cues.len()];
     for c in (0..cues.len()).rev() {
         picks[c] = shifts[j];
@@ -177,6 +187,18 @@ fn path(cues: &[(f64, f64)], mask: &Mask, shifts: &[f64], scale: f64) -> (f64, V
         }
     }
     (score, picks)
+}
+
+/// The highest value; on a tie the smallest shift, so a flat score (speech everywhere, or nowhere) moves nothing.
+fn best_of(row: &[f64], shifts: &[f64]) -> (f64, usize) {
+    let mut out = (f64::MIN, 0);
+    for (j, &v) in row.iter().enumerate() {
+        if v > out.0 + 1e-9 || ((v - out.0).abs() <= 1e-9 && shifts[j].abs() < shifts[out.1].abs())
+        {
+            out = (v, j);
+        }
+    }
+    out
 }
 
 /// The SRT text with each cue's times moved by `fit`, in cue order; everything else as it was.
@@ -302,6 +324,7 @@ mod tests {
             shifts: vec![0.5, -1.0],
             on_speech_before: 0.0,
             on_speech_after: 0.0,
+            speech_share: 0.0,
         };
         let out = retime(srt, &f);
         assert!(
@@ -313,6 +336,28 @@ mod tests {
             "{out}"
         );
         assert_eq!(cues(&out).len(), 2);
+    }
+
+    #[test]
+    fn speech_everywhere_moves_nothing() {
+        // A music bed: the whole video counts as speech, every shift ties, so the file stays as it is.
+        let cues = vec![(4.0, 6.0), (9.0, 12.0), (20.0, 23.0)];
+        let f = fit(&cues, &[(0.0, 60.0)], 60.0, 10.0).unwrap();
+        assert!(
+            f.shifts.iter().all(|s| *s == 0.0) && f.scale == 1.0,
+            "{f:?}"
+        );
+        assert!(f.speech_share > 0.99);
+    }
+
+    #[test]
+    fn no_speech_moves_nothing() {
+        let cues = vec![(4.0, 6.0), (9.0, 12.0)];
+        let f = fit(&cues, &[], 60.0, 10.0).unwrap();
+        assert!(
+            f.shifts.iter().all(|s| *s == 0.0) && f.scale == 1.0 && f.speech_share == 0.0,
+            "{f:?}"
+        );
     }
 
     #[test]

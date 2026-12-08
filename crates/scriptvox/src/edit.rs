@@ -3232,7 +3232,12 @@ fn run_sdr(mut a: Args) -> Envelope {
             }
         }
         let after = v["on_speech_after"].as_f64().unwrap_or(0.0);
-        if after < 0.5 {
+        let share = v["speech_share"].as_f64().unwrap_or(0.5);
+        if !(0.05..=0.9).contains(&share) {
+            env.findings.push(json!({"gate": "captions_sync", "status": "warn",
+                "detail": format!("the sound is {:.0} percent speech by the silence test, so the fit has little to go on", share * 100.0),
+                "fix": "Music or noise under the voice: give --noise-db higher (for example -25); a silent or speech-free video cannot be fitted."}));
+        } else if after < 0.5 {
             env.findings.push(json!({"gate": "captions_sync", "status": "warn",
                 "detail": format!("after the fit only {:.0} percent of the caption time is on speech", after * 100.0),
                 "fix": "Check the file belongs to this video and language; a noisy sound needs --noise-db higher (for example -25)."}));
@@ -3569,7 +3574,8 @@ fn sync_captions(
     Ok((
         out,
         serde_json::json!({"cues": cues.len(), "scale": r(fit.scale), "shifts_s": fit.jumps().iter().map(|&s| r(s)).collect::<Vec<_>>(),
-            "on_speech_before": r(fit.on_speech_before), "on_speech_after": r(fit.on_speech_after), "reach_s": r(reach)}),
+            "on_speech_before": r(fit.on_speech_before), "on_speech_after": r(fit.on_speech_after), "reach_s": r(reach),
+            "speech_share": r(fit.speech_share), "moved": fit.scale != 1.0 || fit.shifts.iter().any(|s| *s != 0.0)}),
     ))
 }
 
