@@ -1340,6 +1340,10 @@ fn hook_list(v: &str) -> Option<Vec<(String, (f64, f64))>> {
 const REVERSE_MAX_S: f64 = 60.0;
 
 pub fn run(mut a: Args) -> Envelope {
+    // `--captions punch`: a caption look (`caption_look.rs`).
+    if let Some(c) = a.captions.as_mut() {
+        crate::caption_look::apply(c, &mut a.caption_style, Some(&mut a.accent));
+    }
     // `--captions-file late.srt@sync`: fit the file to the speech first (`subsync.rs`, licence backlog row 22).
     if let Some(p) = a
         .captions_file
@@ -1990,7 +1994,10 @@ fn run_sdr(mut a: Args) -> Envelope {
         return fail(
             Exit::Usage,
             format!("unknown caption style {c}"),
-            "Use --captions karaoke, pop or reveal.",
+            &format!(
+                "Use --captions karaoke, pop or reveal, or a look: {}.",
+                crate::caption_look::names()
+            ),
         );
     }
     if let Some(c) = &a.accent {

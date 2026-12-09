@@ -463,6 +463,35 @@ fn only_scene_cuts_one_scene_from_the_cache_with_no_new_run() {
     let v = json(&out);
     assert_eq!(out.status.code(), Some(0), "{v}");
     assert_eq!(v["patched"][0], "caption_size", "{v}");
+    // A look in a patch (row 12): it brings every one of its values, so it replaces an earlier look's.
+    let out = e
+        .cmd("ok")
+        .args([
+            "resume",
+            &run,
+            "--patch",
+            r#"{"captions": "punch"}"#,
+            "--plan",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let v = json(&out);
+    assert_eq!(out.status.code(), Some(0), "{v}");
+    for k in [
+        "captions",
+        "caption_size",
+        "caption_outline",
+        "caption_box",
+        "caption_colour",
+        "accent",
+        "caption_case",
+    ] {
+        assert!(
+            v["patched"].as_array().unwrap().iter().any(|p| p == k),
+            "{k}: {v}"
+        );
+    }
     std::fs::write(e.dir.path().join("num.json"), r#"{"caption_size": 115}"#).unwrap();
     let out = e
         .cmd("ok")

@@ -276,3 +276,4 @@ Not done: the local image model was not installed on this machine (5 GB, the per
 | Make the file as small as you can but keep it looking good | no: fixed CRFs only | 1 | F: `export <run> --format av1@93`, the CRF found by VMAF probes, the whole copy scored (licence backlog row 26). |
 | Find the best moments in my game footage (no talking) | no: talk needs speech, vision needs a service | 1 | F: `clips game.mp4 --by signals --count 3`, each clip with its reason (licence backlog row 17). |
 | Where in my videos did I talk about the market | no | 1 | F: `media find "market"`, file and times of each part, from what `analyze --transcript` heard (licence backlog row 10). |
+| Use those punchy viral captions | no: six options by hand | 1 | F: `"captions": "punch"` in the brief or `edit --captions punch`, one of ten looks (licence backlog row 12). |

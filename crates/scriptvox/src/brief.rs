@@ -398,7 +398,8 @@ pub struct Brief {
     pub hook: Option<String>,
     /// Caption style: `karaoke` (default: up to two lines, the spoken word lights up) , `pop` (1 to 3 big words
     /// at a time, each page pops in), `reveal` (up to 3 lines, no box, each word appears when it is said) or `none`
-    /// (no captions in the picture; the SRT and VTT files are still written).
+    /// (no captions in the picture; the SRT and VTT files are still written). Or a look, which also fills the caption
+    /// fields and `accent` the brief does not set: clean, panel, punch, quiet, news, neon, type, bold, soft, contrast.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub captions: Option<String>,
     /// The transition between shots: `fade` (default, 0.25 s), `slide`, `cut`, `wipe`, `push`, `cover`,
@@ -1050,6 +1051,8 @@ impl Brief {
         {
             merge_brand(&mut v, &bp)?;
         }
+        // After the kit: a look the brief or its kit names fills what neither sets (`caption_look.rs`).
+        crate::caption_look::expand(&mut v);
         let mut b: Brief = serde_json::from_value(v.clone()).map_err(|e| {
             format!(
                 "{} is not a valid brief: {}",

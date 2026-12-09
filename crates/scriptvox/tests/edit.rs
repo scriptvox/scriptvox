@@ -2648,3 +2648,18 @@ fn media_find_with_no_index_says_what_fills_it() {
         "{v}"
     );
 }
+
+// Licence backlog row 12 (G061): `--captions <look>` in edit; an unknown name lists the looks.
+#[test]
+fn edit_caption_look_and_unknown_name() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    clip(&ff, d.path(), "a.mp4");
+    let (code, v) = rv(
+        &ff,
+        d.path(),
+        &["edit", "a.mp4", "--captions", "glitter", "--plan"],
+    );
+    assert_eq!(code, Some(2), "{v}");
+    assert!(v["error"]["fix"].as_str().unwrap().contains("punch"), "{v}");
+}

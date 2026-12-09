@@ -3058,6 +3058,9 @@ fn resume(
                 )
             }
         };
+        // A look in the patch gives its values over the old look's (`caption_look.rs`).
+        let mut v = v;
+        scriptvox::caption_look::expand(&mut v);
         match scriptvox::make::patch_request(&a, &v) {
             Ok((b, keys)) => {
                 a = b;

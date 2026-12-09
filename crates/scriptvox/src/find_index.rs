@@ -18,7 +18,11 @@ pub const ROOTS_VAR: &str = "SCRIPTVOX_FIND_ROOTS";
 
 fn allowed(file: &str, roots: &Option<Vec<std::path::PathBuf>>) -> bool {
     let Some(roots) = roots else { return true };
-    let real = std::fs::canonicalize(file).unwrap_or_else(|_| Path::new(file).to_path_buf());
+    // Fails closed: a file that is gone (or a path that does not resolve) is left out under roots, so a stored path
+    // with `..` cannot pass the prefix test (security review of 0c8abe01).
+    let Ok(real) = std::fs::canonicalize(file) else {
+        return false;
+    };
     roots
         .iter()
         .any(|r| real.starts_with(std::fs::canonicalize(r).unwrap_or_else(|_| r.clone())))
@@ -53,7 +57,8 @@ pub fn key(file: &Path) -> Option<String> {
 /// Puts the parts of `file` of this `kind` (`speech`, `sight`) in the index in place of the old ones. Each part is a
 /// value with `start`, `end` and `text`. Best effort: a failure here never stops the command that called it.
 pub fn add(dir: &Path, file: &Path, key: &str, kind: &str, parts: &[Value]) {
-    let Ok(file) = std::path::absolute(file) else {
+    // The real path, `..` and links resolved, so the roots check compares like with like.
+    let Ok(file) = std::fs::canonicalize(file).or_else(|_| std::path::absolute(file)) else {
         return;
     };
     let file = file.to_string_lossy();
@@ -257,5 +262,11 @@ mod tests {
         let some = find(d.path(), "احمد", 10).unwrap();
         std::env::remove_var(ROOTS_VAR);
         assert!(none.is_empty() && some.len() == 1, "{none:?} {some:?}");
+        // A file that is gone gives no hit under roots, whatever its stored path says.
+        std::fs::remove_file(&v).unwrap();
+        std::env::set_var(ROOTS_VAR, d.path());
+        let gone = find(d.path(), "احمد", 10).unwrap();
+        std::env::remove_var(ROOTS_VAR);
+        assert!(gone.is_empty(), "{gone:?}");
     }
 }

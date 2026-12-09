@@ -9,6 +9,7 @@ pub mod browse;
 pub mod browser;
 pub mod bundle;
 pub mod caption_edit;
+pub mod caption_look;
 pub mod caption_place;
 pub mod caption_style;
 pub mod captions;

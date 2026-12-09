@@ -985,7 +985,7 @@ pub enum Cmd {
         /// Keep only up to this second.
         #[arg(long)]
         to: Option<f64>,
-        /// Burn word-timed captions from the video's own speech (needs speech to text: `scriptvox setup speech-local`, or a speech row): `karaoke` (default, the same as in a brief), `pop` or `reveal`.
+        /// Burn word-timed captions from the video's own speech (needs speech to text: `scriptvox setup speech-local`, or a speech row): `karaoke` (default, the same as in a brief), `pop` or `reveal`, or a look (`punch`, `news`, ...: the list is in the error of an unknown name).
         #[arg(long, num_args = 0..=1, default_missing_value = "karaoke")]
         captions: Option<String>,
         /// Language of the speech for --captions (ar, en); default: detected.
