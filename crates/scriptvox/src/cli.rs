@@ -694,10 +694,10 @@ pub enum Cmd {
         /// Where to write (default: scriptvox-out/<run>-export).
         #[arg(long)]
         dir: Option<PathBuf>,
-        /// Also write `preview.gif`: the first 6 s (or the seconds given: `--gif 3`, 1 to 15), 360 px wide, 12 fps,
-        /// one palette for the clip (for a README, a chat or an issue where video does not play).
-        #[arg(long, value_name = "SECONDS", num_args = 0..=1, default_missing_value = "6")]
-        gif: Option<f64>,
+        /// Also write `preview.gif`: the first 6 s, the seconds given (`--gif 3`) or a part (`--gif 0:12-0:15`), 1 to
+        /// 15 s, 360 px wide, 12 fps, one palette for the clip (for a README, a chat or an issue where video does not play).
+        #[arg(long, value_name = "SECONDS|FROM-TO", num_args = 0..=1, default_missing_value = "6")]
+        gif: Option<String>,
         /// The title for metadata.json and the platform texts. Default: the hook, else the script's first clause.
         #[arg(long)]
         title: Option<String>,

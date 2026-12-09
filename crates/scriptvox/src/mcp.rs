@@ -1411,7 +1411,7 @@ mod tests {
         };
         // A swap row asks whose face --image is: the same three fields as in a terminal.
         // A value that may be left out: true is the flag alone (eval 7 Dec, `export --gif`).
-        assert_eq!(props("export")["gif"]["type"], json!(["number", "boolean"]));
+        assert_eq!(props("export")["gif"]["type"], json!(["string", "boolean"]));
         assert_eq!(
             typed_args("export", &json!({"run": "r_1", "gif": true})).unwrap(),
             ["r_1", "--gif"]

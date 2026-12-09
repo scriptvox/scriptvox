@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 pub struct Args {
     pub run: String,
     pub dir: Option<PathBuf>,
-    /// `preview.gif` of the first seconds.
-    pub gif: Option<f64>,
+    /// `preview.gif`: the first seconds ("6"), or a part ("0:12-0:15").
+    pub gif: Option<String>,
     pub title: Option<String>,
     /// Hashtags for the platform texts, without '#'.
     pub tags: Vec<String>,
@@ -589,10 +589,27 @@ pub fn title(text: &str, max: usize) -> String {
     out
 }
 
+/// `--gif`: seconds from the start ("3"), or a part ("0:12-0:15", seconds or M:SS) as (from, seconds).
+pub fn gif_span(v: &str) -> Result<(f64, f64), String> {
+    let v = v.trim();
+    if let Ok(s) = v.parse::<f64>() {
+        return Ok((0.0, s));
+    }
+    match crate::edit::parse_keep(v)
+        .map_err(|e| format!("--gif {v}: {e}"))?
+        .as_slice()
+    {
+        [(a, b)] if b.is_finite() => Ok((*a, b - a)),
+        _ => Err(format!("--gif {v}: one part with an end, like 0:12-0:15")),
+    }
+}
+
 /// FFmpeg arguments for a looping preview GIF: the first `secs` at 12 fps, 360 px wide, with one palette made from the
 /// clip itself (changed pixels weigh most) and ordered dithering, so gradients do not band or crawl.
-pub fn gif_args(video: &Path, out: &Path, secs: f64) -> Vec<String> {
+pub fn gif_args(video: &Path, out: &Path, from: f64, secs: f64) -> Vec<String> {
     [
+        "-ss",
+        &format!("{from}"),
         "-t",
         &format!("{secs}"),
         "-i",
@@ -609,7 +626,21 @@ pub fn gif_args(video: &Path, out: &Path, secs: f64) -> Vec<String> {
 }
 
 pub fn run(mut a: Args) -> Envelope {
-    if a.gif.is_some_and(|s| !(1.0..=15.0).contains(&s)) {
+    let gif_at =
+        match a.gif.as_deref().map(gif_span) {
+            Some(Err(e)) => return Envelope::fail(
+                "export",
+                Exit::Usage,
+                e,
+                Some(
+                    "Give for example --gif 3, --gif 0:12-0:15, or --gif alone for the first 6 s."
+                        .into(),
+                ),
+            ),
+            Some(Ok(s)) => Some(s),
+            None => None,
+        };
+    if gif_at.is_some_and(|(_, s)| !(1.0..=15.0).contains(&s)) {
         return fail(
             Exit::Usage,
             "--gif takes 1 to 15 seconds",
@@ -941,9 +972,9 @@ fn folder(a: Args) -> Envelope {
         .collect(),
         None => covers,
     };
-    let gif = if let Some(secs) = a.gif {
+    let gif = if let Some((from, secs)) = a.gif.as_deref().and_then(|g| gif_span(g).ok()) {
         let p = out.join("preview.gif");
-        match ff.run(Path::new("."), &gif_args(&mp4, &p, secs), None) {
+        match ff.run(Path::new("."), &gif_args(&mp4, &p, from, secs), None) {
             Ok(_) => Some(p),
             Err(e) => {
                 return fail(
@@ -1888,13 +1919,22 @@ mod tests {
     }
 
     #[test]
-    fn gif_args_make_one_palette() {
-        assert!(gif_args(Path::new("v.mp4"), Path::new("p.gif"), 3.0)
-            .join(" ")
-            .starts_with("-t 3 -i v.mp4"));
-        let a = gif_args(Path::new("v.mp4"), Path::new("p.gif"), 6.0).join(" ");
+    fn gif_span_takes_seconds_or_a_part() {
+        assert_eq!(gif_span("3"), Ok((0.0, 3.0)));
+        assert_eq!(gif_span("0:12-0:15"), Ok((12.0, 3.0)));
         assert!(
-            a.starts_with("-t 6 -i v.mp4 -filter_complex fps=12,scale=360:-2"),
+            gif_span("5-end").is_err() && gif_span("1-2,3-4").is_err() && gif_span("x").is_err()
+        );
+    }
+
+    #[test]
+    fn gif_args_make_one_palette() {
+        assert!(gif_args(Path::new("v.mp4"), Path::new("p.gif"), 0.0, 3.0)
+            .join(" ")
+            .starts_with("-ss 0 -t 3 -i v.mp4"));
+        let a = gif_args(Path::new("v.mp4"), Path::new("p.gif"), 12.0, 3.0).join(" ");
+        assert!(
+            a.starts_with("-ss 12 -t 3 -i v.mp4 -filter_complex fps=12,scale=360:-2"),
             "{a}"
         );
         assert!(
