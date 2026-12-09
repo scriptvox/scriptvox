@@ -879,6 +879,7 @@ pub fn transcribe_speakers(
     };
     let dir = Path::new(".scriptvox/analyze");
     let (wav, key) = source_wav(ff, input)?;
+    let content_key = key.clone();
     let hint = terms.map(|t| t.hint()).unwrap_or_default();
     // The hint, the speakers and the language change what the row gives, so each has its own job record. With none of
     // them the old name stays valid.
@@ -982,8 +983,11 @@ pub fn transcribe_speakers(
             .sum()
     });
     let pace = (words as f64 / speech.max(1.0) * 60.0).round();
+    let said = sentences(&all);
+    // `media find` searches what was heard (`find_index.rs`).
+    crate::find_index::add(Path::new("."), input, &content_key, "speech", &said);
     Ok((
-        json!({"language": v["language"], "text": v["text"], "words": words, "sentences": sentences(&all), "file": doc, "term_fixes": term_fixes, "row": if fell.get() { &local.name } else { &row.name }, "reads_well": if fell.get() { local.reads_well } else { row.reads_well }, "unreachable_row": fell.get().then_some(&row.name)}),
+        json!({"language": v["language"], "text": v["text"], "words": words, "sentences": said, "file": doc, "term_fixes": term_fixes, "row": if fell.get() { &local.name } else { &row.name }, "reads_well": if fell.get() { local.reads_well } else { row.reads_well }, "unreachable_row": fell.get().then_some(&row.name)}),
         pace,
     ))
 }

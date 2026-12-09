@@ -1104,6 +1104,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
         Some(Cmd::Cancel { id }) => scriptvox::supervise::cancel(std::path::Path::new("."), &id),
         Some(Cmd::Media { action: MediaCmd::Add { dir } }) => media_add(&dir),
         Some(Cmd::Media { action: MediaCmd::Search { query, kind, limit, get } }) => scriptvox::open_search::run(&query, &kind, limit, get),
+        Some(Cmd::Media { action: MediaCmd::Find { query, limit } }) => scriptvox::find_index::run(&query, limit),
         Some(Cmd::Media { action: MediaCmd::Music { mood } }) => scriptvox::music_lib::list(mood.as_deref()),
         Some(Cmd::Depth { input, out, layers }) => {
             scriptvox::depth::run(scriptvox::depth::Args { input, out, layers, use_system: cli.use_system })

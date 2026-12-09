@@ -1835,6 +1835,15 @@ pub enum MediaCmd {
         #[arg(long)]
         get: Option<usize>,
     },
+    /// Search inside your own videos by what is said and seen: the parts that `analyze --transcript` heard and `clips
+    /// --by vision` described, best first, with file, start and end. `stale` marks a file changed since.
+    Find {
+        /// The words to look for; any may match.
+        query: String,
+        /// How many hits, 1 to 50.
+        #[arg(long, default_value_t = 10)]
+        limit: u32,
+    },
     /// The music library: songs with a traced source and a free licence (CC0). Give one to make as
     /// "music": "library:<name>"; it downloads once and is kept for a rerun.
     Music {

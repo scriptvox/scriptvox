@@ -57,6 +57,7 @@ pub mod fetch_hls;
 #[cfg(feature = "fetch-youtube")]
 pub mod fetch_youtube;
 pub mod filterpath;
+pub mod find_index;
 pub mod fit;
 pub mod formula;
 pub mod fs_safe;

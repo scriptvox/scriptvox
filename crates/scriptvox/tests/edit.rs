@@ -2635,3 +2635,16 @@ fn clips_by_signals_finds_the_loud_moving_part() {
     );
     assert!(c["why"].as_str().unwrap().contains("loud"), "{c}");
 }
+
+// Licence backlog row 10 (G063): `media find` on a project with no index says what fills it.
+#[test]
+fn media_find_with_no_index_says_what_fills_it() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let (code, v) = rv(&ff, d.path(), &["media", "find", "drone beach"]);
+    assert_eq!(code, Some(10), "{v}");
+    assert!(
+        v["error"]["fix"].as_str().unwrap().contains("analyze"),
+        "{v}"
+    );
+}

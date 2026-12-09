@@ -768,6 +768,15 @@ fn vision_scores(
         })?;
         seen.extend(got);
     }
+    // `media find` searches what was seen (`find_index.rs`).
+    if let Some(k) = crate::find_index::key(&a.input) {
+        let parts: Vec<Value> = seen
+            .iter()
+            .zip(spans)
+            .map(|(s, (from, to))| json!({"start": from, "end": to, "text": s["what"]}))
+            .collect();
+        crate::find_index::add(std::path::Path::new("."), &a.input, &k, "sight", &parts);
+    }
     Ok(seen)
 }
 
