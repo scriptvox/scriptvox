@@ -506,6 +506,19 @@ fn only_scene_cuts_one_scene_from_the_cache_with_no_new_run() {
             .contains("caption_at"),
         "{v}"
     );
+    // `caption_at: auto` in a patch: refused with the two calls, not taken as the bottom.
+    std::fs::write(e.dir.path().join("auto.json"), r#"{"caption_at": "auto"}"#).unwrap();
+    let out = e
+        .cmd("ok")
+        .args(["resume", &run, "--patch", "auto.json", "--plan", "--json"])
+        .output()
+        .unwrap();
+    let v = json(&out);
+    assert_eq!(out.status.code(), Some(2), "{v}");
+    assert!(
+        v["error"]["fix"].as_str().unwrap().contains("large@auto"),
+        "{v}"
+    );
     // later-1: a cut that fails after the run stays a finding. The run id and the video are not lost.
     let out = e
         .cmd("ok")

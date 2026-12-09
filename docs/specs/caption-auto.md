@@ -11,3 +11,12 @@ Licence backlog row 11 (G091). Captions at the bottom covered the speaker's face
 Tests: `caption_place::tests` (a low face sends the page up, no top with a hook, a face in the middle keeps the bottom, each page moved in order) and `caption_auto_is_refused_where_it_cannot_work` (`tests/edit.rs`). Real run (9 Dec 2026): a 6 s 1080x1920 clip from `fixtures/photos/made-face-clean.jpg`, the face low for 3 s and high for 3 s, two SRT pages: page 1 at the top, page 2 at the bottom, checked by eye.
 
 Provenance: `docs/provenance/caption-auto.md`.
+
+## A `make` video (9 Dec 2026)
+
+`make` draws the captions in the same pass as the picture, so it cannot find the faces first. A brief or a patch with `caption_at: auto` is refused (exit 2) with the two calls that do it:
+
+1. `make` the video with `"captions": "none"` (the run still writes `words.json`, `captions.srt` and `captions.vtt`).
+2. `scriptvox edit <video> --captions-file <run>/words.json --caption-size large@auto`.
+
+Real run: a 9:16 scene on the tool-made face photo, 2 pages, the finder saw the face in 10 samples, both pages stayed at the bottom under the chin (checked by eye). The cost is one more encode of the picture.

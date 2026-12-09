@@ -69,7 +69,7 @@
             ]
           },
           "caption_at": {
-            "description": "Where captions sit: `bottom` (default), `middle` (lower middle, a common short-form place) or `top`. `middle` and\n`top` need a video with no `hook` and no scene `card`, which use that space.",
+            "description": "Where captions sit: `bottom` (default), `middle` (lower middle, a common short-form place) or `top`. `middle` and\n`top` need a video with no `hook` and no scene `card`, which use that space. Off the faces, page by page: make it\nwith `captions` `none`, then `scriptvox edit <video> --captions-file <run>/words.json --caption-size large@auto`.",
             "type": [
               "string",
               "null"

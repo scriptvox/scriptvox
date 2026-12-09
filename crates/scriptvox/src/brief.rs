@@ -547,7 +547,8 @@ pub struct Brief {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub captions_file: Option<PathBuf>,
     /// Where captions sit: `bottom` (default), `middle` (lower middle, a common short-form place) or `top`. `middle` and
-    /// `top` need a video with no `hook` and no scene `card`, which use that space.
+    /// `top` need a video with no `hook` and no scene `card`, which use that space. Off the faces, page by page: make it
+    /// with `captions` `none`, then `scriptvox edit <video> --captions-file <run>/words.json --caption-size large@auto`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption_at: Option<String>,
     /// The case of the caption words: `upper` (all capitals), `lower`, or `mixed` (default: as the script is written).
@@ -1104,6 +1105,13 @@ impl Brief {
         if let Some(f) = &b.font {
             crate::template::read_font(f)?;
         }
+        if b.caption_at.as_deref() == Some("auto") {
+            return Err(format!(
+                "{}. {}",
+                crate::make::CAPTION_AUTO.0,
+                crate::make::CAPTION_AUTO.1
+            ));
+        }
         if !matches!(
             b.caption_at.as_deref(),
             None | Some("bottom" | "middle" | "top")
@@ -1646,6 +1654,9 @@ mod tests {
         };
         assert!(load(r#"{"script": "Hi there.", "caption_at": "top"}"#).is_ok());
         assert!(load(r#"{"script": "Hi there.", "caption_at": "side"}"#).is_err());
+        // `auto` names the two calls that do it (make, then edit with the words file).
+        let e = load(r#"{"script": "Hi there.", "caption_at": "auto"}"#).unwrap_err();
+        assert!(e.contains("large@auto") && e.contains("words.json"), "{e}");
         assert!(load(r#"{"script": "Hi there.", "captions_second": ["Salut."]}"#).is_ok());
         assert!(load(
             r#"{"script": "Hi there.", "captions_second": ["Salut."], "caption_at": "top"}"#

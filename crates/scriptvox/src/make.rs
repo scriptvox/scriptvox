@@ -1462,6 +1462,10 @@ pub fn run(mut a: Args) -> Envelope {
         Err(e) => return fail(Exit::Usage, e, Some(crate::cues::IPA_FIX)),
     };
     let script = a.script.clone();
+    // `make` burns the captions in the same pass as the picture, so it cannot see the faces first; `edit` can.
+    if a.caption_at.as_deref() == Some("auto") {
+        return fail(Exit::Usage, CAPTION_AUTO.0.into(), Some(CAPTION_AUTO.1));
+    }
     // The brief's `caption_at` rule, here too because `resume --patch` does not pass the brief check (eval 7 Dec,
     // sentence 9: captions at the top of the ad ran over its list card).
     if matches!(a.caption_at.as_deref(), Some("middle" | "top"))
@@ -10063,6 +10067,12 @@ fn cut_out(
 /// The render argv. The run folder is the cwd: captions and fonts are relative.
 /// The video graph: visual track, captions, ending in `[v]`. The run folder is
 /// the cwd, so captions and fonts are relative names.
+/// `caption_at: auto` in a brief or a patch: the two calls that place the captions off the faces (`docs/specs/caption-auto.md`).
+pub const CAPTION_AUTO: (&str, &str) = (
+    "caption_at auto needs the finished picture to find the faces, and make draws the captions with the picture",
+    "Make the video with \"captions\": \"none\", then `scriptvox edit <video> --captions-file <run>/words.json --caption-size large@auto`.",
+);
+
 pub fn video_graph(visual: &Visual) -> String {
     let sep = if visual.graph.is_empty() { "" } else { ";" };
     format!(
