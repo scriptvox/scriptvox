@@ -1183,7 +1183,7 @@ fn folder(a: Args) -> Envelope {
         let mut copy = json!({"format": name, "file": file, "codec": got, "bytes": bytes});
         // The whole copy scored again: the probes saw parts only.
         if let Some((t, crf, probes)) = quality {
-            let whole = crate::quality_target::vmaf(&ff, &p, &mp4, 0.0, secs, false, 5);
+            let whole = crate::quality_target::vmaf(&ff, &p, &mp4, 0.0, secs, false, 2);
             copy["quality"] = json!({"target_vmaf": t, "crf": crf, "probes": probes,
                 "vmaf": whole.as_ref().ok().map(|v| (v * 10.0).round() / 10.0),
                 "met": whole.as_ref().is_ok_and(|v| *v >= t - 0.5)});
@@ -1458,6 +1458,15 @@ fn folder(a: Args) -> Envelope {
         env.findings.push(json!({"gate": "chapters", "status": "warn",
             "detail": "the chapters are in the MP4, but YouTube shows chapters only when there are at least 3, the first at 0:00, each 10 s or longer; so the YouTube description has none",
             "fix": "Join the short chapters, or give at least 3."}));
+    }
+    // A quality target the whole copy missed (`--format av1@93`): said here, not only in metadata.json.
+    for c in &copies {
+        let q = &c["quality"];
+        if q["met"] == false {
+            env.findings.push(json!({"gate": "quality_target", "status": "warn",
+                "detail": format!("{}: the whole copy scores VMAF {} against the target {} (CRF {})", c["file"].as_str().unwrap_or(""), q["vmaf"], q["target_vmaf"], q["crf"]),
+                "fix": "Ask a lower target, or use another format: a target near 100 is out of reach of a lossy copy."}));
+        }
     }
     if caption_cover {
         let run = a.run.as_str();

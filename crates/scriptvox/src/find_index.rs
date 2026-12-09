@@ -12,11 +12,32 @@ use serde_json::{json, Value};
 
 const DB: &str = ".scriptvox/search.sqlite";
 
+/// Set by `scriptvox mcp` under `--read-root`/`--write-root`: the allowed folders, one per line. A hit from a file
+/// outside them is left out, so the index cannot show what was said in a file the client may not read.
+pub const ROOTS_VAR: &str = "SCRIPTVOX_FIND_ROOTS";
+
+fn allowed(file: &str, roots: &Option<Vec<std::path::PathBuf>>) -> bool {
+    let Some(roots) = roots else { return true };
+    let real = std::fs::canonicalize(file).unwrap_or_else(|_| Path::new(file).to_path_buf());
+    roots
+        .iter()
+        .any(|r| real.starts_with(std::fs::canonicalize(r).unwrap_or_else(|_| r.clone())))
+}
+
+/// The words as the words gate compares them (Arabic letter forms and vowel marks folded, case and punctuation gone),
+/// so `احمد` finds `أَحْمَد`. The index holds these; the answer shows the text as it was said.
+fn norm(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(crate::gates::norm_word)
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
 fn open(dir: &Path) -> rusqlite::Result<Connection> {
     let _ = std::fs::create_dir_all(dir.join(".scriptvox"));
     let c = Connection::open(dir.join(DB))?;
     c.execute_batch(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS part USING fts5(text, file UNINDEXED, key UNINDEXED, kind UNINDEXED,
+        "CREATE VIRTUAL TABLE IF NOT EXISTS parts USING fts5(norm, text UNINDEXED, file UNINDEXED, key UNINDEXED, kind UNINDEXED,
          start UNINDEXED, end UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');",
     )?;
     Ok(c)
@@ -39,7 +60,7 @@ pub fn add(dir: &Path, file: &Path, key: &str, kind: &str, parts: &[Value]) {
     let Ok(mut c) = open(dir) else { return };
     let Ok(t) = c.transaction() else { return };
     let _ = t.execute(
-        "DELETE FROM part WHERE file = ?1 AND kind = ?2",
+        "DELETE FROM parts WHERE file = ?1 AND kind = ?2",
         params![file, kind],
     );
     for p in parts {
@@ -48,8 +69,9 @@ pub fn add(dir: &Path, file: &Path, key: &str, kind: &str, parts: &[Value]) {
             continue;
         }
         let _ = t.execute(
-            "INSERT INTO part (text, file, key, kind, start, end) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO parts (norm, text, file, key, kind, start, end) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
+                norm(text).join(" "),
                 text,
                 file,
                 key,
@@ -64,11 +86,8 @@ pub fn add(dir: &Path, file: &Path, key: &str, kind: &str, parts: &[Value]) {
 
 /// The query as FTS5 terms: each word quoted (no operator or column can be written in), any of them may match.
 pub fn terms(q: &str) -> Option<String> {
-    let w: Vec<String> = q
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(|w| format!("\"{w}\""))
-        .collect();
+    // Each word folded as the index is (letters and digits only), then quoted.
+    let w: Vec<String> = norm(q).iter().map(|w| format!("\"{w}\"")).collect();
     (!w.is_empty()).then(|| w.join(" OR "))
 }
 
@@ -79,12 +98,12 @@ pub fn find(dir: &Path, q: &str, limit: usize) -> Result<Vec<Value>, String> {
     let c = open(dir).map_err(|e| e.to_string())?;
     let mut st = c
         .prepare(
-            "SELECT file, key, kind, start, end, text, bm25(part) FROM part WHERE part MATCH ?1
-             ORDER BY bm25(part) LIMIT ?2",
+            "SELECT file, key, kind, start, end, text, bm25(parts) FROM parts WHERE parts MATCH ?1
+             ORDER BY bm25(parts) LIMIT ?2",
         )
         .map_err(|e| e.to_string())?;
     let rows = st
-        .query_map(params![m, limit as i64], |r| {
+        .query_map(params![m, (limit * 5) as i64], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -99,8 +118,20 @@ pub fn find(dir: &Path, q: &str, limit: usize) -> Result<Vec<Value>, String> {
     // Each file is hashed once per search.
     let mut now: HashMap<String, Option<String>> = HashMap::new();
     let mut out = Vec::new();
+    let roots: Option<Vec<std::path::PathBuf>> = std::env::var(ROOTS_VAR).ok().map(|v| {
+        v.lines()
+            .filter(|l| !l.is_empty())
+            .map(Into::into)
+            .collect()
+    });
     for r in rows.flatten() {
         let (file, k, kind, start, end, text, _bm25) = r;
+        if out.len() == limit {
+            break;
+        }
+        if !allowed(&file, &roots) {
+            continue;
+        }
         let cur = now
             .entry(file.clone())
             .or_insert_with(|| key(Path::new(&file)))
@@ -118,8 +149,8 @@ pub fn size(dir: &Path) -> (usize, usize) {
     let Ok(c) = open(dir) else { return (0, 0) };
     let n = |sql: &str| c.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap_or(0) as usize;
     (
-        n("SELECT count(*) FROM part"),
-        n("SELECT count(DISTINCT file) FROM part"),
+        n("SELECT count(*) FROM parts"),
+        n("SELECT count(DISTINCT file) FROM parts"),
     )
 }
 
@@ -205,5 +236,26 @@ mod tests {
         // Operators and quotes are words, not syntax.
         assert!(find(d.path(), "beach\" OR file:*", 10).is_ok());
         assert!(find(d.path(), " ;; ", 10).is_err());
+        // Arabic: the plain spelling finds the hamza and vowelled one, and the other way round.
+        add(
+            d.path(),
+            &v,
+            &k,
+            "speech",
+            &[json!({"start": 7.0, "end": 9.0, "text": "قال أَحْمَد كلمته"})],
+        );
+        assert_eq!(find(d.path(), "احمد", 10).unwrap()[0]["start"], 7.0);
+        assert_eq!(
+            find(d.path(), "أحمد", 10).unwrap()[0]["text"],
+            "قال أَحْمَد كلمته"
+        );
+        // Under MCP roots, a file outside them gives no hit.
+        let other = tempfile::tempdir().unwrap();
+        std::env::set_var(ROOTS_VAR, other.path());
+        let none = find(d.path(), "احمد", 10).unwrap();
+        std::env::set_var(ROOTS_VAR, d.path());
+        let some = find(d.path(), "احمد", 10).unwrap();
+        std::env::remove_var(ROOTS_VAR);
+        assert!(none.is_empty() && some.len() == 1, "{none:?} {some:?}");
     }
 }

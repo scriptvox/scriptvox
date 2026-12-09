@@ -661,7 +661,10 @@ fn vision_picks(a: &Args, ff: &Ffmpeg, total: f64) -> Result<Picked, Box<Envelop
         ))
     })?;
     let mut spans = shot_spans(&crate::analyze::shot_stats(&cuts, total).0, a.max);
-    spans.truncate(MAX_SHOTS);
+    // The cap holds down the vision service's calls; signals cost nothing per shot, so a long video keeps all of them.
+    if !a.signals {
+        spans.truncate(MAX_SHOTS);
+    }
     let grey = crate::shots::grey_frames(ff, &a.input).unwrap_or_default();
     // No service: each shot scored by its sound, motion and pace.
     let seen: Vec<Value> = if a.signals {

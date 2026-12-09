@@ -28,15 +28,16 @@ pub fn loudness(ff: &Ffmpeg, video: &Path) -> Result<Vec<f64>, String> {
         .args(["-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"])
         .output()
         .map_err(|e| format!("cannot start FFmpeg: {e}"))?;
+    // One second is 16,000 bytes; each is read once, no copy of the samples is kept.
     Ok(o.stdout
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|b| f64::from(i16::from_le_bytes(*b)) / 32768.0)
-        .collect::<Vec<_>>()
-        .chunks(8000)
-        .map(|s| {
-            let rms = (s.iter().map(|v| v * v).sum::<f64>() / s.len() as f64).sqrt();
+        .chunks(16_000)
+        .map(|sec| {
+            let s = sec.as_chunks::<2>().0;
+            let sum: f64 = s
+                .iter()
+                .map(|b| (f64::from(i16::from_le_bytes(*b)) / 32768.0).powi(2))
+                .sum();
+            let rms = (sum / s.len().max(1) as f64).sqrt();
             (20.0 * rms.max(1e-9).log10()).max(FLOOR_DB)
         })
         .collect())

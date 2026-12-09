@@ -1211,6 +1211,13 @@ fn call(name: &str, args: &[String]) -> (String, bool) {
         } else if crate::persona::outside(&roots.write) {
             child.env(crate::persona::OFF_VAR, "write");
         }
+        let all: Vec<String> = roots
+            .read
+            .iter()
+            .chain(&roots.write)
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        child.env(crate::find_index::ROOTS_VAR, all.join("\n"));
     }
     let out = child
         .arg(cmd)
