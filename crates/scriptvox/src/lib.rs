@@ -117,6 +117,7 @@ pub mod scene_cards;
 pub mod serve;
 mod serve_chat;
 pub mod shots;
+pub mod signals;
 pub mod size;
 pub mod skill;
 pub mod smartcut;

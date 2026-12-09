@@ -678,6 +678,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             lang,
             plan,
             vision: by == "vision",
+            signals: by == "signals",
             parts,
             use_system: cli.use_system,
         }),

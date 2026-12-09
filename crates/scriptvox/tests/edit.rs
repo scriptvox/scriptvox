@@ -2564,3 +2564,74 @@ fn export_format_at_a_vmaf_target() {
         assert_eq!(code, Some(2), "{bad}: {v}");
     }
 }
+
+// Licence backlog row 17 (G092): `clips --by signals` finds the loud moving part of footage with no speech, no service.
+#[test]
+fn clips_by_signals_finds_the_loud_moving_part() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let ok = std::process::Command::new(&ff)
+        .current_dir(d.path())
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x335577:s=320x180:d=6,noise=alls=8:allf=t",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x180:d=6",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x775533:s=320x180:d=6,noise=alls=8:allf=t",
+            "-f",
+            "lavfi",
+            "-i",
+            "anoisesrc=a=0.01:d=6",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=440:d=6,volume=0.6",
+            "-f",
+            "lavfi",
+            "-i",
+            "anoisesrc=a=0.01:d=6",
+            "-filter_complex",
+            "[0:v][3:a][1:v][4:a][2:v][5:a]concat=n=3:v=1:a=1[v][a]",
+            "-map",
+            "[v]",
+            "-map",
+            "[a]",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "foot.mp4",
+        ])
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let (code, v) = rv(
+        &ff,
+        d.path(),
+        &[
+            "clips", "foot.mp4", "--by", "signals", "--count", "1", "--min", "4", "--max", "7",
+        ],
+    );
+    assert_eq!(code, Some(0), "{v}");
+    let c = &v["clips"][0];
+    assert!(
+        (c["from"].as_f64().unwrap() - 6.0).abs() < 0.3
+            && (c["to"].as_f64().unwrap() - 12.0).abs() < 0.3,
+        "{c}"
+    );
+    assert!(c["why"].as_str().unwrap().contains("loud"), "{c}");
+}

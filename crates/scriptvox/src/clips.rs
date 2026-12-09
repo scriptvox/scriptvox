@@ -23,6 +23,8 @@ pub struct Args {
     /// `--by vision`: the vision service scores the shots by what they show; no speech is read
     /// (`docs/specs/clips-vision.md`).
     pub vision: bool,
+    /// `--by signals`: sound, motion and cutting pace score the shots, no service (`signals.rs`).
+    pub signals: bool,
     pub terms: Option<crate::say::Terms>,
     /// `--parts "12-42 A hook; 1:40-2:10"`: the agent's own parts, in place of a service.
     pub parts: Option<String>,
@@ -306,8 +308,8 @@ fn run_sdr(a: Args) -> Envelope {
                 "Give FROM-TO and an optional hook for each part, split by ';': --parts \"12-42 A hook; 1:40-2:10\".",
             )
         }
-        Some(Ok(_)) if a.vision => {
-            return fail(Exit::Usage, "--parts and --by vision both pick the parts", "Keep one of the two.")
+        Some(Ok(_)) if a.vision || a.signals => {
+            return fail(Exit::Usage, "--parts and --by both pick the parts", "Keep one of the two.")
         }
         Some(Ok(p)) => Some(p),
         None => None,
@@ -330,7 +332,7 @@ fn run_sdr(a: Args) -> Envelope {
             None,
             g.len(),
         ))
-    } else if a.vision {
+    } else if a.vision || a.signals {
         vision_picks(&a, &ff, total)
     } else {
         talk_picks(&a, &ff, total)
@@ -339,7 +341,7 @@ fn run_sdr(a: Args) -> Envelope {
         Err(env) => return *env,
     };
     // A little air around the first and last word, as the edit skill says; a shot is cut on its own cuts.
-    let (before, after) = if a.vision || given.is_some() {
+    let (before, after) = if a.vision || a.signals || given.is_some() {
         (0.0, 0.0)
     } else {
         (0.15, 0.2)
@@ -407,7 +409,7 @@ fn run_sdr(a: Args) -> Envelope {
                 from: Some(from),
                 to: Some(to),
                 // By vision no speech was read: no captions.
-                captions: (!a.vision).then(|| a.captions.clone()),
+                captions: (!a.vision && !a.signals).then(|| a.captions.clone()),
                 // The talk was heard once above: each clip takes its words from there, so a paid row is not paid twice.
                 captions_file: doc_file.clone(),
                 captions_second: None,
@@ -460,7 +462,12 @@ fn run_sdr(a: Args) -> Envelope {
     };
     env.metrics.insert("clips".into(), json!(clips.len()));
     env.metrics.insert(
-        if a.vision { "shots" } else { "sentences" }.into(),
+        if a.vision || a.signals {
+            "shots"
+        } else {
+            "sentences"
+        }
+        .into(),
         json!(units),
     );
     if !a.plan {
@@ -635,13 +642,17 @@ fn parse_scores(text: &str, n: usize) -> Result<Vec<Value>, String> {
 
 /// The shots scored by the vision service, and the picks: the best shots, each grown by whole shots to `--min`.
 fn vision_picks(a: &Args, ff: &Ffmpeg, total: f64) -> Result<Picked, Box<Envelope>> {
-    let url = judge::need_vision().map_err(|(exit, e)| {
-        Box::new(fail(
-            exit,
-            e,
-            "Set a vision service, or pick parts yourself with `scriptvox analyze --shots`.",
-        ))
-    })?;
+    let url = if a.signals {
+        String::new()
+    } else {
+        judge::need_vision().map_err(|(exit, e)| {
+            Box::new(fail(
+                exit,
+                e,
+                "Set a vision service, or pick parts yourself with `scriptvox analyze --shots`.",
+            ))
+        })?
+    };
     let cuts = crate::analyze::picture_cuts(ff, &a.input, 0.25).map_err(|e| {
         Box::new(fail(
             Exit::Error,
@@ -652,47 +663,29 @@ fn vision_picks(a: &Args, ff: &Ffmpeg, total: f64) -> Result<Picked, Box<Envelop
     let mut spans = shot_spans(&crate::analyze::shot_stats(&cuts, total).0, a.max);
     spans.truncate(MAX_SHOTS);
     let grey = crate::shots::grey_frames(ff, &a.input).unwrap_or_default();
-    let stem = a
-        .input
-        .file_stem()
-        .map_or("video".into(), |s| s.to_string_lossy().into_owned());
-    let dir = PathBuf::from("scriptvox-out").join(format!("{stem}.highlights"));
-    let _ = std::fs::create_dir_all(&dir);
-    let model = judge::vision_model();
-    let mut seen: Vec<Value> = Vec::new();
-    for (c, idx) in (0..spans.len())
-        .collect::<Vec<_>>()
-        .chunks(crate::shots::BATCH)
-        .enumerate()
-    {
-        let mut batch = Vec::new();
-        for &i in idx {
-            let (s, e) = spans[i];
-            let f = dir.join(format!("shot{:02}.jpg", i + 1));
-            let jpg = judge::grab(ff, &a.input, s + (e - s) / 3.0, 512, &f).map_err(|e| {
-                Box::new(fail(
-                    Exit::Error,
-                    format!("shot {}: no key frame: {e}", i + 1),
-                    "Check the video with `scriptvox check`.",
-                ))
-            })?;
-            let change = crate::shots::motion(&grey, s, e)["change"]
-                .as_f64()
-                .unwrap_or(0.0);
-            batch.push((s, e, change, jpg));
-        }
-        let body = score_request(&model, &batch);
-        // A reply that fails or cannot be read is asked once more.
-        let once = || {
-            judge::ask(&url, &body)
-                .and_then(|t| parse_scores(&t, batch.len()).map_err(|e| (Exit::Error, e)))
-        };
-        let got = once().or_else(|_| once()).map_err(|(exit, e)| {
-            Box::new(fail(exit, format!("request {}: the vision service gave no usable scores, asked twice: {e}", c + 1),
-                "Run it again, or set SCRIPTVOX_VISION_MODEL to a model that reads several pictures."))
-        })?;
-        seen.extend(got);
-    }
+    // No service: each shot scored by its sound, motion and pace.
+    let seen: Vec<Value> = if a.signals {
+        let loud = crate::signals::loudness(ff, &a.input).unwrap_or_default();
+        let motion: Vec<f64> = spans
+            .iter()
+            .map(|&(s, e)| {
+                crate::shots::motion(&grey, s, e)["change"]
+                    .as_f64()
+                    .unwrap_or(0.0)
+            })
+            .collect();
+        crate::signals::score(&spans, &loud, &motion)
+            .into_iter()
+            .map(|(mark, sig)| json!({"score": mark, "hook": "", "why": crate::signals::why(&sig), "what": "", "signals": sig}))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let seen = if a.signals {
+        seen
+    } else {
+        vision_scores(a, ff, &spans, &grey, &url)?
+    };
     // Each shot is one candidate; `valid_picks` grows it by whole shots to --min, keeps it under --max, best first.
     let clips: Vec<Value> = seen
         .iter()
@@ -724,6 +717,58 @@ fn vision_picks(a: &Args, ff: &Ffmpeg, total: f64) -> Result<Picked, Box<Envelop
         .collect();
     let n = spans.len();
     Ok((spans, texts, picks, None, n))
+}
+
+/// The vision service's score of each shot, from a key frame and its motion.
+fn vision_scores(
+    a: &Args,
+    ff: &Ffmpeg,
+    spans: &[Span],
+    grey: &[Vec<u8>],
+    url: &str,
+) -> Result<Vec<Value>, Box<Envelope>> {
+    let stem = a
+        .input
+        .file_stem()
+        .map_or("video".into(), |s| s.to_string_lossy().into_owned());
+    let dir = PathBuf::from("scriptvox-out").join(format!("{stem}.highlights"));
+    let _ = std::fs::create_dir_all(&dir);
+    let model = judge::vision_model();
+    let mut seen: Vec<Value> = Vec::new();
+    for (c, idx) in (0..spans.len())
+        .collect::<Vec<_>>()
+        .chunks(crate::shots::BATCH)
+        .enumerate()
+    {
+        let mut batch = Vec::new();
+        for &i in idx {
+            let (s, e) = spans[i];
+            let f = dir.join(format!("shot{:02}.jpg", i + 1));
+            let jpg = judge::grab(ff, &a.input, s + (e - s) / 3.0, 512, &f).map_err(|e| {
+                Box::new(fail(
+                    Exit::Error,
+                    format!("shot {}: no key frame: {e}", i + 1),
+                    "Check the video with `scriptvox check`.",
+                ))
+            })?;
+            let change = crate::shots::motion(grey, s, e)["change"]
+                .as_f64()
+                .unwrap_or(0.0);
+            batch.push((s, e, change, jpg));
+        }
+        let body = score_request(&model, &batch);
+        // A reply that fails or cannot be read is asked once more.
+        let once = || {
+            judge::ask(url, &body)
+                .and_then(|t| parse_scores(&t, batch.len()).map_err(|e| (Exit::Error, e)))
+        };
+        let got = once().or_else(|_| once()).map_err(|(exit, e)| {
+            Box::new(fail(exit, format!("request {}: the vision service gave no usable scores, asked twice: {e}", c + 1),
+                "Run it again, or set SCRIPTVOX_VISION_MODEL to a model that reads several pictures."))
+        })?;
+        seen.extend(got);
+    }
+    Ok(seen)
 }
 
 #[cfg(test)]

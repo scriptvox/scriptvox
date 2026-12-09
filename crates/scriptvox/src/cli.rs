@@ -1221,8 +1221,9 @@ pub enum Cmd {
         terms: Option<PathBuf>,
         /// What picks the parts: `talk` (the sentences of the speech) or `vision` (the vision service scores each
         /// shot's key frame for action, faces and change; no speech is read, no captions; a part is a run of whole
-        /// shots).
-        #[arg(long, default_value = "talk", value_parser = ["talk", "vision"])]
+        /// shots) or `signals` (no service: each shot scored by its loudest second against the two minutes around it,
+        /// its motion and the cutting pace; for footage with no speech; each part's signals are in the answer).
+        #[arg(long, default_value = "talk", value_parser = ["talk", "vision", "signals"])]
         by: String,
         /// Your own parts, as "12-42 A hook; 1:40-2:10". Seconds or M:SS, then an optional hook, split by ';'. No vision
         /// service; each short is cut, cropped and captioned as the others. Take the times from `analyze --transcript`.
