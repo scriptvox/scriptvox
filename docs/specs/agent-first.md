@@ -272,3 +272,4 @@ Not done: the local image model was not installed on this machine (5 GB, the per
 | Cut 0:10 to 0:25 out of my 2-hour recording fast, without losing quality | no: every cut re-encoded the whole kept part | 1 | F: `--keep "0:10-0:25@copy"` copies between keyframes, checks the join, falls back with the reason (licence backlog row 9). |
 | Keep the subtitles off my face | no: one place for the whole video | 1 | F: `--caption-size large@auto` moves each page off the faces in its time (licence backlog row 11). |
 | Make a GIF of the funny part, 0:12 to 0:15 | no: --gif took only the first seconds | 1 | F: `export video.mp4 --gif 0:12-0:15` (eval 9 Dec, sentence 70). |
+| My phone video is shaky, make it steady | no: no fix in edit | 1 | F: `edit clip.mp4 --stabilize`, the shake before and after in the answer (licence backlog row 21). |

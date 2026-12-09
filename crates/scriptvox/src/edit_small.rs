@@ -25,6 +25,8 @@ pub struct Ops {
     pub deinterlace: bool,
     /// Turn the picture by this many degrees, clockwise, and zoom so no corner is empty.
     pub tilt: Option<f64>,
+    /// Steady a shaky clip (`stabilize.rs`).
+    pub stabilize: bool,
 }
 
 impl Ops {
@@ -35,6 +37,7 @@ impl Ops {
             || self.loop_to.is_some()
             || self.deinterlace
             || self.tilt.is_some()
+            || self.stabilize
     }
 }
 
@@ -352,6 +355,50 @@ pub fn step(a: &Args) -> Step {
             "Give a video file.",
         );
     };
+    // `--stabilize`: alone, two passes of its own (licence backlog row 21).
+    if o.stabilize {
+        if o.remove_bars
+            || !o.hold.is_empty()
+            || o.loop_n.is_some()
+            || o.loop_to.is_some()
+            || o.deinterlace
+            || o.tilt.is_some()
+        {
+            return done(
+                Exit::Usage,
+                "--stabilize works alone: use two calls",
+                "Run `scriptvox edit <video> --stabilize` first, then the other option on its result (deinterlace before, so the fields do not shake).",
+            );
+        }
+        let stem = a
+            .input
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("video")
+            .to_string();
+        let out = a
+            .out
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("scriptvox-out").join(format!("{stem}-edit.mp4")));
+        if let Some(p) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let _ = std::fs::create_dir_all(p);
+        }
+        let work = PathBuf::from(".scriptvox/edit")
+            .join(&stem)
+            .join("stabilize");
+        return match crate::stabilize::run(&ff, &a.input, &out, &work) {
+            Ok(v) => {
+                let mut info = serde_json::Map::new();
+                info.insert("stabilize".into(), v);
+                Step::Done(Box::new(result(&ff, &out, total, total, info)))
+            }
+            Err(e) => done(
+                Exit::Error,
+                format!("stabilize failed: {e}"),
+                "Run the edit again; a clip with no picture cannot be steadied.",
+            ),
+        };
+    }
     let fps = rb.fps.clamp(1.0, 120.0);
     let holds = match parse_holds(&o.hold, total) {
         Ok(h) => h,

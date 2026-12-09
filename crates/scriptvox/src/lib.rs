@@ -123,6 +123,7 @@ pub mod song;
 pub mod sources_card;
 pub mod speech_arabic;
 pub mod split;
+pub mod stabilize;
 pub mod stick;
 pub mod store;
 pub mod subsync;

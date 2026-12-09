@@ -1056,6 +1056,9 @@ pub enum Cmd {
         /// interlaced by measurement is refused. The answer's `deinterlace` gives the field counts before and after.
         #[arg(long)]
         deinterlace: bool,
+        /// Steady a shaky clip (two passes, zoomed in just enough to hide the moved edges); alone.
+        #[arg(long)]
+        stabilize: bool,
         /// Turn the picture by this many degrees, -15 to 15 (a minus turns it to the left), for a horizon that is not
         /// level. The picture is zoomed in just enough that no corner is empty; the frame size stays. Or 90, -90 or 180:
         /// a video filmed sideways or upside down turned whole, no zoom (90 and -90 swap the width and height).

@@ -2460,3 +2460,73 @@ fn caption_auto_is_refused_where_it_cannot_work() {
         "{v}"
     );
 }
+
+// Licence backlog row 21: `--stabilize` steadies a picture shaken by a moving crop, and works alone.
+#[test]
+fn stabilize_steadies_a_shaken_picture() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let ok = |args: &[&str]| {
+        std::process::Command::new(&ff)
+            .args(args)
+            .current_dir(d.path())
+            .status()
+            .unwrap()
+            .success()
+    };
+    // A natural picture: a test pattern's repeating grid matches itself at many shifts. The photo is tool-made.
+    let photo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/photos/made-face-clean.jpg");
+    std::fs::copy(&photo, d.path().join("p.jpg")).unwrap();
+    assert!(ok(&[
+        "-v",
+        "error",
+        "-loop",
+        "1",
+        "-t",
+        "4",
+        "-i",
+        "p.jpg",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=d=4",
+        "-vf",
+        "scale=800:800,crop=640:360:'60+20*sin(n*1.7)+12*sin(n*3.1)':'200+14*sin(n*2.3)',fps=30,format=yuv420p",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-c:a",
+        "aac",
+        "-shortest",
+        "shaky.mp4",
+    ]));
+    let o = common::bin()
+        .current_dir(d.path())
+        .env("SCRIPTVOX_FFMPEG", &ff)
+        .args([
+            "edit",
+            "shaky.mp4",
+            "--stabilize",
+            "--out",
+            "steady.mp4",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(o.status.code(), Some(0), "{v}");
+    let (before, after) = (
+        v["stabilize"]["shake_before_pct"].as_f64().unwrap(),
+        v["stabilize"]["shake_after_pct"].as_f64().unwrap(),
+    );
+    assert!(before > 1.0 && after < before / 2.0, "{v}");
+    let o = common::bin()
+        .current_dir(d.path())
+        .env("SCRIPTVOX_FFMPEG", &ff)
+        .args(["edit", "shaky.mp4", "--stabilize", "--tilt", "2", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+}
