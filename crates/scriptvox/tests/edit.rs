@@ -2391,3 +2391,72 @@ fn keep_at_copy_copies_and_falls_back() {
         .unwrap();
     assert_eq!(o.status.code(), Some(2));
 }
+
+// Licence backlog row 11: `--caption-size large@auto` works on the input as it is, and needs the face finder.
+#[test]
+fn caption_auto_is_refused_where_it_cannot_work() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let st = std::process::Command::new(&ff)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=320x240:d=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=d=3",
+        ])
+        .args(["-shortest", "-c:v", "libx264", "-c:a", "aac"])
+        .arg(d.path().join("a.mp4"))
+        .status()
+        .unwrap();
+    assert!(st.success());
+    std::fs::write(
+        d.path().join("a.srt"),
+        "1\n00:00:00,500 --> 00:00:02,000\nHello there\n",
+    )
+    .unwrap();
+    let run = |extra: &[&str]| -> Value {
+        let mut args = vec![
+            "edit",
+            "a.mp4",
+            "--captions-file",
+            "a.srt",
+            "--caption-size",
+            "large@auto",
+            "--json",
+        ];
+        args.extend_from_slice(extra);
+        let o = common::bin()
+            .current_dir(d.path())
+            .env("SCRIPTVOX_FFMPEG", &ff)
+            .env("SCRIPTVOX_DATA", d.path().join("data"))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(2),
+            "{}",
+            String::from_utf8_lossy(&o.stdout)
+        );
+        serde_json::from_slice(&o.stdout).unwrap()
+    };
+    let v = run(&["--speed", "1.5"]);
+    assert!(
+        v["error"]["message"].as_str().unwrap().contains("as it is"),
+        "{v}"
+    );
+    let v = run(&[]);
+    assert!(
+        v["error"]["fix"]
+            .as_str()
+            .unwrap()
+            .contains("setup face-restore"),
+        "{v}"
+    );
+}

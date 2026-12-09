@@ -1443,10 +1443,10 @@ pub fn run(mut a: Args) -> Envelope {
         .as_deref()
         .and_then(|s| s.rsplit_once('@'))
     {
-        if !matches!(at, "top" | "middle" | "bottom") {
+        if !matches!(at, "top" | "middle" | "bottom" | "auto") {
             return fail(
                 Exit::Usage,
-                format!("--caption-size {size}@{at}: the place is top, middle or bottom"),
+                format!("--caption-size {size}@{at}: the place is top, middle, bottom or auto"),
                 "Example: --caption-size large@top.",
             );
         }
@@ -1460,6 +1460,35 @@ pub fn run(mut a: Args) -> Envelope {
                 "captions at the top are not with --hook or --captions-second: they use that space",
                 "Keep the captions at the bottom with a larger size, or drop --hook and --captions-second.",
             );
+        }
+        // `@auto`: each page keeps off the faces of the input's own picture and times (`caption_place.rs`).
+        if at == "auto" {
+            if a.cut_silence
+                || a.cut_still
+                || a.cut_fillers
+                || a.cut_retakes
+                || a.keep.is_some()
+                || a.keep_words.is_some()
+                || a.speed.is_some()
+                || a.duration.is_some()
+                || a.reframe.is_some()
+                || a.fit.is_some()
+                || a.track
+                || a.lipsync.is_some()
+            {
+                return fail(
+                    Exit::Usage,
+                    "--caption-size ...@auto finds the faces in the input as it is: not with a cut, --speed, --duration, --reframe or --lipsync",
+                    "Cut or reframe first, then run `scriptvox edit <result> --captions --caption-size large@auto`. --from/--to may stay.",
+                );
+            }
+            if !(crate::faces::ready() || crate::faces::restore_ready()) {
+                return fail(
+                    Exit::Usage,
+                    "--caption-size ...@auto needs the face finder, which is not set up",
+                    "Run `scriptvox setup face-restore` (the finder, about 340 MB, once), then the same edit again.",
+                );
+            }
         }
     }
     if let Some(r) = a.reframe.take() {
@@ -3867,6 +3896,42 @@ fn write_captions(
     st.emphasis = found;
     st.second_speaker = second_speaker;
     let mut ass = crate::captions::to_ass(&pages, &words, &st);
+    // `@auto`: each page at the bottom unless it covers a face in its time; then the top or the middle.
+    let mut placed = None;
+    if a.caption_at.as_deref() == Some("auto") {
+        let from = a.from.unwrap_or(0.0);
+        let faces = crate::faces::detect(ff, &a.input, (w, h)).map_err(|e| {
+            (
+                Exit::Error,
+                format!("the face finder failed: {e}"),
+                "Run the edit again, or give --caption-size large@bottom.",
+            )
+        })?;
+        // The finder samples the input; the captions run from --from.
+        let faces: Vec<_> = faces.into_iter().map(|(t, b)| (t - from, b)).collect();
+        let spans: Vec<(f64, f64, usize)> = pages
+            .iter()
+            .map(|p| (p.start, p.end, p.lines.len()))
+            .collect();
+        let top = a.hook.is_none() && second.is_none();
+        let places = crate::caption_place::choose(
+            &spans,
+            &faces,
+            (w, h),
+            size as f32 * 1.25,
+            st.margin_v as f32,
+            top,
+        );
+        if let Some(moved) = crate::caption_place::apply(&ass, &places, h) {
+            ass = moved;
+            let count = |p| places.iter().filter(|x| **x == p).count();
+            placed = Some(
+                json!({"pages": places.len(), "bottom": count(crate::caption_place::Place::Bottom),
+                "top": count(crate::caption_place::Place::Top), "middle": count(crate::caption_place::Place::Middle),
+                "samples_with_faces": faces.iter().filter(|f| !f.1.is_empty()).count()}),
+            );
+        }
+    }
     // The same order as `make`: the style line first, then the second line, the hook and the label.
     ass = a.caption_style.apply(&ass, w.min(h));
     if let Some((fam2, size2, lines)) = &second {
@@ -3931,7 +3996,7 @@ fn write_captions(
     std::fs::write(work.join("captions.ass"), ass)
         .map_err(|e| (Exit::Error, e.to_string(), "Check the folder is writable."))?;
     Ok(
-        json!({"words": words.len(), "pages": pages.len(), "lang": lang, "style": style, "second_lines": second.as_ref().map(|s| s.2.len()), "emphasis_not_heard": missing, "emphasis_at": emphasis_at, "term_fixes": term_fixes, "text_gate": text_gate, "masked": masked}),
+        json!({"words": words.len(), "pages": pages.len(), "lang": lang, "style": style, "second_lines": second.as_ref().map(|s| s.2.len()), "emphasis_not_heard": missing, "emphasis_at": emphasis_at, "term_fixes": term_fixes, "text_gate": text_gate, "masked": masked, "placement": placed}),
     )
 }
 

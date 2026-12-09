@@ -9,7 +9,8 @@ pub const MAX_OUTLINE: f64 = 12.0;
 /// `caption_outline` and `caption_box` (`make`, `resume`), and the flags of `edit`, `dub` and `clips`.
 #[derive(Debug, Clone, Default, clap::Args)]
 pub struct Style {
-    /// Caption size: small, normal, large or 50% to 200%. In `edit`, `large@top` or `@middle` also places them.
+    /// Caption size: small, normal, large or 50% to 200%. In `edit`, `large@top` or `@middle` also places them, and
+    /// `@auto` moves each page off the faces (needs `setup face-restore`).
     #[arg(long = "caption-size", value_name = "SIZE")]
     pub size: Option<String>,
     /// Caption outline: 0 to 12 px.

@@ -270,3 +270,4 @@ Not done: the local image model was not installed on this machine (5 GB, the per
 | Add my website address at the end for 3 seconds | partly: a timed `--hook` needed the length first | 1 | F: `--hook "site.com@-3"`, the last 3 s. |
 | My subtitle file is 2 seconds late, fix it | no: an agent had to guess an offset | 1 | F: `--captions-file late.srt@sync` fits it to the speech (licence backlog row 22). |
 | Cut 0:10 to 0:25 out of my 2-hour recording fast, without losing quality | no: every cut re-encoded the whole kept part | 1 | F: `--keep "0:10-0:25@copy"` copies between keyframes, checks the join, falls back with the reason (licence backlog row 9). |
+| Keep the subtitles off my face | no: one place for the whole video | 1 | F: `--caption-size large@auto` moves each page off the faces in its time (licence backlog row 11). |
