@@ -706,7 +706,8 @@ pub enum Cmd {
         #[arg(long, value_delimiter = ',')]
         tags: Vec<String>,
         /// More copies of the video, comma separated: webm (VP9), av1, hevc, prores (for an editor), hls (a playlist
-        /// with 6 s parts).
+        /// with 6 s parts). `av1@93` (also hevc, webm): the smallest copy whose picture still scores VMAF 93, found by
+        /// a few short probe encodes, then scored again whole; written as video.av1.q93.mp4.
         #[arg(long, value_delimiter = ',')]
         format: Vec<String>,
         /// Also write the captions and cards alone on a transparent frame, for an editor: overlay.mov (ProRes 4444)

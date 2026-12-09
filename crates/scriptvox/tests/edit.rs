@@ -2530,3 +2530,37 @@ fn stabilize_steadies_a_shaken_picture() {
         .unwrap();
     assert_eq!(o.status.code(), Some(2));
 }
+
+// Licence backlog row 26: `--format webm@85` searches the CRF, keeps the plain copy apart, and scores the result.
+#[test]
+fn export_format_at_a_vmaf_target() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    clip(&ff, d.path(), "a.mp4");
+    let (code, v) = rv(
+        &ff,
+        d.path(),
+        &["export", "a.mp4", "--dir", "o", "--format", "webm@85,webm"],
+    );
+    assert_eq!(code, Some(0), "{v}");
+    let m: Value =
+        serde_json::from_str(&std::fs::read_to_string(d.path().join("o/metadata.json")).unwrap())
+            .unwrap();
+    let f = m["formats"].as_array().unwrap();
+    assert_eq!(f.len(), 2, "{m}");
+    let q = &f[0]["quality"];
+    assert_eq!(f[0]["file"], "video.q85.webm", "{m}");
+    assert!(
+        q["probes"].as_array().unwrap().len() <= 6 && q["vmaf"].as_f64().is_some(),
+        "{q}"
+    );
+    assert!(d.path().join("o/video.webm").exists() && !d.path().join("o/.probe.webm").exists());
+    for bad in ["prores@90", "webm@120"] {
+        let (code, v) = rv(
+            &ff,
+            d.path(),
+            &["export", "a.mp4", "--dir", "o2", "--format", bad],
+        );
+        assert_eq!(code, Some(2), "{bad}: {v}");
+    }
+}

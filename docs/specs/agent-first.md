@@ -273,3 +273,4 @@ Not done: the local image model was not installed on this machine (5 GB, the per
 | Keep the subtitles off my face | no: one place for the whole video | 1 | F: `--caption-size large@auto` moves each page off the faces in its time (licence backlog row 11). |
 | Make a GIF of the funny part, 0:12 to 0:15 | no: --gif took only the first seconds | 1 | F: `export video.mp4 --gif 0:12-0:15` (eval 9 Dec, sentence 70). |
 | My phone video is shaky, make it steady | no: no fix in edit | 1 | F: `edit clip.mp4 --stabilize`, the shake before and after in the answer (licence backlog row 21). |
+| Make the file as small as you can but keep it looking good | no: fixed CRFs only | 1 | F: `export <run> --format av1@93`, the CRF found by VMAF probes, the whole copy scored (licence backlog row 26). |

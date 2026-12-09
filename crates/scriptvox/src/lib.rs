@@ -100,6 +100,7 @@ pub mod provision;
 pub mod publish;
 pub mod publish_hf;
 pub mod publish_youtube;
+pub mod quality_target;
 pub mod ranges;
 pub mod rank;
 pub mod recipes;

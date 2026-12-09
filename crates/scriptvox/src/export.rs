@@ -237,6 +237,67 @@ fn made_cover(c: &Cover, aspect: &str, out: &Path) -> Result<MadeCover, Box<Enve
 pub const FORMATS: [&str; 5] = ["webm", "av1", "hevc", "prores", "hls"];
 
 /// One more copy of the video: the file (from the export folder) and the FFmpeg arguments after the input. The video
+/// The highest CRF whose probe parts all score `target` VMAF (`quality_target.rs`), and the probes as (crf, worst part).
+#[allow(clippy::too_many_arguments)]
+fn find_crf(
+    ff: &Ffmpeg,
+    mp4: &Path,
+    out: &Path,
+    file: &str,
+    args: &[String],
+    name: &str,
+    target: f64,
+    secs: f64,
+) -> Result<(u32, Vec<Value>), String> {
+    use crate::quality_target as q;
+    let range = q::range(name).ok_or("no CRF range")?;
+    let ext = Path::new(file)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp4");
+    let probe = out.join(format!(".probe.{ext}"));
+    let mut history: Vec<(u32, f64)> = Vec::new();
+    while history.len() < q::PROBES {
+        let Some(crf) = q::next(&history, target, range) else {
+            break;
+        };
+        let mut a = args.to_vec();
+        set_crf(&mut a, crf);
+        let mut worst = f64::MAX;
+        for (start, len) in q::parts(secs) {
+            let mut full = vec![
+                "-ss".into(),
+                format!("{start:.3}"),
+                "-t".into(),
+                format!("{len:.3}"),
+                "-i".into(),
+                std::path::absolute(mp4)
+                    .unwrap_or(mp4.to_path_buf())
+                    .to_string_lossy()
+                    .into_owned(),
+            ];
+            full.extend(a.iter().cloned());
+            full.extend(["-an".into(), probe.to_string_lossy().into_owned()]);
+            ff.run(Path::new("."), &full, None)?;
+            worst = worst.min(q::vmaf(ff, &probe, mp4, start, len, true, 2)?);
+        }
+        history.push((crf, worst));
+    }
+    let _ = std::fs::remove_file(&probe);
+    let (crf, _) = q::pick(&history, target).ok_or("no probe ran")?;
+    let probes = history
+        .iter()
+        .map(|(c, s)| json!({"crf": c, "vmaf": (s * 10.0).round() / 10.0}))
+        .collect();
+    Ok((crf, probes))
+}
+
+fn set_crf(args: &mut [String], crf: u32) {
+    if let Some(i) = args.iter().position(|a| a == "-crf") {
+        args[i + 1] = crf.to_string();
+    }
+}
+
 /// keeps its size, rate and sound level.
 fn format_args(name: &str) -> Option<(&'static str, Vec<&'static str>)> {
     Some(match name {
@@ -690,7 +751,23 @@ pub fn run(mut a: Args) -> Envelope {
 }
 
 fn folder(a: Args) -> Envelope {
-    if let Some(bad) = a.formats.iter().find(|f| !FORMATS.contains(&f.as_str())) {
+    // `av1@93`: a quality target on a format (`quality_target.rs`).
+    if let Some(Err(e)) = a
+        .formats
+        .iter()
+        .find_map(|f| crate::quality_target::parse(f).filter(Result::is_err))
+    {
+        return fail(
+            Exit::Usage,
+            e,
+            "Give av1, hevc or webm with a VMAF from 50 to 99, as in av1@93.",
+        );
+    }
+    if let Some(bad) = a
+        .formats
+        .iter()
+        .find(|f| !FORMATS.contains(&f.split('@').next().unwrap_or(f)))
+    {
         return fail(
             Exit::Usage,
             format!("unknown format \"{bad}\""),
@@ -990,10 +1067,41 @@ fn folder(a: Args) -> Envelope {
     let abs = |p: &Path| std::path::absolute(p).unwrap_or(p.to_path_buf());
     let size_of = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
     let mut copies: Vec<Value> = Vec::new();
-    for name in &a.formats {
+    for asked in &a.formats {
+        let (name, target) = match crate::quality_target::parse(asked) {
+            Some(Ok((n, t))) => (n, Some(t)),
+            _ => (asked.as_str(), None),
+        };
         let Some((file, args)) = format_args(name) else {
             continue;
         };
+        // A target copy has its own name, so `av1@93,av1` keeps both: video.av1.q93.mp4.
+        let file = match target {
+            Some(t) => {
+                let (stem, ext) = file.rsplit_once('.').unwrap_or((file, "mp4"));
+                format!("{stem}.q{t}.{ext}")
+            }
+            None => file.to_string(),
+        };
+        let file = file.as_str();
+        // The format's CRF, replaced by the one the search finds.
+        let mut args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let mut quality = None;
+        if let Some(t) = target {
+            match find_crf(&ff, &mp4, &out, file, &args, name, t, secs) {
+                Ok((crf, probes)) => {
+                    set_crf(&mut args, crf);
+                    quality = Some((t, crf, probes));
+                }
+                Err(e) => {
+                    return fail(
+                        Exit::Error,
+                        format!("format {asked}: {e}"),
+                        "Run export again without the quality target.",
+                    )
+                }
+            }
+        }
         let p = out.join(file);
         if crate::engine_ffmpeg::same_file(&p, &video) {
             return fail(
@@ -1016,7 +1124,7 @@ fn folder(a: Args) -> Envelope {
             return fail(Exit::Error, format!("{name}: {e}"), "Check the folder.");
         }
         let mut full = vec!["-i".to_string(), abs(&mp4).to_string_lossy().into_owned()];
-        full.extend(args.iter().map(|s| s.to_string()));
+        full.extend(args.iter().cloned());
         if hls {
             full.extend(["%03d.ts".to_string(), "index.m3u8".to_string()]);
         } else {
@@ -1072,7 +1180,15 @@ fn folder(a: Args) -> Envelope {
         } else {
             size_of(&p)
         };
-        copies.push(json!({"format": name, "file": file, "codec": got, "bytes": bytes}));
+        let mut copy = json!({"format": name, "file": file, "codec": got, "bytes": bytes});
+        // The whole copy scored again: the probes saw parts only.
+        if let Some((t, crf, probes)) = quality {
+            let whole = crate::quality_target::vmaf(&ff, &p, &mp4, 0.0, secs, false, 5);
+            copy["quality"] = json!({"target_vmaf": t, "crf": crf, "probes": probes,
+                "vmaf": whole.as_ref().ok().map(|v| (v * 10.0).round() / 10.0),
+                "met": whole.as_ref().is_ok_and(|v| *v >= t - 0.5)});
+        }
+        copies.push(copy);
     }
     if let Some(mb) = a.max_mb {
         match max_mb_copy(&ff, &mp4, &out, mb, secs) {
