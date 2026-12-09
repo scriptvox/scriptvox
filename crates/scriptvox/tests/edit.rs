@@ -2662,4 +2662,7 @@ fn edit_caption_look_and_unknown_name() {
     );
     assert_eq!(code, Some(2), "{v}");
     assert!(v["error"]["fix"].as_str().unwrap().contains("punch"), "{v}");
+    let (code, v) = rv(&ff, d.path(), &["clips", "a.mp4", "--captions", "glitter"]);
+    assert_eq!(code, Some(2), "{v}");
+    assert!(v["error"]["fix"].as_str().unwrap().contains("punch"), "{v}");
 }

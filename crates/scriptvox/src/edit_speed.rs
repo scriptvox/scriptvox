@@ -231,6 +231,49 @@ pub fn retime(text: &str, steps: &[Step]) -> String {
     out
 }
 
+/// The slowest the picture goes under a dub line (licence backlog row 5, G018): 0.8 is a 1.25x longer shot.
+pub const SLOW_MIN: f64 = 0.8;
+
+/// A dub line that does not fit at the voice's limit: its start, its source end, the end of its room (the next line's
+/// start or the video's end) and its measured speech in seconds.
+pub struct Over {
+    pub start: f64,
+    pub end: f64,
+    pub room_end: f64,
+    pub spoken: f64,
+}
+
+/// One range per line, over its room, at the fastest speed down to `SLOW_MIN` at which `fits(spoken, slot, room)`
+/// holds once the ease is counted, with the speech 3 percent longer: a read at a new rate is not the same length. `None` when a line needs slower than that, or when there are more than `MAX`.
+/// The idea of slowing the shot under a long line, and of laying later times from the slowed length, is from reading
+/// pyVideoTrans (`videotrans/task/_rate.py`, GPL-3.0); ours goes through the one time map of `edit --speed`.
+pub fn slow_for_lines(over: &[Over], fits: impl Fn(f64, f64, f64) -> bool) -> Option<Vec<Range>> {
+    if over.len() > MAX {
+        return None;
+    }
+    over.iter()
+        .map(|o| {
+            if o.room_end - o.start < MIN_S {
+                return None;
+            }
+            // ponytail: a 0.01 step search, 20 tries at most; a closed form would have to undo the ease.
+            (0..=((1.0 - SLOW_MIN) * 100.0).round() as i32)
+                .map(|k| ((99 - k) as f64 / 100.0).max(SLOW_MIN))
+                .find_map(|speed| {
+                    let r = Range {
+                        from: o.start,
+                        to: o.room_end,
+                        speed,
+                    };
+                    let st = steps(&[r]);
+                    let at = |t: f64| map(&st, t);
+                    let (slot, room) = (at(o.end) - at(o.start), at(o.room_end) - at(o.start));
+                    fits(o.spoken * 1.03, slot, room).then_some(r)
+                })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,5 +415,39 @@ mod tests {
             retime(vtt, &st),
             "WEBVTT\r\n\r\n00:00:01.000 --> 00:00:04.000 line:80%\r\nOne\r\n"
         );
+    }
+
+    #[test]
+    fn slow_ranges_make_every_long_line_fit() {
+        let fits =
+            |spoken: f64, slot: f64, room: f64| crate::fit::fit_line(spoken, slot, room).is_ok();
+        // A 3 s line with 0.5 s to the next one, 4.6 s of speech: 1.31x, past the voice's 1.25x.
+        let over = [Over {
+            start: 10.0,
+            end: 13.0,
+            room_end: 13.5,
+            spoken: 4.6,
+        }];
+        assert!(!fits(4.6, 3.0, 3.5));
+        let r = slow_for_lines(&over, fits).unwrap();
+        assert_eq!(r.len(), 1);
+        assert!(r[0].speed < 1.0 && r[0].speed >= SLOW_MIN, "{r:?}");
+        let st = steps(&r);
+        let (slot, room) = (
+            map(&st, 13.0) - map(&st, 10.0),
+            map(&st, 13.5) - map(&st, 10.0),
+        );
+        // Each line fits with its speech 3 percent longer than measured.
+        assert!(fits(4.6 * 1.03, slot, room), "{slot} {room}");
+        // Order kept: a later time stays later, and moves by the added length.
+        assert!(map(&st, 20.0) > map(&st, 13.5) && map(&st, 13.5) > map(&st, 10.0));
+        // Too long for any slowdown: none.
+        let far = [Over {
+            start: 10.0,
+            end: 13.0,
+            room_end: 13.5,
+            spoken: 9.0,
+        }];
+        assert!(slow_for_lines(&far, fits).is_none());
     }
 }

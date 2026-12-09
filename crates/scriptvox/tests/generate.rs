@@ -4578,6 +4578,8 @@ fn dub_to_asks_the_text_row_once_to_cut_a_line_the_voice_reads_too_long() {
     let (code, v) = run("b.mp4");
     assert_eq!(code, Some(3), "{v}");
     assert_eq!(v["error"]["code"], "SVX_LINES_TOO_LONG", "{v}");
+    // About 2x in a 1 s video: past what a picture slowed to 0.8 makes room for (licence row 5).
+    assert!(v["slow_picture"].is_null(), "{v}");
     assert_eq!(chats(), 4, "one cut ask only: {v}");
     for k in ["translated", "translated_long", "lines"] {
         assert!(

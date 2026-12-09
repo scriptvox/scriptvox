@@ -232,6 +232,16 @@ that adds to the first sentence and does not repeat it), why (under 12 words, in
 pub fn run(mut a: Args) -> Envelope {
     // `--captions punch`: a caption look (`caption_look.rs`); clips has no highlight option.
     crate::caption_look::apply(&mut a.captions, &mut a.caption_style, None);
+    if !["karaoke", "pop", "reveal", "boxed"].contains(&a.captions.as_str()) {
+        return fail(
+            Exit::Usage,
+            format!("unknown caption style {}", a.captions),
+            &format!(
+                "Use --captions karaoke, pop or reveal, or a look: {}.",
+                crate::caption_look::names()
+            ),
+        );
+    }
     // Before any call: a bad style would fail each clip after the talk was heard and scored.
     if let Some((e, fix)) = a.caption_style.check(Some(&a.captions)) {
         return fail(Exit::Usage, e, fix);

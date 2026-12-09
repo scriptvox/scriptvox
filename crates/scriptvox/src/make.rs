@@ -2125,7 +2125,10 @@ pub fn run(mut a: Args) -> Envelope {
         return fail(
             Exit::Usage,
             format!("unknown caption style {c}"),
-            Some("Use \"captions\": \"karaoke\", \"pop\", \"reveal\" or \"none\"."),
+            Some(&format!(
+                "Use \"captions\": \"karaoke\", \"pop\", \"reveal\" or \"none\", or a look: {}.",
+                crate::caption_look::names()
+            )),
         );
     }
     if let Some((e, fix)) = a.caption_style().check(a.captions.as_deref()) {
@@ -8568,8 +8571,8 @@ type ReadVoice<'a> = dyn Fn(Option<i32>, &[Seg], &[String], &Path) -> Result<(Pa
 
 /// Each line is read once and measured. If any line cannot fit, all budgets come back before a second read is paid
 /// for. Then a voice with a rate reads again at the speed its line needs, and `atempo` takes what is left.
-/// ponytail: the third step of the row, a small slowdown of the picture, is not here; a line over the limit stops the
-/// run with its budget. Add it when a real dub needs it: it moves every later time.
+/// A line over the limit stops the run with its budget and, when the picture slowed to 0.8 makes room, `slow_picture`:
+/// the `edit --speed` value and the lines on the slowed video's times (licence backlog row 5).
 fn line_voice(
     ff: &Ffmpeg,
     lines: &[crate::brief::Line],
@@ -8592,21 +8595,54 @@ fn line_voice(
             .map(|f| words.last().map_or(f, |w| w.end.min(f)))
             .map_err(|e| Box::new(Envelope::fail("make", Exit::Error, e, None)))
     };
-    let (mut first, mut over) = (vec![], vec![]);
+    let (mut first, mut over, mut slow) = (vec![], vec![], vec![]);
     for (i, l) in lines.iter().enumerate() {
         let (wav, words) = read_line(i, None)?;
         let spoken = seconds(&wav, &words)?;
         let room = line_room(lines, i, base_len);
         match fit::fit_line(spoken, l.end - l.start, room) {
             Ok(f) => first.push((wav, words, f, spoken)),
-            Err(need) => over.push(json!({
+            Err(need) => over.push({
+                slow.push(crate::edit_speed::Over {
+                    start: l.start,
+                    end: l.end,
+                    room_end: l.start + room,
+                    spoken,
+                });
+                json!({
                 "line": i + 1, "start": l.start, "end": l.end, "speed_needed": (need * 100.0).round() / 100.0,
                 "chars": l.text.chars().count(),
                 "budget_chars": fit::line_budget(l.text.chars().count(), spoken, room),
-            })),
+                })
+            }),
         }
     }
     if !over.is_empty() {
+        // Licence backlog row 5 (G018): the picture slowed under the long lines, as data. `edit --speed` does it,
+        // with the sound, and the lines move through the same time map (`dub-lines.md`).
+        let slowed = crate::edit_speed::slow_for_lines(&slow, |s, sl, r| fit::fit_line(s, sl, r).is_ok())
+            .map(|ranges| {
+                let st = crate::edit_speed::steps(&ranges);
+                let at = |t: f64| (crate::edit_speed::map(&st, t) * 1000.0).round() / 1000.0;
+                let moved: Vec<Value> = lines
+                    .iter()
+                    .map(|l| json!({"start": at(l.start), "end": at(l.end), "text": l.text, "voice": l.voice}))
+                    .collect();
+                let speed: Vec<String> = ranges
+                    .iter()
+                    .map(|r| format!("{:.3}-{:.3}@{}", r.from, r.to, r.speed))
+                    .collect();
+                let map: Vec<[f64; 2]> = ranges
+                    .iter()
+                    .flat_map(|r| [[r.from, at(r.from)], [r.to, at(r.to)]])
+                    .collect();
+                json!({"speed": speed.join(","), "lines": moved, "map": map})
+            });
+        let fix = if slowed.is_some() {
+            "Cut each line in `line_budgets` to its `budget_chars`. Or slow the picture under them: `scriptvox edit <base video> --speed <slow_picture.speed> --out slow.mp4`, then run again on slow.mp4 with the lines in `slow_picture.lines` (in `dub`: --lines a file of them); move any other time of the brief by `slow_picture.map`."
+        } else {
+            "Cut each line in `line_budgets` to its `budget_chars`."
+        };
         return Err(Box::new(
             Envelope::fail_code(
                 "make",
@@ -8618,9 +8654,10 @@ fn line_voice(
                     lines.len(),
                     fit::LINE_MAX
                 ),
-                Some("Cut each line in `line_budgets` to its `budget_chars`.".into()),
+                Some(fix.into()),
             )
-            .with("line_budgets", json!(over)),
+            .with("line_budgets", json!(over))
+            .with("slow_picture", slowed.unwrap_or(Value::Null)),
         ));
     }
     let (mut inputs, mut filters, mut mix, mut events, mut report) =

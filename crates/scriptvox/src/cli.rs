@@ -1205,7 +1205,7 @@ pub enum Cmd {
         /// Keep the subject in the crop (sends frames to your vision service, slower).
         #[arg(long)]
         track: bool,
-        /// Caption style: karaoke, pop or reveal.
+        /// Caption style: karaoke, pop, reveal or a look (punch...).
         #[arg(long, default_value = "pop")]
         captions: String,
         #[command(flatten)]

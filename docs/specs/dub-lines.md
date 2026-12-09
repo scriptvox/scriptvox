@@ -1,6 +1,6 @@
 # Dub lines on the source's times (G018, 6 Nov 2026)
 
-`fit.rs` fits only the whole narration, so one long sentence moves every later line away from its picture. Dubbing tools (studied by behaviour and public docs: pyVideoTrans, VoiceStudio, ElevenLabs, Synthesia) keep each line on its source time. No code was read for this.
+`fit.rs` fits only the whole narration, so one long sentence moves every later line away from its picture. Dubbing tools (pyVideoTrans, VoiceStudio, ElevenLabs, Synthesia) keep each line on its source time. The fit steps below came from their behaviour and docs; the picture slowdown came from reading pyVideoTrans's code (see "Slow the picture").
 
 ## Brief
 
@@ -15,6 +15,29 @@
 5. Past that: exit 3, `SVX_LINES_TOO_LONG`, nothing rendered, and `line_budgets` holds `budget_chars` for every line over. A second read is not paid for until all lines fit.
 
 A voice with a rate (Edge, ElevenLabs) reads the line again at that speed, and `atempo` takes what is left. The open voice takes only `atempo`. `plan` gives the same check from an estimate, as warning `line_fit`. `metrics.lines` reports `ran_s`, `borrowed_s`, `rate_pct` and `tempo`. Both limits are constants in `fit.rs`, set by judgement, not by a listening test.
+
+## Slow the picture (licence backlog row 5, 10 Dec 2026)
+
+When a line is over the limit, the same answer (exit 3, `SVX_LINES_TOO_LONG`) also gives `slow_picture` if slowing the picture under the long lines makes them fit:
+
+- `speed`: the value for `scriptvox edit <base video> --speed ...`, one range per long line, from its start to the next line's start (or the video's end), down to 0.8 at most. `edit --speed` slows the sound with the picture, pitch kept, with its 0.4 s ease at each end.
+- `lines`: all the lines on the slowed video's times.
+- `map`: source time to new time at each range's ends, for any other time of the brief (cutaways, `captions_second` times).
+
+The agent runs the `edit`, then the same `make` or `dub --lines` on the slowed video with `slow_picture.lines`. The range is picked so the line fits with its speech 3 percent longer than measured, because the second run reads the line at a new rate. Past 0.8, or past 8 long lines, `slow_picture` is `null` and only the budgets remain. `budget_chars` is always given.
+
+From reading pyVideoTrans (`videotrans/task/_rate.py`, commit `f019412d`, GPL-3.0): it cuts each line's shot and slows it with `setpts` to the dub's length, up to a cap, or shares the overrun half and half with the voice's speed-up when both are on; then it lays the later times from each slowed shot's measured length. Ours keeps our fit order (rate, gap, voice limit first) and slows the picture only for what is left, as data through the one time map of `edit --speed`. VoiceStudio, ComeCut and Clips Kitty were not read.
+
+Real run, 10 Dec 2026, Edge English, 3 lines on a 24 s video, line 2 of 83 characters in 3.5 s of room:
+
+| Check | Result |
+|---|---|
+| First `make` | exit 3, `speed_needed` 1.38, `budget_chars` 75, `slow_picture.speed` `5.000-8.500@0.86` |
+| A line of 111 characters (1.81x) | `slow_picture` null |
+| `edit --speed` | 24.51 s, the map said 24.503 |
+| Picture, by a burned-in source clock | at 9.003 s the source's 8.52 s; at 12.6 s the source's 12.08 s (each within a frame of the map) |
+| Second `make` on the slowed video | all lines fit: line 2 at +20 percent rate, 0.53 s borrowed |
+| Voice starts (`silencedetect`) | 1.25, 5.21 and 9.25 s: each the line's start plus the voice's 0.2 s lead-in |
 
 ## Measured, 6 Nov 2026
 
@@ -43,6 +66,6 @@ The estimate stays a little high on purpose: a warning is cheap, and `make` meas
 
 ## Not done
 
-- The row's last step, a small slowdown of the picture. It moves every later time, so it waits for a real dub that needs it.
+- The picture slowdown inside one `make`: it is given as data for two calls. The source sound's sync after the slowed span was not measured on this run (its sound had no gaps); it rests on the `edit --speed` tests.
 - A paid voice and the open voice: Edge only. The open voice path is `atempo` and did not run on a real line.
 - Lip sync with lines, and `tts: none` on real text beyond the test.
