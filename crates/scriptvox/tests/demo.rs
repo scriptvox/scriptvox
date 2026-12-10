@@ -59,11 +59,10 @@ fn golden_kinetic_twice() {
     let (a, b) = (d.path().join("a.mp4"), d.path().join("b.mp4"));
     assert_eq!(demo(&a, &["--golden"], None).0, 0);
     assert_eq!(demo(&b, &["--golden"], None).0, 0);
-    assert_eq!(
-        std::fs::read(&a).unwrap(),
-        std::fs::read(&b).unwrap(),
-        "two runs differ"
-    );
+    // Failed once under load (10 Dec) and not in 8 runs after: a mismatch keeps both files to compare.
+    if std::fs::read(&a).unwrap() != std::fs::read(&b).unwrap() {
+        panic!("two runs differ: both kept in {}", d.keep().display());
+    }
 
     let meta: Value =
         serde_json::from_str(&std::fs::read_to_string(golden_dir().join("meta.json")).unwrap())

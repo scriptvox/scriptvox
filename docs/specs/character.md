@@ -240,3 +240,13 @@ other words for a hidden face pass, and a word can match inside a longer word.
 
 Not done: a face similarity score (by eye only); a pet; a clip from these stills; a GPU row with the new prompt
 order; a `prompt` only character with the new order; a second seed.
+
+## A place or an object (licence backlog row 23, G095, 10 Dec 2026)
+
+- `"kind": "person"` (default), `"place"` or `"object"` on a character. The same mechanism: one reference picture, kept in the store, given to every scene that names it in `who`.
+- The reference picture's words: a person keeps `<prompt>, full body, standing, plain grey background` (the words of 2 Dec, so pictures already made stay in the store); a place gets `<prompt>, a wide establishing view of the whole place, no people`; an object gets `<prompt>, the object alone, centred, plain light grey background, even light, no people`. Before this, a place was asked "full body, standing".
+- `views`: a place takes none (exit 2, "a place has one picture"); an object takes a number, 1 to 3, with object words ("the same object as in the reference picture, same shape, colours and markings"); an object with angle names is refused (they describe a body).
+- The `character_face` warning (a scene's words that hide a face) is only for a person: a place in a "reading" scene gives none (plan run, 10 Dec; the same brief with the place left a person warns).
+- Not run: a real picture of a place or an object (the image row is the GPU service, which needs the owner's yes). The views' words have a unit test; the reference picture's words have none.
+- From reading ArcReel's asset sheet templates (`lib/prompts/prompt_templates/templates/partials/asset/sheet/`, commit `548133f2`, AGPL-3.0): a scene is one wide establishing picture with nobody in it, a prop one picture on plain light grey, a character three views. Our words are our own.
+

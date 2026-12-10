@@ -438,6 +438,39 @@ fn a_comfy_graph_runs_by_role_on_the_same_admission_path() {
     assert_eq!(g["prompt"]["7"]["inputs"]["text"], "bad hands");
     assert_eq!(g["prompt"]["3"]["inputs"]["seed"], 7);
     assert_eq!(g["prompt"]["5"]["inputs"]["height"], 576);
+    // Licence backlog row 18: the same request again is the clip already made, with no new call to the server...
+    let posts = || {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.0.starts_with("POST /prompt"))
+            .count()
+    };
+    let (code, v) = run(&[&args[..], &["--approve", &plan]].concat(), None);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(posts(), 1, "{v}");
+    // ...and an edited workflow is a new request: a new plan id, not the old clip.
+    std::fs::write(
+        d.path().join("wf2.json"),
+        SD_GRAPH.replace("bad hands", "blurry"),
+    )
+    .unwrap();
+    let wf2 = d.path().join("wf2.json");
+    let (code, v) = run(
+        &[
+            "connect",
+            "cf",
+            "--url",
+            &base,
+            "--workflow",
+            wf2.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert_eq!(code, 0, "{v}");
+    let (code, v) = run(&[&args[..], &["--plan"]].concat(), None);
+    assert_eq!(code, 0, "{v}");
+    assert_ne!(v["plan_id"].as_str().unwrap(), plan, "{v}");
 }
 
 #[test]

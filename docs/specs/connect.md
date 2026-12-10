@@ -39,6 +39,15 @@ Ideas and small helpers from a crate under MIT OR Apache-2.0, used as Apache-2.0
 - **Sources.** Documentation pages only, no ComfyUI source. docs.comfy.org says that `/prompt` gives `error` and `node_errors` when validation fails, and that a choice input is a list of texts. The shape inside `node_errors` (`errors` with `type` and `message`, `class_type`) and the `[[...]]` slot in `/object_info` come from one public guide (runflow.io). `extra_info.input_name`, `details` and the type `required_input_missing` are in no page that was read: the code accepts them and does not need them.
 - **Tests.** `tests/connect.rs` with the fake server: a refusal of the documented shape, a body of another shape, a model name the server does not list (no row, no POST), values that are all in the lists, a link in a choice slot. `src/comfy.rs`: slot shapes and answers that are not read. Each new test in `tests/connect.rs` failed before the change. Run: `just ci`. Not run: a real ComfyUI, so the real answer of a server was never seen.
 
+### The same request, the same clip; an edited graph, a new one (licence backlog row 18, 10 Dec 2026)
+
+- A ComfyUI row's request carries `workflow`: the blake3 hash of its graph file (`<config>/comfy/<row>.json`). The plan id, the run folder and every cache key come from the request, so:
+  - the same `generate` again (same prompt, seed, size, picture and graph) gives the clip already made, with no new call to the server;
+  - `connect <row> --workflow` with an edited graph (a new checkpoint, a LoRA, another negative prompt) gives a new plan id and a new clip. Before this, the old clip came back (found 10 Dec; the test `a_comfy_graph_runs_by_role_on_the_same_admission_path` failed without the fix).
+- `workflow` never reaches the server: `comfy::run` fills only the fields of its roles.
+- Limit: ScriptVox sees the graph, not the server's files. A model file replaced on the server under the same name, or a node that reads outside state, gives the old clip again. Give another `--seed`, or `--idempotency-key`, for a new one. ComfyUI's own cache asks such nodes (`IS_CHANGED`); ours cannot.
+- From reading ComfyUI's `comfy_execution/caching.py` (commit `fdeffc24`, GPL-3.0): it keys each node by its class, its inputs and its ancestors in a fixed order, so a change anywhere above a node runs it again. Ours keys the whole graph and our filled fields as one request, because one call gives one file.
+
 ## A service from a data file (third runner, row 25, 10 Nov 2026)
 
 `scriptvox connect <name> --url <base> --spec file.json [--key-name n] [--dry-run]`. For a video or image API that queues jobs and is not OpenAI-shaped. One row, gateway `data-file`, the file kept in `<config>/spec/<row>.json`. The file is data. No code, no conditions.

@@ -337,6 +337,11 @@ pub struct Character {
     /// most 4 references in all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub views: Option<Views>,
+    /// What it is (licence backlog row 23): `person` (default), `place` (one wide picture with no people; no `views`) or
+    /// `object` (the object alone on plain light grey; `views` as a number only). The same mechanism: one reference
+    /// picture kept for every scene that names it in `who`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<Kind>,
     /// A saved persona by name (`scriptvox persona list`): its first picture is `file`, its `about` is `prompt`, and
     /// its voice and look fill the brief's `tts`, `voice` and `look` when the brief has none. A field set here wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -344,6 +349,22 @@ pub struct Character {
     /// Set by scriptvox when the brief loads: the persona's content hash. A change to the persona changes the plan id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona_sha256: Option<String>,
+}
+
+/// What a character is (`Character::kind`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Person,
+    Place,
+    Object,
+}
+
+impl Character {
+    /// A person unless the brief says otherwise.
+    pub fn is_person(&self) -> bool {
+        matches!(self.kind, None | Some(Kind::Person))
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -720,13 +741,17 @@ impl Views {
 
     /// The prompt of view `k` of a character described by `who`. A number keeps the words of 2 Dec 2026, so pictures
     /// already made stay in the store.
-    pub fn prompt(&self, k: usize, who: &str) -> String {
+    pub fn prompt(&self, k: usize, who: &str, object: bool) -> String {
         const OLD: [&str; 3] = [
             "side view, in profile",
             "back view, seen from behind",
             "three quarters view",
         ];
         match self {
+            Views::Count(_) if object => format!(
+                "{who}, the same object as in the reference picture, same shape, colours and markings, {}, the object alone, plain light grey background",
+                OLD[k]
+            ),
             Views::Count(_) => format!(
                 "{who}, the same person as in the reference picture, same face, hair and clothes, {}, full body, standing, plain grey background",
                 OLD[k]
@@ -1176,11 +1201,17 @@ impl Brief {
             if let Some(f) = c.file.as_ref().filter(|f| !f.is_file()) {
                 return Err(format!("character {} does not exist", f.display()));
             }
-            match &c.views {
-                Some(Views::Count(v)) if !(1..=3).contains(v) => {
+            match (c.kind, &c.views) {
+                (Some(Kind::Place), Some(_)) => {
+                    return Err("a place has one picture: drop its `views`".into());
+                }
+                (Some(Kind::Object), Some(Views::Angles(_))) => {
+                    return Err("an object's `views` is a number, 1 to 3 (side, back, three quarters): the angle names describe a body".into());
+                }
+                (_, Some(Views::Count(v))) if !(1..=3).contains(v) => {
                     return Err("a character's `views` is 1 to 3 (side, back, three quarters), or a list of angle names".into());
                 }
-                Some(Views::Angles(l))
+                (_, Some(Views::Angles(l)))
                     if l.is_empty() || (1..l.len()).any(|i| l[..i].contains(&l[i])) =>
                 {
                     return Err("a character's `views` list names 1 to 9 angles, each once".into());
@@ -1501,15 +1532,15 @@ mod tests {
     fn view_prompts_keep_old_words_and_put_named_angles_first() {
         use super::{Angle, Views};
         assert_eq!(
-            Views::Count(2).prompt(1, "a woman"),
+            Views::Count(2).prompt(1, "a woman", false),
             "a woman, the same person as in the reference picture, same face, hair and clothes, back view, seen from behind, full body, standing, plain grey background"
         );
         let named = Views::Angles(vec![Angle::ProfileLeft, Angle::CloseUp]);
         assert_eq!(named.names(), ["profile left", "close up"]);
         assert!(named
-            .prompt(0, "a robot")
+            .prompt(0, "a robot", false)
             .starts_with("Strict side view in profile"));
-        assert!(!named.prompt(1, "a robot").contains("Full body"));
+        assert!(!named.prompt(1, "a robot", false).contains("Full body"));
     }
 
     /// Back takes the left profile (else the right one), made first; with no profile in the list, the reference.
@@ -1530,7 +1561,7 @@ mod tests {
         assert_eq!(Views::Angles(vec![Angle::Back]).parent(0), None);
         assert_eq!(Views::Count(3).order(), [0, 1, 2]);
         assert!(Views::Angles(vec![Angle::FromBelow])
-            .prompt(0, "a robot")
+            .prompt(0, "a robot", false)
             .contains("seen from below: a robot"));
     }
 
@@ -1724,5 +1755,31 @@ mod outside_tests {
             std::path::Path::new("/etc/x")
         );
         assert!(super::lexical(&root.join("a/../b")).starts_with(root));
+    }
+
+    /// Row 23: a place takes no views, an object takes a number of views with object words, and an unknown kind is
+    /// refused.
+    #[test]
+    fn a_place_or_an_object_is_a_character_of_its_own_kind() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("b.json");
+        let load = |c: &str| {
+            std::fs::write(&p, format!(r#"{{"script":"a","character":{c}}}"#)).unwrap();
+            super::Brief::load(&p)
+        };
+        let e = load(r#"{"prompt":"a desert oasis","kind":"place","views":1}"#).unwrap_err();
+        assert!(e.contains("a place has one picture"), "{e}");
+        let e = load(r#"{"prompt":"a red kettle","kind":"object","views":["back"]}"#).unwrap_err();
+        assert!(e.contains("an object's `views` is a number"), "{e}");
+        assert!(load(r#"{"prompt":"a red kettle","kind":"thing"}"#).is_err());
+        let b = load(r#"{"prompt":"a red kettle","kind":"object","views":2}"#).unwrap();
+        assert!(!b.character.as_ref().unwrap().is_person());
+        let v = super::Views::Count(2).prompt(1, "a red kettle", true);
+        assert!(v.contains("same object") && !v.contains("face"), "{v}");
+        assert!(load(r#"{"prompt":"a woman"}"#)
+            .unwrap()
+            .character
+            .unwrap()
+            .is_person());
     }
 }

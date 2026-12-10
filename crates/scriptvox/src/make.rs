@@ -3231,9 +3231,15 @@ pub fn run(mut a: Args) -> Envelope {
         ];
         for (i, g) in gen.iter().enumerate() {
             let scene = a.scenes.as_ref().and_then(|s| s.get(i));
+            let cast = cast_of(&a);
             let Some(s) = g
                 .as_ref()
-                .filter(|g| !g.cast.is_empty())
+                // Only a person has a face to hide (row 23).
+                .filter(|g| {
+                    g.cast
+                        .iter()
+                        .any(|&c| cast.get(c).is_some_and(|c| c.is_person()))
+                })
                 .and(scene)
                 .and_then(|s| s.generate.as_ref())
             else {
@@ -6518,6 +6524,8 @@ struct GenShot {
     extra: Vec<(u32, Value, String, bool)>,
     /// Brief `judge_takes`: each take's score and reason, once the vision service has scored them.
     judge: Option<Vec<(u32, u8, String)>>,
+    /// Brief `judge_takes`, row 15: (challenger, leader, outcome) for each pair asked in both orders.
+    judge_pairs: Vec<(u32, u32, &'static str)>,
     /// `seconds` above the row's longest clip: the segments of a chain (`seconds` is then the whole shot).
     chain: Option<crate::genjob::Chain>,
 }
@@ -6586,6 +6594,15 @@ fn make_takes(
             if let Some((_, score, reason)) = g.judge.iter().flatten().find(|x| x.0 == *n) {
                 t["score"] = json!(score);
                 t["reason"] = json!(reason);
+            }
+            let pairs: Vec<Value> = g
+                .judge_pairs
+                .iter()
+                .filter(|p| p.0 == *n)
+                .map(|p| json!({"against": p.1, "result": p.2}))
+                .collect();
+            if !pairs.is_empty() {
+                t["pairs"] = json!(pairs);
             }
             list.push(t);
         }
@@ -6808,6 +6825,9 @@ fn mid_frame(ff: &Ffmpeg, p: &Path, width: u32, out: &Path) -> Result<Vec<u8>, S
 /// uses the best; a tie keeps the lower take. The shot's request and key then are that take's, so the scene loop takes
 /// it from the store and its checks run on it. `Ok(Some(warning))`: the vision service failed; the scene keeps its
 /// take, and the takes stay in the store.
+/// Takes whose score is this close to the leader's are compared in pairs (row 15).
+const PAIR_GAP: u8 = 2;
+
 #[allow(clippy::too_many_arguments)]
 fn judge_shot(
     ff: &Ffmpeg,
@@ -6854,10 +6874,39 @@ fn judge_shot(
             }
         }
     }
-    let best = scores
+    let mut best = scores
         .iter()
         .max_by_key(|x| (x.1, std::cmp::Reverse(x.0)))
         .map_or(g.take, |x| x.0);
+    // Licence backlog row 15 (G065), after reading SeeCut: a score alone ranks badly (three different takes all scored
+    // 10 in a real run), so each take within PAIR_GAP of the leader's score is shown next to it, in both orders, and
+    // takes the lead only when it wins both. A split keeps the leader. A failed pair call keeps the scores' pick.
+    let top = scores.iter().find(|x| x.0 == best).map_or(0, |x| x.1);
+    let jpg =
+        |n: u32| std::fs::read(dir.join(format!("judge_{}_{n}.jpg", i + 1))).unwrap_or_default();
+    for (n, score, _) in scores.clone() {
+        if n == best || score + PAIR_GAP < top {
+            continue;
+        }
+        milestone(&format!(
+            "{id}: scene {} take {n} against take {best}, both orders",
+            i + 1
+        ));
+        let (a, b) = (jpg(n), jpg(best));
+        let both = crate::judge::first_is_better(vision, &a, &b, &g.prompt, words).and_then(|w1| {
+            crate::judge::first_is_better(vision, &b, &a, &g.prompt, words).map(|w2| (w1, !w2))
+        });
+        let outcome = match both {
+            Ok((true, true)) => "won both orders",
+            Ok((false, false)) => "lost both orders",
+            Ok(_) => "split: the leader stays",
+            Err(_) => "not compared: the vision service failed",
+        };
+        g.judge_pairs.push((n, best, outcome));
+        if outcome == "won both orders" {
+            best = n;
+        }
+    }
     if let Some(e) = g.extra.iter_mut().find(|e| e.0 == best) {
         let input = std::mem::replace(&mut g.input, std::mem::take(&mut e.1));
         let key = std::mem::replace(&mut g.key, std::mem::take(&mut e.2));
@@ -7169,6 +7218,7 @@ fn plan_generated_once(
                 take: 1,
                 extra: Vec::new(),
                 judge: None,
+                judge_pairs: Vec::new(),
                 chain: None,
                 row: row.clone(),
                 image: false,
@@ -7400,6 +7450,7 @@ fn plan_generated_once(
             take: 1,
             extra: Vec::new(),
             judge: None,
+            judge_pairs: Vec::new(),
             row: row.clone(),
             image: needs_i2v,
             still: false,
@@ -7576,8 +7627,17 @@ fn character_request(
     c: &crate::brief::Character,
     row: &crate::generators::Generator,
 ) -> (Value, String) {
+    // Row 23, after reading ArcReel's asset sheets: a place is one wide view with nobody in it, an object stands alone
+    // on plain grey; a person keeps the words of 2 Dec, so pictures already made stay in the store.
+    let framing = match c.kind {
+        Some(crate::brief::Kind::Place) => "a wide establishing view of the whole place, no people",
+        Some(crate::brief::Kind::Object) => {
+            "the object alone, centred, plain light grey background, even light, no people"
+        }
+        _ => "full body, standing, plain grey background",
+    };
     let mut prompt = format!(
-        "{}, full body, standing, plain grey background",
+        "{}, {framing}",
         c.prompt
             .as_deref()
             .unwrap_or_default()
@@ -8113,10 +8173,9 @@ fn view_request(
         .as_deref()
         .unwrap_or("the person")
         .trim_end_matches(['.', ' ']);
-    let mut prompt = c
-        .views
-        .as_ref()
-        .map_or_else(String::new, |v| v.prompt(k, who));
+    let mut prompt = c.views.as_ref().map_or_else(String::new, |v| {
+        v.prompt(k, who, c.kind == Some(crate::brief::Kind::Object))
+    });
     if let Some(st) = &a.style {
         prompt = format!("{prompt}, {st}");
     }

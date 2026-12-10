@@ -1339,7 +1339,7 @@ impl Generator {
         if self.kind == "video.gen" {
             return self.input(&r.prompt, r.seconds, &r.aspect, r.image.as_deref());
         }
-        let mut v = self.extra.clone();
+        let mut v = self.base();
         let mut put = |k: &str, x: Option<serde_json::Value>| {
             if let Some(x) = x {
                 v.insert(k.into(), x);
@@ -1400,6 +1400,22 @@ impl Generator {
         serde_json::Value::Object(v)
     }
 
+    /// The row's fixed fields, and on a ComfyUI row the hash of its graph file: every cache key and plan id is made
+    /// from the request, so an edited workflow (a new checkpoint, a LoRA) is a new request, not the old clip again
+    /// (licence backlog row 18). `comfy::run` reads only the fields of its roles, so this one never reaches the server.
+    fn base(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut v = self.extra.clone();
+        if self.gateway == COMFYUI {
+            if let Ok(bytes) = std::fs::read(crate::comfy::file_for(&self.name)) {
+                v.insert(
+                    "workflow".into(),
+                    format!("blake3:{}", blake3::hash(&bytes).to_hex()).into(),
+                );
+            }
+        }
+        v
+    }
+
     /// The request body for one clip. `image_url` (a URL or a data URI) selects image to video.
     pub fn input(
         &self,
@@ -1409,7 +1425,7 @@ impl Generator {
         image_url: Option<&str>,
     ) -> serde_json::Value {
         let d = self.duration_for(seconds);
-        let mut v = self.extra.clone();
+        let mut v = self.base();
         v.insert("prompt".into(), prompt.into());
         v.insert("aspect_ratio".into(), aspect.into());
         v.insert(

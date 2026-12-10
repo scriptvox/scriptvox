@@ -36,6 +36,7 @@ Real run, 10 Dec 2026, Edge English, 3 lines on a 24 s video, line 2 of 83 chara
 | A line of 111 characters (1.81x) | `slow_picture` null |
 | `edit --speed` | 24.51 s, the map said 24.503 |
 | Picture, by a burned-in source clock | at 9.003 s the source's 8.52 s; at 12.6 s the source's 12.08 s (each within a frame of the map) |
+| `dub fv.mp4 --lines` with the same lines | the same exit 3 with `slow_picture` in the answer |
 | Second `make` on the slowed video | all lines fit: line 2 at +20 percent rate, 0.53 s borrowed |
 | Voice starts (`silencedetect`) | 1.25, 5.21 and 9.25 s: each the line's start plus the voice's 0.2 s lead-in |
 

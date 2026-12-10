@@ -114,6 +114,63 @@ pub fn parse_take(reply: &str) -> Result<(u8, String), String> {
     Ok((score as u8, reason))
 }
 
+/// Two takes of one shot side by side: is the first picture the better one? Licence backlog row 15 (G065), after
+/// reading SeeCut (PolyForm NC): a score alone is a poor ranking (measured 10 Dec 2026 with Qwen3.8-27B: a sharp face,
+/// the same face blurred and a crop through the eyes all scored 10 under two of three prompts), while "which of these
+/// two" gave the same answer in both orders and under all three prompts. The caller asks both orders.
+pub fn first_is_better(
+    endpoint: &str,
+    first: &[u8],
+    second: &[u8],
+    prompt: &str,
+    words: &str,
+) -> Result<bool, (Exit, String)> {
+    let pic = |jpg: &[u8]| {
+        json!({"type": "image_url", "image_url": {"url": format!(
+            "data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg))}})
+    };
+    let text = format!(
+        "These are two takes of one shot of a video. The shot should show: {prompt}. The words said over it: {words}. \
+         Which take shows it better: the right subject first, then what it does and where, then a clean, finished \
+         picture? Reply with JSON: {{\"better\": \"first\" or \"second\", \"reason\": \"one short sentence\"}}."
+    );
+    let body = json!({
+        "model": vision_model(),
+        "temperature": 0,
+        "max_tokens": 160,
+        "messages": [{"role": "user", "content": [pic(first), pic(second), {"type": "text", "text": text}]}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "pair", "schema": {
+            "type": "object",
+            "properties": {"better": {"type": "string", "enum": ["first", "second"]}, "reason": {"type": "string"}},
+            "required": ["better", "reason"]
+        }}},
+        "chat_template_kwargs": {"enable_thinking": false}
+    });
+    let mut last = String::new();
+    for _ in 0..2 {
+        if crate::plan::local_only() && !crate::http_rows::local_host(endpoint) {
+            return Err((Exit::NeedsInput, crate::plan::LOCAL_ONLY_STOP.to_string()));
+        }
+        let reply = post(endpoint, &body)?;
+        match crate::text_rows::first_json(&reply)
+            .and_then(|v| v["better"].as_str().map(String::from))
+        {
+            Some(b) if b == "first" => return Ok(true),
+            Some(b) if b == "second" => return Ok(false),
+            _ => {
+                last = format!(
+                    "no \"better\": first or second in the reply: {}",
+                    reply.chars().take(120).collect::<String>()
+                )
+            }
+        }
+    }
+    Err((
+        Exit::Error,
+        format!("vision reply for a pair of takes: {last}"),
+    ))
+}
+
 pub const DEFAULT_MODEL: &str = "Qwen/Qwen3.8-27B";
 
 pub struct Args {

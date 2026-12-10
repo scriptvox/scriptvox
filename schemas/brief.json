@@ -221,6 +221,17 @@
             "null"
           ]
         },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Kind2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it is (licence backlog row 23): `person` (default), `place` (one wide picture with no people; no `views`) or\n`object` (the object alone on plain light grey; `views` as a number only). The same mechanism: one reference\npicture kept for every scene that names it in `who`."
+        },
         "name": {
           "description": "The name scenes use in `who` (brief `characters`).",
           "type": [
@@ -530,6 +541,15 @@
           "type": "string"
         }
       ]
+    },
+    "Kind2": {
+      "description": "What a character is (`Character::kind`).",
+      "enum": [
+        "person",
+        "place",
+        "object"
+      ],
+      "type": "string"
     },
     "Line": {
       "additionalProperties": false,

@@ -26,7 +26,19 @@ ViMax makes two keyframes per shot and a judge picks one. Own design, ideas only
   (`SCRIPTVOX_VISION_URL` or the file `vision-url`, model `SCRIPTVOX_VISION_MODEL` or `vision-model`) gets one request
   per take: a frame from the middle (a still is itself, 512 px), the shot prompt and the scene words. It answers strict
   JSON `{"score": 0 to 10, "reason": "one sentence"}` (`response_format` json_schema, temperature 0); a reply that
-  cannot be read is asked once more. The highest score wins; a tie keeps the lower take.
+  cannot be read is asked once more. The highest score leads; a tie keeps the lower take.
+- Pairs (licence backlog row 15, 10 Dec 2026): each other take whose score is within 2 of the leader's is shown next to
+  it, both pictures in one request, twice with the order swapped: "which take shows it better", strict JSON
+  `{"better": "first" or "second", "reason": ...}`. It takes the lead only when it wins both orders; a split keeps the
+  leader. `takes.json` gives each challenger's `pairs`: `against` and `result` (`won both orders`, `lost both orders`,
+  `split: the leader stays`, or `not compared: the vision service failed`, which keeps the scores' pick). Cost: up to
+  2 more vision requests per close take; a take far below the leader asks nothing more.
+- Why, measured 10 Dec 2026 on Qwen3.8-27B with three takes from the tool-made face (sharp; the same blurred and
+  faded; a crop through the eyes) under three wordings of the shot prompt: the scores were 10/9/9, 10/10/10 and
+  10/10/10, so the scores alone picked take 1 whatever it was; the pairs gave sharp over blurred over crop, the same in
+  both orders under all three wordings. The pairs were run by a script with the same request as `first_is_better`,
+  not by `make`; `make` with pairs ran against the fake service only (`a_vision_judge_picks...`: a 7/7 tie, take 2
+  wins both orders and is used).
 - The scene then uses that take: the scene loop takes it from the store, so the clip check, `ambience`, `upscale` and
   `smooth` run on the pick. `takes.json` and the result `takes` give `score` and `reason` on every take; `used` marks
   the pick. The pick goes into the run's `request.json` as the scene's `generate.take`.

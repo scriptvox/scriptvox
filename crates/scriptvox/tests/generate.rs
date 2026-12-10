@@ -1717,16 +1717,19 @@ fn a_vision_judge_picks_the_best_take_and_resume_take_overrides_it() {
         .collect();
     assert_eq!(judge.len(), 2, "{plan}");
     assert_eq!(judge[0]["network"], false, "{plan}");
-    // Scene 1: take 2 is better. Scene 2: a tie keeps take 1. A thinking part before the JSON is passed over.
+    // Scene 1: take 2 is better by far, no pair. Scene 2: a tie, so take 2 is shown next to take 1 in both orders
+    // and wins both (row 15). A thinking part before the JSON is passed over.
     *e.fake.chat_answers.lock().unwrap() = vec![
         r#"{"score": 2, "reason": "a city street, not dunes"}"#.into(),
         r#"I see {sand}. {"score": 9, "reason": "dunes in low morning light"}"#.into(),
         r#"{"score": 7, "reason": "birds by water"}"#.into(),
         r#"{"score": 7, "reason": "birds by water too"}"#.into(),
+        r#"{"better": "first", "reason": "take 2 first: sharper birds"}"#.into(),
+        r#"{"better": "second", "reason": "take 2 second: sharper birds"}"#.into(),
     ];
     let (code, v) = scriptvox(&["make", "--brief", "b.json", "--json"]);
     assert_eq!(code, Some(0), "{v}");
-    assert_eq!(e.fake.chats.load(Ordering::SeqCst), 4, "{v}");
+    assert_eq!(e.fake.chats.load(Ordering::SeqCst), 6, "{v}");
     let made = e.submits();
     assert_eq!(made, 4, "each take is made once: {v}");
     let used = |r: &Value| -> Vec<(u64, u64)> {
@@ -1738,7 +1741,12 @@ fn a_vision_judge_picks_the_best_take_and_resume_take_overrides_it() {
             .map(|t| (t["scene"].as_u64().unwrap(), t["take"].as_u64().unwrap()))
             .collect()
     };
-    assert_eq!(used(&v), vec![(1, 2), (2, 1)], "{v}");
+    assert_eq!(used(&v), vec![(1, 2), (2, 2)], "{v}");
+    assert_eq!(
+        v["takes"][3]["pairs"],
+        serde_json::json!([{"against": 1, "result": "won both orders"}]),
+        "{v}"
+    );
     let t = &v["takes"][1];
     assert_eq!(
         (t["score"].as_u64(), t["reason"].as_str()),
@@ -1749,14 +1757,14 @@ fn a_vision_judge_picks_the_best_take_and_resume_take_overrides_it() {
     // A plain resume keeps the pick: no question, no new take.
     let (code, r) = scriptvox(&["resume", id, "--wait", "--json"]);
     assert_eq!(code, Some(0), "{r}");
-    assert_eq!(used(&r), vec![(1, 2), (2, 1)], "{r}");
-    assert_eq!(e.fake.chats.load(Ordering::SeqCst), 4, "{r}");
+    assert_eq!(used(&r), vec![(1, 2), (2, 2)], "{r}");
+    assert_eq!(e.fake.chats.load(Ordering::SeqCst), 6, "{r}");
     assert_eq!(e.submits(), made, "{r}");
     // The person picks scene 1 take 1: the judge does not ask again.
     let (code, r) = scriptvox(&["resume", id, "--take", "1=1", "--wait", "--json"]);
     assert_eq!(code, Some(0), "{r}");
-    assert_eq!(used(&r), vec![(1, 1), (2, 1)], "{r}");
-    assert_eq!(e.fake.chats.load(Ordering::SeqCst), 4, "{r}");
+    assert_eq!(used(&r), vec![(1, 1), (2, 2)], "{r}");
+    assert_eq!(e.fake.chats.load(Ordering::SeqCst), 6, "{r}");
     assert_eq!(e.submits(), made, "{r}");
     // judge_takes with no takes is a usage error.
     std::fs::write(
@@ -4579,7 +4587,7 @@ fn dub_to_asks_the_text_row_once_to_cut_a_line_the_voice_reads_too_long() {
     assert_eq!(code, Some(3), "{v}");
     assert_eq!(v["error"]["code"], "SVX_LINES_TOO_LONG", "{v}");
     // About 2x in a 1 s video: past what a picture slowed to 0.8 makes room for (licence row 5).
-    assert!(v["slow_picture"].is_null(), "{v}");
+    assert!(v.get("slow_picture").is_some_and(|s| s.is_null()), "{v}");
     assert_eq!(chats(), 4, "one cut ask only: {v}");
     for k in ["translated", "translated_long", "lines"] {
         assert!(
