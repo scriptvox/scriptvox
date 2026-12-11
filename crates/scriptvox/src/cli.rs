@@ -770,8 +770,8 @@ pub enum Cmd {
         /// (false for speech alone or a tempo that changes). No row and no network: FFmpeg decodes, the rest is local.
         #[arg(long)]
         beats: bool,
-        /// With --transcript: who speaks, `S1`, `S2` on each word and sentence. Needs a row that tells speakers apart
-        /// (`scribe-fal`, paid, after `--approve`); no free one yet.
+        /// With --transcript: who speaks, `S1`, `S2` on each word and sentence. A row that tells speakers apart
+        /// (`scribe-fal`, paid), else free on the CPU after `scriptvox setup speakers`.
         #[arg(long, requires = "transcript")]
         speakers: bool,
         /// Language of the speech (ar, en); default: detected.

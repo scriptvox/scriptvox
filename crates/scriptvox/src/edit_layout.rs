@@ -240,7 +240,7 @@ pub fn step(a: &Args) -> Step {
                 return done(
                     Exit::Usage,
                     format!("{} names no speaker", file.display()),
-                    "Make it with `scriptvox analyze <video> --transcript --speakers` (a speech to text row that tells speakers apart), or drop --speakers for a plain split.",
+                    "Make it with `scriptvox analyze <video> --transcript --speakers` (free after `scriptvox setup speakers`, or a speech row that tells speakers apart), or drop --speakers for a plain split.",
                 );
             }
             // Panel 1 is S1, panel 2 is S2 (the other way with --swap-speakers): each is dimmed while the other talks.
@@ -266,7 +266,7 @@ pub fn step(a: &Args) -> Step {
         }
         None => findings.push(json!({"gate": "layout_speakers", "status": "warn",
             "detail": "no speaker times: a plain split, no panel is lit",
-            "fix": "Run `scriptvox analyze <video> --transcript --speakers` (a speech to text row that tells speakers apart) and give its transcript JSON to --speakers."})),
+            "fix": "Run `scriptvox analyze <video> --transcript --speakers` (free after `scriptvox setup speakers`, or a speech row that tells speakers apart) and give its transcript JSON to --speakers."})),
     }
     let (size, panel) = if pip {
         ((w / 2 * 2, h / 2 * 2), (0, 0))

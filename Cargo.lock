@@ -1452,6 +1452,7 @@ dependencies = [
  "rusqlite",
  "schemars",
  "scriptvox-kokoro",
+ "scriptvox-speakers",
  "serde",
  "serde_json",
  "sha2",

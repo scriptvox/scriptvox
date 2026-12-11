@@ -95,6 +95,21 @@ strip = 0
 raw = true
 bins = ["voices-v1.0.bin"]
 
+# Speaker labels on the CPU (`scriptvox setup speakers`, licence backlog row 7): the WeSpeaker ResNet34 voice print,
+# CC-BY-4.0, at one Hugging Face revision, by the sha256 Hugging Face publishes. Read by candle's pickle reader, which
+# runs no code from the file.
+[[tool]]
+name = "speakers-wespeaker"
+version = "837717dd"
+target = "any"
+url = "https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM/resolve/837717ddb9ff5507820346191109dc79c958d614/pytorch_model.bin"
+sha256 = "366edf44f4c80889a3eb7a9d7bdf02c4aede3127f7dd15e274dcdb826b143c56"
+size = 26645418
+licence = "CC-BY-4.0"
+strip = 0
+raw = true
+bins = ["pytorch_model.bin"]
+
 # Local speech to text (`scriptvox setup speech-local`): Systran/faster-whisper-small, MIT, at one Hugging Face revision.
 # model.bin by the hash Hugging Face publishes; the others by the sha256 of the first download.
 [[tool]]

@@ -1153,9 +1153,10 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
         }
         Some(Cmd::Setup { what: Some(w), dry_run, accept_gpl, .. }) if w == "voice-local" => setup_voice_local(dry_run, accept_gpl),
         Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "voice-rust" => setup_voice_rust(dry_run),
+        Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "speakers" => setup_speakers(dry_run),
         Some(Cmd::Setup { what: Some(w), dry_run, lang, .. }) if w == "voice-mms" => setup_voice_mms(dry_run, lang.as_deref()),
         Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "fetch" => scriptvox::fetch::setup(dry_run, agent || cli.json || !std::io::stdout().is_terminal()),
-        Some(Cmd::Setup { what: Some(w), .. }) => Envelope::fail("setup", Exit::Usage, format!("unknown setup target {w}"), Some("Use `scriptvox setup`, `scriptvox setup voice-local`, `scriptvox setup voice-rust`, `scriptvox setup voice-mms --lang <code>`, `scriptvox setup speech-local`, `scriptvox setup image-local`, `scriptvox setup fonts`, `scriptvox setup faces`, `scriptvox setup face-restore`, `scriptvox setup presenter`, `scriptvox setup depth`, `scriptvox setup upscale-image`, `scriptvox setup browser` or `scriptvox setup fetch`.".into())),
+        Some(Cmd::Setup { what: Some(w), .. }) => Envelope::fail("setup", Exit::Usage, format!("unknown setup target {w}"), Some("Use `scriptvox setup`, `scriptvox setup voice-local`, `scriptvox setup voice-rust`, `scriptvox setup voice-mms --lang <code>`, `scriptvox setup speech-local`, `scriptvox setup speakers`, `scriptvox setup image-local`, `scriptvox setup fonts`, `scriptvox setup faces`, `scriptvox setup face-restore`, `scriptvox setup presenter`, `scriptvox setup depth`, `scriptvox setup upscale-image`, `scriptvox setup browser` or `scriptvox setup fetch`.".into())),
         Some(Cmd::Setup { dry_run, .. }) => setup(dry_run, cli.use_system),
         Some(Cmd::Doctor { fix, redact, offline }) => doctor(fix, redact, offline, cli.use_system),
         Some(Cmd::Uninstall { purge }) => {
@@ -3703,6 +3704,28 @@ fn models_scan(folder: Option<std::path::PathBuf>) -> Envelope {
             e,
             Some("Check that this folder can be read and the data folder can be written.".into()),
         ),
+    }
+}
+
+/// `setup speakers` (licence backlog row 7): the voice print weights for `analyze --speakers` with no paid row.
+fn setup_speakers(dry_run: bool) -> Envelope {
+    const NOTE: &str = "Speaker labels on the CPU: `analyze --transcript --speakers` labels each sentence S1, S2 with no paid row. The voice print is WeSpeaker ResNet34 (CC-BY-4.0, about 27 MB).";
+    if scriptvox::speakers::ready() {
+        return Envelope::ok("setup")
+            .with("speakers", json!("installed"))
+            .with("notice", json!(NOTE));
+    }
+    if dry_run {
+        let pins: Vec<_> = scriptvox::provision::pin(scriptvox::speakers::PIN)
+            .into_iter()
+            .collect();
+        return scriptvox::doctor::setup_dry_run(&pins).with("notice", json!(NOTE));
+    }
+    match scriptvox::speakers::install_files(&|m| eprintln!("scriptvox: {m}")) {
+        Ok(()) => Envelope::ok("setup")
+            .with("speakers", json!("installed"))
+            .with("notice", json!(NOTE)),
+        Err(e) => scriptvox::doctor::setup_failure(e),
     }
 }
 

@@ -862,13 +862,18 @@ pub fn transcribe_speakers(
     terms: Option<&crate::say::Terms>,
     speakers: bool,
 ) -> Result<(serde_json::Value, f64), Box<Envelope>> {
-    if speakers && crate::opentts::stt_row(true).is_none() {
+    // The local voice prints after a plain transcript (row 7) go first when installed, as the free rows do; a paid row
+    // that tells speakers apart only when they are not.
+    let local_speakers =
+        speakers && (crate::speakers::ready() || crate::opentts::stt_row(true).is_none());
+    if local_speakers && !crate::speakers::ready() {
         return Err(Box::new(fail(
             Exit::NeedsInput,
             "no speech to text row here tells speakers apart",
-            "`scribe-fal` does (paid, a fal key: `scriptvox keys set fal`, then `--approve` of its plan). A free local route is not built yet.",
+            "Run `scriptvox setup speakers` (free, local, about 27 MB), or use `scribe-fal` (paid, a fal key: `scriptvox keys set fal`, then `--approve` of its plan).",
         )));
     }
+    let speakers = speakers && !local_speakers;
     // A paid row only with `--approve` of its own plan (G141), checked once the audio is known.
     let Some(row) = crate::opentts::stt_row(speakers) else {
         return Err(Box::new(fail(
@@ -983,11 +988,28 @@ pub fn transcribe_speakers(
             .sum()
     });
     let pace = (words as f64 / speech.max(1.0) * 60.0).round();
+    let heard = if local_speakers {
+        let n = crate::speakers::label(&wav, &mut all).map_err(|e| {
+            Box::new(fail(
+                Exit::Error,
+                e,
+                "Run `scriptvox setup speakers` again.",
+            ))
+        })?;
+        // The transcript file carries the labels too: `edit --layout --speakers` reads it.
+        v["words"] = json!(all);
+        doc = dir.join(format!("{key}-speakers.json"));
+        std::fs::write(&doc, v.to_string())
+            .map_err(|e| Box::new(fail(Exit::Error, e.to_string(), "Check the folder.")))?;
+        Some(n)
+    } else {
+        None
+    };
     let said = sentences(&all);
     // `media find` searches what was heard (`find_index.rs`).
     crate::find_index::add(Path::new("."), input, &content_key, "speech", &said);
     Ok((
-        json!({"language": v["language"], "text": v["text"], "words": words, "sentences": said, "file": doc, "term_fixes": term_fixes, "row": if fell.get() { &local.name } else { &row.name }, "reads_well": if fell.get() { local.reads_well } else { row.reads_well }, "unreachable_row": fell.get().then_some(&row.name)}),
+        json!({"language": v["language"], "text": v["text"], "words": words, "sentences": said, "file": doc, "term_fixes": term_fixes, "row": if fell.get() { &local.name } else { &row.name }, "reads_well": if fell.get() { local.reads_well } else { row.reads_well }, "unreachable_row": fell.get().then_some(&row.name), "speakers": heard, "speakers_by": local_speakers.then_some("local voice prints")}),
         pace,
     ))
 }

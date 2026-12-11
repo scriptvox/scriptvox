@@ -8,7 +8,7 @@ A podcast or interview clip for a short: both people on screen, the one who talk
 - No `--speakers`: a plain split and a `layout_speakers` warning that says how to get speaker times.
 - Captions, a second call on the result: `edit <layout.mp4> --captions-file <the same file>`. Words of S2 (and any later speaker) light up in light blue, S1 in the accent colour, as in a `make` dialogue.
 - Refused, exit 2: `side` with one video (it is the same video), a tall video with no `--with`, any other edit option in the same call, a speakers file with no speaker, an unknown layout.
-- Local and free. Speaker times need a speech to text row that tells speakers apart (`speakers.md`): today that is a paid row, through `--plan` and `--approve`.
+- Local and free. Speaker times come from `analyze --transcript --speakers`: free on the CPU after `scriptvox setup speakers` (`speakers.md`), or a paid speech row through `--plan` and `--approve`.
 
 Agent call. CLI: `scriptvox analyze talk.mp4 --transcript --speakers --json` (paid row: `--plan`, then `--approve <plan_id>`), take `transcript.file` from the answer, then `scriptvox edit talk.mp4 --layout stack --speakers <file> --out pod.mp4 --json`, then `scriptvox edit pod.mp4 --captions-file <file> --json`. MCP: tool `scriptvox_edit` with `{"input": "talk.mp4", "layout": "stack", "speakers": "<file>", "out": "pod.mp4"}` (add `"swap_speakers": true` to turn the panels round), then `{"input": "pod.mp4", "captions_file": "<file>"}`.
 

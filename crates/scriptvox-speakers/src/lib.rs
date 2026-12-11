@@ -282,6 +282,79 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
     dot / (n(a) * n(b)).max(f32::EPSILON)
 }
 
+/// Two stretches whose voice prints are at least this alike are one speaker. Measured 11 Dec on Edge voices: one
+/// voice 0.80 to 0.82, two voices 0.12 to 0.24 (`speakers.md`).
+// ponytail: one fixed threshold; a per-recording one when real recordings sit near it.
+pub const SAME_SPEAKER: f32 = 0.5;
+
+/// A stretch this short gives no reliable print: it takes the speaker of the nearest stretch in time.
+pub const MIN_PRINT_S: f64 = 1.0;
+
+/// Speakers of stretches, numbered 0, 1, ... in the order they are first heard. `prints[i]` is `None` for a stretch
+/// too short to print. Average-linkage grouping: the two most alike groups join while their mean cosine is at least
+/// `threshold`. A stretch with no print takes the speaker of the nearest printed stretch, in time (`spans`, seconds).
+pub fn speakers(
+    spans: &[(f64, f64)],
+    prints: &[Option<Vec<f32>>],
+    threshold: f32,
+) -> Vec<Option<usize>> {
+    let have: Vec<usize> = (0..prints.len()).filter(|&i| prints[i].is_some()).collect();
+    let mut groups: Vec<Vec<usize>> = have.iter().map(|&i| vec![i]).collect();
+    let sim = |a: &[usize], b: &[usize]| {
+        let mut t = 0.0;
+        for &i in a {
+            for &j in b {
+                t += cosine(
+                    prints[i].as_deref().unwrap_or(&[]),
+                    prints[j].as_deref().unwrap_or(&[]),
+                );
+            }
+        }
+        t / (a.len() * b.len()) as f32
+    };
+    loop {
+        let mut best: Option<(f32, usize, usize)> = None;
+        for a in 0..groups.len() {
+            for b in a + 1..groups.len() {
+                let s = sim(&groups[a], &groups[b]);
+                if s >= threshold && best.is_none_or(|x| s > x.0) {
+                    best = Some((s, a, b));
+                }
+            }
+        }
+        let Some((_, a, b)) = best else { break };
+        let moved = groups.remove(b);
+        groups[a].extend(moved);
+    }
+    let mut label = vec![None; prints.len()];
+    for (g, members) in groups.iter().enumerate() {
+        members.iter().for_each(|&i| label[i] = Some(g));
+    }
+    // Short stretches: the nearest printed stretch in time.
+    let mid = |i: usize| (spans[i].0 + spans[i].1) / 2.0;
+    for i in 0..prints.len() {
+        if label[i].is_none() {
+            label[i] = have
+                .iter()
+                .min_by(|&&a, &&b| (mid(a) - mid(i)).abs().total_cmp(&(mid(b) - mid(i)).abs()))
+                .and_then(|&j| label[j]);
+        }
+    }
+    // Numbered by first time heard.
+    let mut order: Vec<usize> = Vec::new();
+    let mut by_time: Vec<usize> = (0..prints.len()).collect();
+    by_time.sort_by(|&a, &b| spans[a].0.total_cmp(&spans[b].0));
+    for i in by_time {
+        if let Some(g) = label[i].filter(|g| !order.contains(g)) {
+            order.push(g);
+        }
+    }
+    label
+        .into_iter()
+        .map(|g| g.and_then(|g| order.iter().position(|&o| o == g)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,5 +373,24 @@ mod tests {
         let one_s: Vec<f32> = (0..16_000).map(|i| (i as f32 * 0.07).sin() * 0.1).collect();
         let fb = fbank(&one_s);
         assert_eq!((fb.len(), fb[0].len()), (98, 80));
+    }
+
+    #[test]
+    fn prints_group_into_speakers_numbered_by_first_heard() {
+        let v = |x: f32, y: f32| Some(vec![x, y, 0.1]);
+        // B speaks first, then A, B, a short line, A.
+        let spans = [(0.0, 3.0), (3.5, 6.0), (6.5, 9.0), (9.2, 9.6), (10.0, 13.0)];
+        let prints = [v(0.0, 1.0), v(1.0, 0.0), v(0.1, 0.95), None, v(0.95, 0.1)];
+        assert_eq!(
+            speakers(&spans, &prints, SAME_SPEAKER),
+            vec![Some(0), Some(1), Some(0), Some(0), Some(1)]
+        );
+        // One voice throughout is one speaker; nothing printed is no speaker.
+        let one = [v(1.0, 0.0), v(0.9, 0.1), v(0.95, 0.05)];
+        assert_eq!(speakers(&spans[..3], &one, SAME_SPEAKER), vec![Some(0); 3]);
+        assert_eq!(
+            speakers(&spans[..2], &[None, None], SAME_SPEAKER),
+            vec![None, None]
+        );
     }
 }
