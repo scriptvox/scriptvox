@@ -1252,6 +1252,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             "price_source": g.price_source, "price_checked": g.price_checked, "output_terms": g.terms,
             "price_age_days": g.price_age_days(),
             "price_stale": g.price_age_days().is_some_and(|a| a > scriptvox::generators::PRICE_STALE_DAYS),
+            "proven": scriptvox::row_score::proven(g),
         }); if let Some(sc) = score { row["score"] = sc; } row }).collect::<Vec<_>>())
         })
         .with("speech_local", json!({"installed": scriptvox::provision::whisper_ready(), "model": scriptvox::provision::whisper_row_name(), "large_installed": scriptvox::provision::whisper_large_ready(), "arabic": scriptvox::speech_arabic::listing(), "service": scriptvox::generators::local_stt().service()}))

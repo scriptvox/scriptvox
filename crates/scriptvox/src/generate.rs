@@ -1044,7 +1044,10 @@ fn run_row(a: Args) -> Envelope {
                     format!("the clip failed a check: {}", f.detail),
                     f.fix.clone().unwrap_or_default(),
                 ),
-                None => Envelope::ok("generate"),
+                None => {
+                    crate::row_score::record_proven(g);
+                    Envelope::ok("generate")
+                }
             };
             env.findings = findings.iter().map(|f| json!(f)).collect();
             env.findings.extend(short);

@@ -396,6 +396,18 @@ fn a_comfy_graph_runs_by_role_on_the_same_admission_path() {
     assert_eq!(v["roles"]["prompt"]["node"], "6", "{v}");
 
     // The same admission as every row with no known price.
+    // Row 25: a row is unproven until a real call gives a file.
+    let proven = || {
+        let (_, v) = run(&["providers", "--json"], None);
+        v["generators"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["name"] == "cf")
+            .unwrap()["proven"]
+            .clone()
+    };
+    assert!(proven().is_null());
     let (code, v) = run(&["generate", "--model", "cf", "--prompt", "a"], None);
     assert_eq!(code, 2, "{v}");
     assert!(
@@ -425,6 +437,7 @@ fn a_comfy_graph_runs_by_role_on_the_same_admission_path() {
         std::fs::read(v["artifacts"]["image"].as_str().unwrap()).unwrap(),
         PNG
     );
+    assert!(proven().is_string(), "a file was made: the row is proven");
 
     let posted = log
         .lock()

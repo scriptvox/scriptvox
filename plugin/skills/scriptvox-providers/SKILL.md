@@ -145,6 +145,6 @@ A voice row with `--audio` clones the sample. It stops at exit 10 until the user
    price is flat.
 4. `hosts` lists only download hosts seen in a real result. Leave `terms.commercial` out (null) until the licence is read; `false` only for a limit you read.
 5. If the model makes audio by default, turn it off in `extra`: scriptvox adds its own voice.
-6. Prove it: `scriptvox providers test <row> --json` runs the smallest call. A paid row plans first and needs the user's yes for `--approve`. Report the `terms` it prints.
+6. Prove it: `scriptvox providers test <row> --json` runs the smallest call. A paid row plans first and needs the user's yes for `--approve`. Report the `terms` it prints. Say a row works only when `scriptvox providers --json` gives it a `proven` time: a row that was added but never gave a file is not working yet, and an edited row is unproven again.
 7. Test against the fake queue first. Then one paid smoke call the owner approves, and check that the ledger shows
    exactly one charge.

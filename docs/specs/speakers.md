@@ -1,25 +1,25 @@
-# Speakers: `analyze --transcript --speakers`, `dub --voices` (G020, 8 Nov 2026)
+# Who speaks when, on the CPU (licence backlog row 7, G020)
 
-Since 2 Dec: `edit --layout` lights the panel of who talks, and `edit --captions-file` colours S2's words (`edit-layout.md`).
+Today speaker labels need a paid speech row. Goal: local labels in Rust, no Python, no GPU.
 
-A talk with two people needs two voices in its dub. Studied by behaviour and public docs: pyVideoTrans, ElevenLabs, WhisperX. No code read.
+## Step 1, a voice print (11 Dec 2026): crate `scriptvox-speakers`
 
-- `analyze <video> --transcript --speakers` and `dub <video> --plan --speakers`: each word and sentence (each sheet line) gets `speaker`, `S1`, `S2`, in the order they first speak. A new speaker starts a new sentence.
-- Only a row that tells speakers apart can do it: a `stt` row whose `extra` has `diarize`, turned on for this request. Today that is `scribe-fal` only, a paid row, so it goes through the money rule of `paid-speech-rows.md` (`--approve` of its plan). No row: exit 10, with the row named. A free local route (a WhisperX plugin) is not built.
-- A speakers request has its own job record, so it never reuses a transcript made without speakers.
-- `dub --lines f --voices S1=af_heart,S2=am_michael`: each line with `speaker` gets that voice. A line can also name `voice` itself. No match: the dub's `--voice`.
-- Brief `lines[].voice` (new): the voice of that line. Same rules as a scene `voice`: the same engine as the brief's voice, it speaks the language, and `selfhost` has one speaker. A wrong one is exit 2 before any voice is made.
+- `fbank`: Kaldi-style log mel filterbank (25 ms frames every 10 ms, Hamming, pre-emphasis 0.97, 80 mel bands 20 Hz to 8 kHz, the mean of each band over the clip taken out).
+- `VoicePrint`: WeSpeaker ResNet34 (`pyannote/wespeaker-voxceleb-resnet34-LM`, CC-BY-4.0, 26.6 MB `pytorch_model.bin`) on candle, read from the published checkpoint with candle's pickle reader, which runs no code from the file. 256 numbers per stretch of speech.
+- Real run, 11 Dec 2026, five tool-made Edge lines (two by Guy, two by Jenny, one by Ryan, 3 to 4 s each), `cargo run --release -p scriptvox-speakers --example prints`:
 
-## Measured, 8 Nov 2026, 2 cores
+| | a1 Guy | a2 Guy | b1 Jenny | b2 Jenny | c1 Ryan |
+|---|---|---|---|---|---|
+| a1 Guy | 1.000 | 0.818 | 0.239 | 0.166 | 0.118 |
+| a2 Guy | | 1.000 | 0.215 | 0.182 | 0.138 |
+| b1 Jenny | | | 1.000 | 0.798 | 0.207 |
+| b2 Jenny | | | | 1.000 | 0.174 |
 
-| Check | Result |
-|---|---|
-| `dub base.mp4 --plan --speakers` with a real fal key and no approval | exit 4, "scribe-fal is a paid speech to text row and would hear 18 s for $0.01", nothing sent |
-| Fake fal queue: `analyze --transcript --speakers`, approved | exit 0, its own submit, sentence 1 `speaker` S1 |
-| Real dub of the 17.5 s talk, 6 lines marked S1 and S2 by hand, Kokoro `af_heart` and `am_michael` | first try exit 3: line 1 needed 1.47x (the budget works); with "Morning." for "Good morning.": 44.8 s, $0, all 9 gates pass |
-| Median pitch of the first 2 s of each line, from the result | S1 lines 140 (a 0.6 s line), 186 and 205 Hz; S2 lines 127, 116 and 125 Hz: two voices |
-| Sheet of 6 frames read by eye | captions with the new words on each line's time |
+  The same voice is 0.80 to 0.82; two voices are 0.12 to 0.24. No number was compared with the Python reference (no torch here); the check is the separation.
+- Not done: no CLI, no MCP tool, no download step; the weights are not pinned in the tree yet.
 
-## Not done
+## Next steps
 
-No real speaker ids from a row: the only row is paid, and a paid call needs the owner's approval. The speaker marks of the real run were written by hand. A free local route (WhisperX) is not built. No person listened.
+1. Speech stretches from the transcript (`analyze --transcript` words and sentence pauses), one voice print each, grouped by cosine with a threshold, speakers numbered by first time heard; a short flicker of labels inside a sentence does not count. This needs no segmentation model (pyannote `segmentation-3.0` is gated on Hugging Face).
+2. `scriptvox setup speakers` downloads and pins the weights (sha256); `analyze --speakers` writes speaker labels to the words; `dub` gives each speaker its own voice.
+3. Test on a dialogue of two Edge voices with known turns.

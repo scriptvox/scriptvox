@@ -117,7 +117,8 @@ stays in the run folder. The rest is your job:
 2. Fail the clip on: letters or logo shapes, warped hands or faces, a subject that changes identity, a different
    camera move than asked, clutter in the lower third, or a look that breaks the style line.
 3. Check that each frame fits the caption shown with it (`frames` gives the time and the caption).
-4. Change one thing per retry and write down why: subject words, camera, light, or the model. A new prompt is a
+4. Two takes that both look right: do not trust a score of each. Measured 10 Dec on Qwen3.8-27B: a sharp face, the same face blurred and a crop through the eyes all scored 10 under two of three wordings, while "which of these two is better", asked twice with the order swapped, ranked them right every time. Brief `judge_takes` does this for you; by hand, ask both orders and keep a take only if it wins both.
+5. Change one thing per retry and write down why: subject words, camera, light, or the model. A new prompt is a
    new plan, so the old paid clip is not reused by mistake.
 
 ## Stills or clips
@@ -156,6 +157,8 @@ Text alone changes the clothes and the face from shot to shot, however exact the
 - `resume` keeps the person when the revised brief keeps `character`. A changed one makes new pictures, and one taken out is dropped.
 - A clip row reads words only: scriptvox puts the character's words in front of a clip prompt. Measured 5 Nov: the base Wan row (about 4 min) holds the person and the colours to the last frame. FastWan (35 s) holds the hat, glasses and scarf, but a navy cloth fades toward grey. For a character, use base Wan or stills. Check the last frame with `snapshot --at`.
 - With `{"file": ...}`, add `prompt` too if the video has clips.
+- A scene that must show who it is asks for the face: "medium close-up, her face turned toward the camera". Measured 4 Dec on the local image row, one scene, seed 7: "sits by a window reading a book" gave a face looking down, not clearly her; the same scene with the face words was clearly her. "Reading", "looking down", "from behind" and a wide shot hide the face, and `plan` warns on them (`character_face`).
+- A place or an object that comes back in many scenes is a character too: `{"name": "Shop", "kind": "place", "prompt": "..."}` (one wide picture, nobody in it, no `views`) or `{"kind": "object", ...}` (the object alone on plain grey, `views` 1 to 3). Not yet measured with a real picture.
 
 ## One look across clips
 

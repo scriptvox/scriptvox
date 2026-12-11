@@ -1,6 +1,6 @@
 # Two members: the CLI, and the Rust voice with its own dependencies.
 [workspace]
-members = ["crates/scriptvox", "crates/scriptvox-kokoro"]
+members = ["crates/scriptvox", "crates/scriptvox-kokoro", "crates/scriptvox-speakers"]
 resolver = "2"
 
 [workspace.package]

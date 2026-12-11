@@ -35,6 +35,41 @@ pub fn record(row: &str, passed: bool) {
     let _ = std::fs::write(&path, serde_json::to_vec(&all).unwrap_or_default());
 }
 
+/// Licence backlog row 25, after reading Nomi's add-a-model skill: a row counts as working only after a real call gave
+/// a file. `generate` records the time and the hash of the row's definition; `proven` gives the time only while the
+/// definition is the same, so an edited row (another endpoint, field or price) is unproven again.
+fn proven_file() -> PathBuf {
+    crate::provision::data_dir().join("rows-proven.json")
+}
+
+fn definition(g: &Generator) -> String {
+    blake3::hash(&serde_json::to_vec(g).unwrap_or_default()).to_hex()[..16].to_string()
+}
+
+pub fn record_proven(g: &Generator) {
+    // ponytail: read, add, write with no lock, as `record`.
+    let path = proven_file();
+    let mut all: BTreeMap<String, (String, String)> = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    all.insert(g.name.clone(), (crate::run::now_utc(), definition(g)));
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&path, serde_json::to_vec(&all).unwrap_or_default());
+}
+
+/// When this row, as it is defined now, last gave a file; None if never.
+pub fn proven(g: &Generator) -> Option<String> {
+    let all: BTreeMap<String, (String, String)> = std::fs::read(proven_file())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())?;
+    all.get(&g.name)
+        .filter(|(_, d)| *d == definition(g))
+        .map(|(t, _)| t.clone())
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Score {
     /// The clip length the row is asked for, and its price.

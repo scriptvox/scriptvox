@@ -1,0 +1,13 @@
+[package]
+name = "scriptvox-speakers"
+description = "Who speaks when, on the CPU in pure Rust: a voice print per stretch of speech, grouped by speaker"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+candle-core = { version = "0.9", default-features = false }
+candle-nn = { version = "0.9", default-features = false }
+thiserror = "2"

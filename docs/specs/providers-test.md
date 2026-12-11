@@ -7,6 +7,13 @@ A new row or key should be proved with the smallest call, so a user is first wit
 - The result has `test`: `row`, `kind`, `seconds`, `terms`.
 - The `scriptvox-providers` skill now points at `generators.toml` in the config folder, not a repo path a stranger does not have.
 
+## `proven` (licence backlog row 25, 11 Dec 2026)
+
+- Every row in `providers --json` has `proven`: the time a real `generate` on it last gave a file that passed its checks, or `null`. A row added with `models add`, `providers add` or `connect` stays `null` until then.
+- The time is kept with a hash of the row's definition (`rows-proven.json` in the data folder). An edited row (another endpoint, field or price) is `null` again until a new file.
+- Only `generate` (and so `providers test`) records it; a row used inside `make` does not, yet.
+- From reading Nomi's add-a-model skill (`agent-skills/nomi-add-model/SKILL.md`, commit `4bfdefa1`, AGPL-3.0): a model is connected only after a real call produced output, and the answer lists what is still unverified. Our field and wording are our own. Test: `a_comfy_graph_runs_by_role_on_the_same_admission_path` (`null` before, a time after the first file).
+
 ## Measured, 7 Nov 2026, all rows through a real command
 
 | Row | Result |

@@ -1477,6 +1477,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "scriptvox-speakers"
+version = "0.1.0"
+dependencies = [
+ "candle-core",
+ "candle-nn",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "security-framework"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
