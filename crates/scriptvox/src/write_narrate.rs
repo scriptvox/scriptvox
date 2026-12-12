@@ -274,7 +274,7 @@ pub(super) fn run(a: Args) -> Envelope {
             Ok(t) => t,
             Err((exit, m, fix)) => return Envelope::fail("write", exit, m, Some(fix)),
         };
-        let checked = remix::build(&answer, &lines, total, &spec).and_then(|(h, p)| {
+        let checked = remix::build(&answer, &lines, total, &spec, false).and_then(|(h, p)| {
             if mode == Mode::Documentary {
                 covers(&p, &lines, total)?;
             }

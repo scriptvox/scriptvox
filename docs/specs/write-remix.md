@@ -76,7 +76,26 @@ file that is not a video is refused; with no FFmpeg the `source` finding is ther
 - No run with a real model or a real drama yet; no recap was watched by a person.
 - No vision: the model picks by the words of the lines only, not by what the picture shows.
 - The drama's own voice stays under the narration (`under`); there is no mode that removes the voice from the kept
-  parts, and no mode that lets a kept line play at full level between narrations.
+  parts. (A kept line at full level between narrations: "Drama parts" below.)
 
 Real run, 2 Dec 2026 (Qwen3-4B in a k8s Job): `write --remix src.mp4 --duration 10` kept 0 to 6.22 s with a new
 voice-over; the brief has no `duration`; `make` with the open voice: 13 s, ok, 6.33 s, no warning.
+
+## Drama parts (11 Dec 2026, G220)
+
+NarratoAI (MIT since 2 Jul 2026) mixes narrated parts with parts where the original plays alone, and checks the
+order. Read: `app/services/short_drama_narration_validation.py` at commit 29a11b6. Own rules and code
+(`docs/provenance/remix-drama-parts.md`).
+
+- The model may answer a part as `{"from": 4, "to": 4, "drama": true}` with no script: the drama speaks for itself.
+- The brief scene is `seconds` (the part's length), `media`, `media_from`, `media_to` and `sound: keep`: the
+  drama's sound at the voice's level, with no voice-over to duck it (`no-words.md`, `scene-clip-sound.md`).
+- Checks (a fault is asked once more): the first part has a script, so the recap opens on the new voice and its
+  hook; a drama part has no script; at most two drama parts follow each other.
+- `kept` marks such a part `"drama": true`. The words target and the `fit` finding count only the parts with a
+  voice-over.
+- `write --narrate` and `--documentary` use the same check with drama parts off: a film's commentary keeps a
+  voice-over on every part.
+
+Test: unit `a_drama_part_plays_the_drama_after_a_voiced_start_and_never_three_in_a_row`. Not run with a real model
+or a real drama yet.

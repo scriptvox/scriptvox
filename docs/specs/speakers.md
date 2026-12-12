@@ -31,8 +31,17 @@ Today speaker labels need a paid speech row. Goal: local labels in Rust, no Pyth
 - Real run, 11 Dec 2026: the 28 s two-voice Edge dialogue as a video, local Whisper small: `speakers: 2`, the 8 sentences `S1 S1 S2 S1 S2 S2 S1 S2`, all right. `edit wide.mp4 --layout stack --speakers <that file>` then made the stacked video with `lit_by_speaker: true`.
 - No test in CI runs the weights or Whisper (neither is in CI): the grouping has a unit test, the rest the real run above.
 
+## A voice per speaker in a dub (11 Dec 2026, no code change)
+
+`dub` already gave each line its `speaker` and took `--voices S1=...,S2=...`; it only lacked free labels. Real run on the 28 s English dialogue:
+
+1. `dub dialog.mp4 --plan --speakers --lang en`: 8 lines, `S1 S1 S2 S1 S2 S2 S1 S2`, all right.
+2. The lines put into Arabic by hand, then `dub dialog.mp4 --lines ar-lines.json --lang ar --voices "S1=ar-AE-HamdanNeural,S2=ar-AE-FatimaNeural" --base-sound none`: the run's request gives Hamdan on the S1 lines and Fatima on the S2 lines. The run stopped at the `slideshow` gate because the test video is a still grey frame; the sound was made.
+3. `analyze <the dub> --transcript --speakers --lang ar` on the result: 2 speakers, `S1 S1 S2 S1 S2 S2 S1 S2`, the same pattern, now in Arabic.
+
+No person listened to the dub.
+
 ## Next steps
 
-1. The stretches from the transcript (`analyze --transcript` sentences, split at long pauses). This needs no segmentation model (pyannote `segmentation-3.0` is gated on Hugging Face).
-2. `dub` gives each speaker its own voice from these labels.
-3. A real recording (room sound, two people talking over each other) to check the threshold.
+1. Overlapping speech and turns inside one sentence: today a sentence has one speaker. A segmentation model (pyannote `segmentation-3.0`, MIT, gated on Hugging Face) would split them.
+2. A real recording (room sound, two people talking over each other) to check the threshold.
