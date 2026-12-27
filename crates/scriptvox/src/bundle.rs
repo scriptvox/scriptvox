@@ -290,7 +290,7 @@ mod tests {
                 && files.contains(&"hls/index.m3u8".to_string())
         );
         let z = zip::ZipArchive::new(std::fs::File::open(d.path().join("b.zip")).unwrap()).unwrap();
-        let mut names: Vec<String> = z.file_names().map(String::from).collect();
+        let mut names: Vec<String> = z.file_names().map(|n| n.unwrap().into_owned()).collect();
         names.sort();
         assert_eq!(names, files);
         assert_eq!(

@@ -93,7 +93,7 @@
         },
         "kind": {
           "$ref": "#/$defs/Kind",
-          "description": "title, stat, lower_third, list, bars, line, formula, code, diff, terminal, plot, quote, compare, donut,\ntimeline, table, number_line, diagram, steps, progress or gauge."
+          "description": "title, stat, lower_third, list, bars, line, formula, code, diff, terminal, plot, quote, compare, donut,\ntimeline, table, number_line, diagram, steps, progress, gauge or post."
         },
         "label": {
           "description": "The line under a stat, the role under a name, or the heading above a `bars` or `line` chart. Refused on\n`title`, `list`, `donut`, `timeline` and `steps`, which do not draw it.",
@@ -538,6 +538,11 @@
         {
           "const": "gauge",
           "description": "One value on a ring that fills to it: `values` as for `progress`.",
+          "type": "string"
+        },
+        {
+          "const": "post",
+          "description": "A post (`text`) by `label`, and up to 3 replies in `items` (\"Name: text\") that come as the voice reads them.",
           "type": "string"
         }
       ]

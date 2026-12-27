@@ -849,13 +849,24 @@ fn real_path(p: &std::path::Path, cwd: &std::path::Path) -> std::path::PathBuf {
 
 /// Each part of a value that names a file: `a.mp4@12:4,b.mp4` holds 2. ponytail: a value names a path only if it exists,
 /// because a path that does not exist cannot be read; `--out` and the other write flags are checked as paths.
+/// A folder name can hold a separator (`x,y/../../private.png@left`), so each stretch between two separators counts,
+/// not only the shortest ones. An address gets the same test: a folder can be named `https:`.
 fn named_paths(value: &str, base: &[&std::path::Path]) -> Vec<std::path::PathBuf> {
-    if value.contains("://") {
-        return vec![];
-    }
-    std::iter::once(value)
-        .chain(value.split([',', '@', '=', ';', ':']))
-        .filter(|v| !v.is_empty() && v.len() < 4096)
+    let cuts: Vec<usize> = value
+        .match_indices([',', '@', '=', ';', ':'])
+        .map(|(i, _)| i)
+        .collect();
+    let starts = std::iter::once(0).chain(cuts.iter().map(|i| i + 1));
+    let ends: Vec<usize> = cuts.iter().copied().chain([value.len()]).collect();
+    starts
+        .flat_map(|s| {
+            let first = ends.partition_point(|e| *e < s);
+            ends[first..]
+                .iter()
+                .take_while(move |e| **e - s < 4096)
+                .map(move |e| &value[s..*e])
+        })
+        .filter(|v| !v.is_empty())
         .flat_map(|v| base.iter().map(move |b| b.join(v)))
         .filter(|p| p.exists())
         .collect()
@@ -2017,6 +2028,34 @@ mod tests {
         assert!(outside_roots("status", &[], &rw, &read_only).is_none());
         // A project outside every root.
         assert!(outside_roots("status", &[], &out, &roots).is_some());
+    }
+
+    #[test]
+    fn a_separator_in_a_folder_name_does_not_hide_a_path() {
+        let t = tempfile::tempdir().unwrap();
+        let base = t.path().canonicalize().unwrap();
+        let rw = base.join("rw");
+        std::fs::create_dir_all(rw.join("x,y")).unwrap();
+        std::fs::write(rw.join("a.mp4"), "x").unwrap();
+        std::fs::write(rw.join("l,g.png"), "x").unwrap();
+        std::fs::write(base.join("private.png"), "x").unwrap();
+        let roots = Roots {
+            read: vec![],
+            write: vec![rw.clone()],
+        };
+        let no = |v: &str| {
+            let args = ["a.mp4".to_string(), "--logo".into(), v.into()];
+            outside_roots("edit", &args, &rw, &roots).is_some()
+        };
+        assert!(no("x,y/../../private.png@left,0.4"));
+        assert!(no("x,y/../../private.png"));
+        assert!(!no("l,g.png@left,0.4"));
+        assert!(!no("https://example.com/a,b.png@left"));
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(rw.join("x:")).unwrap();
+            assert!(no("x://../../private.png"));
+        }
     }
 
     #[cfg(unix)]

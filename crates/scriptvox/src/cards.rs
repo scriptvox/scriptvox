@@ -49,6 +49,8 @@ pub enum Kind {
     Progress,
     /// One value on a ring that fills to it: `values` as for `progress`.
     Gauge,
+    /// A post (`text`) by `label`, and up to 3 replies in `items` ("Name: text") that come as the voice reads them.
+    Post,
 }
 
 /// How a list item or a bar moves in.
@@ -68,7 +70,7 @@ pub enum Ease {
 #[serde(deny_unknown_fields)]
 pub struct Card {
     /// title, stat, lower_third, list, bars, line, formula, code, diff, terminal, plot, quote, compare, donut,
-    /// timeline, table, number_line, diagram, steps, progress or gauge.
+    /// timeline, table, number_line, diagram, steps, progress, gauge or post.
     pub kind: Kind,
     /// The headline, the number with its unit ("87%", "$1.2 billion"), the name, or the formula (`E = mc^2`,
     /// `\frac{d}{t}`, `\sqrt{x}`, `\pi r^2`). Refused on `bars`, `line`, `list`, `compare` and `timeline`, which do
@@ -1849,7 +1851,8 @@ pub fn events(
         | Kind::Diagram
         | Kind::Steps
         | Kind::Progress
-        | Kind::Gauge => {}
+        | Kind::Gauge
+        | Kind::Post => {}
         Kind::List => {
             let items = card.items.as_deref().unwrap_or(&[]);
             let n = items.len().max(1);

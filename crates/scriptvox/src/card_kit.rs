@@ -1,4 +1,4 @@
-//! Shared parts of the data cards `table`, `number_line`, `diagram`, `steps`, `progress` and `gauge`
+//! Shared parts of the data cards `table`, `number_line`, `diagram`, `steps`, `progress`, `gauge` and `post`
 //! (docs/specs/cards-data.md): the place a card may draw in, a text width measured through the caller's wrapper,
 //! the check that refuses a field a kind does not draw, and the one place that sends a kind to its module.
 
@@ -121,7 +121,13 @@ pub(crate) fn name(kind: Kind) -> String {
 fn data_kind(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::Table | Kind::NumberLine | Kind::Diagram | Kind::Steps | Kind::Progress | Kind::Gauge
+        Kind::Table
+            | Kind::NumberLine
+            | Kind::Diagram
+            | Kind::Steps
+            | Kind::Progress
+            | Kind::Gauge
+            | Kind::Post
     )
 }
 
@@ -176,6 +182,7 @@ pub(crate) fn allowed(kind: Kind) -> &'static [&'static str] {
         Kind::Diagram => &["nodes", "edges", "label"],
         Kind::Steps => &["items"],
         Kind::Progress | Kind::Gauge => &["values", "text", "label"],
+        Kind::Post => &["text", "label", "items"],
     }
 }
 
@@ -233,6 +240,7 @@ pub(crate) fn problem(c: &Card) -> Option<String> {
         Kind::NumberLine => crate::card_number_line::problem(c),
         Kind::Diagram => crate::card_diagram::problem(c),
         Kind::Steps => crate::card_steps::problem(c),
+        Kind::Post => crate::card_post::problem(c),
         _ => crate::card_gauge::problem(c),
     }
 }
@@ -250,6 +258,7 @@ pub(crate) fn events(c: &Card, a: &Area) -> Vec<String> {
         Kind::Diagram => crate::card_diagram::events(c, a),
         Kind::Steps => crate::card_steps::events(c, a),
         Kind::Progress | Kind::Gauge => crate::card_gauge::events(c, a),
+        Kind::Post => crate::card_post::events(c, a),
         _ => vec![],
     }
 }

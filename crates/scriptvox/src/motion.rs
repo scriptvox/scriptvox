@@ -197,6 +197,7 @@ const CARD_LINES: &[(&str, &str)] = &[
     ("steps", "a numbered process, the current step lit"),
     ("progress", "a bar that fills to a value"),
     ("gauge", "a ring that fills to a value"),
+    ("post", "a post and its replies, read in turn"),
 ];
 
 /// One line per HTML template of `browser::TEMPLATES`.

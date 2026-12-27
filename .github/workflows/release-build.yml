@@ -1,0 +1,91 @@
+# Builds the Linux (static), Windows and Debian release files of this commit on GitHub's machines, runs the Linux and
+# Windows files, and keeps them as an artifact. It starts only by hand and publishes nothing.
+name: Release build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MINGW: llvm-mingw-20261020-ucrt-ubuntu-22.04-x86_64
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pinned tools
+        run: |
+          set -eu
+          rustup toolchain install 1.99.1 --profile minimal -t x86_64-unknown-linux-musl -t x86_64-pc-windows-gnullvm
+          rustup default 1.99.1
+          sudo apt-get update -q && sudo apt-get install -y -q musl-tools
+          curl -fsSLO "https://github.com/mstorsjo/llvm-mingw/releases/download/20261020/$MINGW.tar.xz"
+          echo "55064b60b991a1e1e8090b8c2f84e82b22cfe5903d12c159d65064cf5e8ae335  $MINGW.tar.xz" | sha256sum -c
+          curl -fsSL https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-x86_64-unknown-linux-musl.tar.gz -o just.tar.gz
+          echo "c8f0c3c43a4ad4061857a491dce23427f2828f24cff2ebb6dd8d8024ba79a131  just.tar.gz" | sha256sum -c
+          mkdir -p "$HOME/.local/opt" "$HOME/.local/bin"
+          tar -xJf "$MINGW.tar.xz" -C "$HOME/.local/opt"
+          tar -xzf just.tar.gz -C "$HOME/.local/bin" just
+          rm "$MINGW.tar.xz" just.tar.gz
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Linux and Windows archives
+        run: just musl="$(command -v musl-gcc)" package package-windows
+      - name: Debian package
+        run: |
+          set -eu
+          SCRIPTVOX_MAINTAINER="ScriptVox <packages@scriptvox.io>" sh scripts/packaging.sh dist pkg-out
+          cp pkg-out/deb/*.deb dist/
+          (cd dist && for f in *.deb; do sha256sum "$f" > "$f.sha256"; done)
+          mkdir release && find dist -maxdepth 1 -type f -exec cp {} release/ \;
+          ls -la release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+
+  linux:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: release, path: release }
+      - name: Install script with an empty home, then the first commands
+        run: |
+          set -eu
+          export HOME="$PWD/home" && mkdir -p "$HOME"
+          v=$(ls release/*musl.tar.gz | sed -E 's/.*scriptvox-(.*)-x86_64.*/\1/')
+          (cd release && python3 -m http.server 8765 >/dev/null 2>&1 &)
+          sleep 2
+          SCRIPTVOX_BASE_URL=http://127.0.0.1:8765 sh release/install.sh
+          b="$HOME/.local/bin/scriptvox"
+          "$b" --version | grep -F "$v"
+          "$b" demo --json --out demo.mp4 > demo.json || { cat demo.json; exit 1; }
+          "$b" check demo.mp4 --json > check.json || { cat check.json; exit 1; }
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | timeout 30 "$b" mcp > mcp.txt || true
+          grep -q scriptvox_make mcp.txt
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: release, path: release }
+      - name: Install script, then the first commands
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = (Get-ChildItem release\*.zip).FullName
+          powershell -ExecutionPolicy Bypass -File release\install.ps1 -From $zip -Dest "$PWD\bin"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & .\bin\scriptvox.exe --version
+          & .\bin\scriptvox.exe demo --json --out demo.mp4 | Out-File demo.json
+          if ($LASTEXITCODE -ne 0) { Get-Content demo.json; exit 1 }
+          & .\bin\scriptvox.exe check demo.mp4 --json | Out-File check.json
+          if ($LASTEXITCODE -ne 0) { Get-Content check.json; exit 1 }

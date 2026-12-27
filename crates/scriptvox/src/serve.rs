@@ -902,7 +902,7 @@ pub(crate) fn tool_check(cx: &Cx, name: &str, body: &Value) -> Result<(bool, Vec
             .any(|a| a == f || a.starts_with(&format!("{f}=")))
     };
     // No address from a request: the server would reach it (SSRF).
-    if flag("--endpoint") || args.iter().any(|a| a.contains("://")) {
+    if flag("--endpoint") || args.iter().any(|a| has_address(a)) {
         return Err(problem(400, "no address in a call over HTTP"));
     }
     // The server's own flag: from a request it would move where a brief's paths point.
@@ -929,6 +929,24 @@ pub(crate) fn tool_check(cx: &Cx, name: &str, body: &Value) -> Result<(bool, Vec
         Ok(a) => Ok((background, [vec![name.to_string()], a].concat())),
         Err(e) => Err(problem(400, &e)),
     }
+}
+
+/// An address in an argument, also inside JSON given as text, where `\/` can hide it.
+fn has_address(arg: &str) -> bool {
+    fn inside(v: &Value) -> bool {
+        match v {
+            Value::String(s) => has_address(s),
+            Value::Array(a) => a.iter().any(inside),
+            Value::Object(o) => o.values().any(inside),
+            _ => false,
+        }
+    }
+    let json = arg.split_once('=').map_or("", |x| x.1);
+    arg.contains("://")
+        || [arg, json].iter().any(|t| {
+            t.trim_start().starts_with(['{', '['])
+                && serde_json::from_str::<Value>(t).is_ok_and(|v| inside(&v))
+        })
 }
 
 /// A brief from a request, checked in memory before anything is written: a JSON object, no address (the server would
@@ -1365,6 +1383,16 @@ mod tests {
         );
         assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));
         assert_eq!(pct_decode("a%20b%2Fc+d"), "a b/c d");
+    }
+
+    #[test]
+    fn an_address_is_seen_inside_json_text() {
+        assert!(has_address("https://a.example/x.mp3"));
+        assert!(has_address(r#"{"music":"https:\/\/a.example\/x.mp3"}"#));
+        assert!(has_address(
+            r#"--patch={"scenes":[{"media":"http:\/\/a.example"}]}"#
+        ));
+        assert!(!has_address(r#"{"music":"calm"}"#) && !has_address("16:9"));
     }
 
     /// `tool` checks the tool's scope for every caller (the chat too), not only the route.

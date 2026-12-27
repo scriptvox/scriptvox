@@ -19,6 +19,7 @@ pub mod card_gauge;
 pub mod card_kit;
 pub mod card_mark;
 pub mod card_number_line;
+pub mod card_post;
 pub mod card_steps;
 pub mod card_style;
 pub mod card_table;

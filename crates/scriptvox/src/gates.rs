@@ -1197,7 +1197,7 @@ pub fn check_within(
             // Every black stretch from one frame up (the first frame, G188); `scdet` logs each hard change of the picture.
             "blackdetect=d=0.03:pix_th=0.10,freezedetect=n=0.003:d=1.5,scdet=t=30",
         ])
-        .args(["-af", "silencedetect=n=-50dB:d=2,ebur128"])
+        .args(["-af", "silencedetect=n=-50dB:d=2,ebur128=peak=true"])
         .args(["-f", "null", "-"]);
     // (the log, FFmpeg ended by itself and well, it was stopped at the limit)
     let (log, ended_well, stopped) = match budget_s {
@@ -1413,22 +1413,39 @@ pub fn check_within(
             .parse::<f64>()
             .ok()
     });
-    out.push(match lufs {
-        Some(i) if (i - crate::audio::TARGET_LUFS).abs() > 2.0 => f(
+    let peak = log.rfind("Summary:").and_then(|i| true_peak(&log[i..]));
+    out.push(match (lufs, peak) {
+        // The master pass limits the true peak to TRUE_PEAK; the encoder may add a little. Above the limit plus 0.5 dB a
+        // platform's own normalising or a speaker can clip it (onetake checks the peak of a film, licence row 27).
+        (Some(i), Some(p)) if p > crate::audio::TRUE_PEAK + 0.5 => f(
+            "loudness",
+            "warn",
+            format!("{i:.1} LUFS, true peak {p:.1} dBTP (at most {:.1})", crate::audio::TRUE_PEAK + 0.5),
+            Some("Write the file again: `scriptvox edit <this file> --from 0 --out <new file>.mp4` limits the peak. Then run `check` on the new file."),
+        ),
+        (Some(i), _) if (i - crate::audio::TARGET_LUFS).abs() > 2.0 => f(
             "loudness",
             "warn",
             format!("{i:.1} LUFS (target {})", crate::audio::TARGET_LUFS),
             // A line a person can act on (the first `check` of the stranger test, 13 Nov 2026, had none).
             Some("Write the file again at -14 LUFS: `scriptvox edit <this file> --from 0 --out <new file>.mp4`. Then run `check` on the new file."),
         ),
-        Some(i) => f("loudness", "pass", format!("{i:.1} LUFS"), None),
-        None if stopped => f(
+        (Some(i), p) => f(
+            "loudness",
+            "pass",
+            match p {
+                Some(p) => format!("{i:.1} LUFS, true peak {p:.1} dBTP"),
+                None => format!("{i:.1} LUFS"),
+            },
+            None,
+        ),
+        (None, _) if stopped => f(
             "loudness",
             "warn",
             "not measured: the loudness of a programme needs the whole file".into(),
             Some("Run `check` with no --budget for the loudness."),
         ),
-        None => f(
+        (None, _) => f(
             "loudness",
             "warn",
             "no audio stream".into(),
@@ -2113,6 +2130,38 @@ mod tests {
         assert_eq!(
             words_heard("المدينة القديمة", "المدينه القديمه").status,
             "pass"
+        );
+    }
+}
+
+/// The true peak in dBTP from the summary of `ebur128=peak=true` ("True peak:" then "Peak: -1.5 dBFS"); None when the
+/// file has no sound (FFmpeg writes "-inf").
+fn true_peak(summary: &str) -> Option<f64> {
+    summary
+        .split("True peak:")
+        .nth(1)?
+        .split("Peak:")
+        .nth(1)?
+        .split_whitespace()
+        .next()?
+        .parse::<f64>()
+        .ok()
+        .filter(|p| p.is_finite())
+}
+
+#[cfg(test)]
+mod peak_tests {
+    #[test]
+    fn the_true_peak_is_read_from_the_summary() {
+        let log = "[Parsed_ebur128_1 @ 0x1] Summary:\n\n  Integrated loudness:\n    I:         -14.0 LUFS\n\n  True peak:\n    Peak:       -1.5 dBFS\n";
+        assert_eq!(super::true_peak(log), Some(-1.5));
+        assert_eq!(
+            super::true_peak("  True peak:\n    Peak:       -inf dBFS"),
+            None
+        );
+        assert_eq!(
+            super::true_peak("  Integrated loudness:\n    I: -14.0 LUFS"),
+            None
         );
     }
 }

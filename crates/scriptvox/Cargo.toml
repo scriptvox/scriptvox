@@ -24,13 +24,13 @@ blake3 = "1"
 base64 = "0.23"
 sha2 = "0.11"
 ureq = { version = "3", features = ["platform-verifier"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 scriptvox-kokoro = { path = "../scriptvox-kokoro", version = "0.1.0" }
 scriptvox-speakers = { path = "../scriptvox-speakers", version = "0.1.0" }
 harfrust = "0.15"
 read-fonts = "0.46"
 strsim = "0.11"
-zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "display"] }
 unicode-normalization = "0.1.26"
 # The OS random source, the same on every platform (OAuth verifier and state). Already in the tree through rand_core.

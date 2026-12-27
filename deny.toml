@@ -16,4 +16,16 @@ wildcards = "deny"
 allow-wildcard-paths = true
 
 [advisories]
-ignore = []
+# zip 7 comes only through candle-core 0.9, which reads entries by name or number and never calls `extract`; ScriptVox
+# gives it only model files with a pinned sha256. Our own zip is 9.0.5 or later. Remove these with the next candle.
+ignore = [
+    { id = "RUSTSEC-2026-0367", reason = "zip 7 in candle-core: extract is not called" },
+    { id = "RUSTSEC-2026-0368", reason = "zip 7 in candle-core: extract is not called" },
+    { id = "RUSTSEC-2026-0369", reason = "zip 7 in candle-core: extract is not called" },
+    { id = "RUSTSEC-2026-0429", reason = "zip 7 in candle-core: pinned model files only" },
+    { id = "RUSTSEC-2026-0545", reason = "zip 7 in candle-core: pinned model files only" },
+    { id = "RUSTSEC-2026-0546", reason = "zip 7 in candle-core: pinned model files only" },
+    { id = "RUSTSEC-2026-0547", reason = "zip 7 in candle-core: extract is not called" },
+    { id = "RUSTSEC-2026-0548", reason = "zip 7 in candle-core: extract is not called" },
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained, a build-time macro of gemm; no fault is known" },
+]

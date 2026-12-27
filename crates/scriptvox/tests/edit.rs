@@ -1942,6 +1942,35 @@ fn an_out_that_reaches_the_input_is_refused_and_the_input_stays() {
     }
 }
 
+/// Security review, 28 Dec 2026: caption text from a shared project went through a link to a file outside it.
+#[cfg(unix)]
+#[test]
+fn an_edit_does_not_write_through_a_link_in_its_work_folder() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("project");
+    std::fs::create_dir_all(p.join(".scriptvox/edit/a")).unwrap();
+    clip(&ff, &p, "a.mp4");
+    std::fs::write(
+        p.join("late.srt"),
+        "1\n00:00:00,500 --> 00:00:01,000\nhello\n",
+    )
+    .unwrap();
+    let victim = d.path().join("victim");
+    std::fs::write(&victim, "keep").unwrap();
+    let args = ["edit", "a.mp4", "--captions-file", "late.srt@sync"];
+    let work = p.join(".scriptvox/edit/a/synced.srt");
+    std::os::unix::fs::symlink(&victim, &work).unwrap();
+    let (code, v) = rv(&ff, &p, &args);
+    assert_eq!(code, Some(2), "{v}");
+    std::fs::remove_file(&work).unwrap();
+    std::fs::create_dir_all(p.join("scriptvox-out")).unwrap();
+    std::os::unix::fs::symlink(&victim, p.join("scriptvox-out/a-edit.synced.srt")).unwrap();
+    let (code, v) = rv(&ff, &p, &args);
+    assert_eq!(code, Some(2), "{v}");
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+}
+
 #[test]
 fn export_of_the_video_in_its_own_folder_keeps_it() {
     let Some(ff) = common::ready() else { return };

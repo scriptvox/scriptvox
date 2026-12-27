@@ -1338,6 +1338,8 @@ fn hook_list(v: &str) -> Option<Vec<(String, (f64, f64))>> {
 
 /// The longest result `--speed reverse` makes (all its frames are held in memory).
 const REVERSE_MAX_S: f64 = 60.0;
+/// Raw frames of a reversed part: 60 s of 1080p at 30 fps is 5.6 GB.
+const REVERSE_MAX_BYTES: f64 = 6e9;
 
 pub fn run(mut a: Args) -> Envelope {
     // `--captions punch`: a caption look (`caption_look.rs`).
@@ -1354,6 +1356,31 @@ pub fn run(mut a: Args) -> Envelope {
     {
         a.captions_file = Some(p);
         a.captions_sync = true;
+    }
+    // Every edit writes work files here, and text of a caption file is one of them: no link on the way.
+    let stem = a.input.file_stem().unwrap_or_default().to_owned();
+    let made = a.out.clone().unwrap_or_else(|| {
+        PathBuf::from("scriptvox-out").join(format!("{}-edit.mp4", stem.to_string_lossy()))
+    });
+    let safe = crate::fs_safe::no_links(
+        std::path::Path::new("."),
+        &PathBuf::from(".scriptvox/edit").join(&stem),
+        true,
+    )
+    .and_then(|()| match a.out {
+        Some(_) => Ok(()),
+        None => crate::fs_safe::plain_file(&made),
+    })
+    .and_then(|()| match a.captions_sync {
+        true => crate::fs_safe::plain_file(&made.with_extension("synced.srt")),
+        false => Ok(()),
+    });
+    if let Err(e) = safe {
+        return fail(
+            Exit::Usage,
+            e.to_string(),
+            "Look at where the link goes, remove it, and run the edit again.",
+        );
     }
     // `--keep "0:10-0:25@copy"`: the source's own packets between keyframes (`smartcut.rs`, licence backlog row 9).
     let mut smart_note = None;
@@ -2829,6 +2856,16 @@ fn run_sdr(mut a: Args) -> Envelope {
                 Exit::Usage,
                 format!("--speed reverse keeps every frame in memory: {kept:.1} s is over {REVERSE_MAX_S:.0} s"),
                 "Cut the part first (--from/--to or --keep), then reverse it.",
+            );
+        }
+        let bytes = rb
+            .as_ref()
+            .map_or(0.0, |r| (r.width * r.height) as f64 * 1.5 * fps * kept);
+        if bytes > REVERSE_MAX_BYTES {
+            return fail(
+                Exit::Usage,
+                format!("--speed reverse keeps every frame in memory: this part needs about {:.0} GB, the limit is {:.0} GB", bytes / 1e9, REVERSE_MAX_BYTES / 1e9),
+                "Reverse a shorter part (--from/--to or --keep), or make the video smaller first.",
             );
         }
         vf.push("reverse".into());
