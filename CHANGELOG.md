@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.2.0
+
+Main change: every feature is complete through the command line and the MCP tools, with JSON in and out, so an AI agent
+makes and edits the whole video. The pages of `serve` and `review` are only a view.
+
+New: make
+- `make "<topic>"` and `write`: a topic, a text or a story to a brief, episodes with one cast, posts and covers, a
+  narration for a film, a recap of a drama (`--remix`). These need a text model that you name.
+- Scenes in HTML (`scriptvox setup browser`), stick figures, 20 motion recipes, motion blur, depth moves
+  (`setup depth`), and a post card with replies that come in with the voice.
+- A talking picture (`setup presenter`), face restore and face swap (`setup faces`), picture edits from words
+  (`edit-image`), picture upscale. A real face needs a consent record, and a changed face carries a label.
+- `takes`: several takes of a scene with a contact sheet; places, objects and people that stay the same, saved by name
+  (`persona`); shots up to 30 s from chained clips; several clip jobs at the same time.
+- A free music library of 11 CC0 songs, a saved brand kit, and Chinese, Japanese and Korean captions and voices.
+
+New: edit
+- `timeline`: trim, move and change scenes by command. `captions`: change one caption by its number.
+- `edit`: stabilise, lower third, layouts, fades, a new voice-over, and cuts that copy the untouched parts
+  (`--keep a-b@copy`). Captions can keep off the faces (`--caption-size large@auto`) and take one of ten looks.
+- `edit --captions-file late.srt@sync` moves an early or late subtitle file to the sound.
+
+New: understand and translate
+- `analyze` reads a video shot by shot, and makes a brief in its style. `media find` searches your own videos by what
+  was said and seen. `clips --by signals` finds highlights with no speech.
+- `translate` and `dub --to`. Speaker labels on your own computer (`setup speakers`), and a dub with a voice for each
+  speaker.
+
+New: check and export
+- The loudness check reads the true peak. New checks for text over a face and for captions too fast to read.
+- `export`: the smallest file that keeps a picture score (`--format av1@93`), a GIF of one part, chapters, one zip,
+  and timelines for editors. The CapCut draft was checked by its format only, not opened in CapCut.
+
+Safer
+- Output paths and copied files do not follow links. Downloads stay on public hosts. MCP tools stay in the folders that
+  you allow. The zip and SQLite libraries were updated for published security faults.
+
+Limits
+- Rows that make video or music on your own GPU need a server that you run. `scriptvox providers` shows for each row
+  if it was proven on your computer.
+- Posting to YouTube was not run with a real account. The programs are not signed. macOS is a preview.
+
 ## 0.1.0 (first public release)
 
 Added after the private build of 10 Nov

@@ -25,8 +25,8 @@ base64 = "0.23"
 sha2 = "0.11"
 ureq = { version = "3", features = ["platform-verifier"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
-scriptvox-kokoro = { path = "../scriptvox-kokoro", version = "0.1.0" }
-scriptvox-speakers = { path = "../scriptvox-speakers", version = "0.1.0" }
+scriptvox-kokoro = { path = "../scriptvox-kokoro", version = "0.2.0" }
+scriptvox-speakers = { path = "../scriptvox-speakers", version = "0.2.0" }
 harfrust = "0.15"
 read-fonts = "0.46"
 strsim = "0.11"

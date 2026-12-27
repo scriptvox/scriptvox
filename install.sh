@@ -6,7 +6,7 @@
 # Variables: SCRIPTVOX_VERSION, SCRIPTVOX_BIN_DIR (default ~/.local/bin), and SCRIPTVOX_BASE_URL: the folder
 # address that holds the tarball and its .sha256 file (a release mirror, or a local test server).
 set -eu
-VERSION="${SCRIPTVOX_VERSION:-0.1.0}"
+VERSION="${SCRIPTVOX_VERSION:-0.2.0}"
 BASE="${SCRIPTVOX_BASE_URL:-https://github.com/scriptvox/scriptvox/releases/download/v$VERSION}"
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) TARGET="x86_64-unknown-linux-musl" ;;
