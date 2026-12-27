@@ -16,7 +16,16 @@ const DB: &str = ".scriptvox/search.sqlite";
 /// outside them is left out, so the index cannot show what was said in a file the client may not read.
 pub const ROOTS_VAR: &str = "SCRIPTVOX_FIND_ROOTS";
 
-fn allowed(file: &str, roots: &Option<Vec<std::path::PathBuf>>) -> bool {
+pub(crate) fn read_roots() -> Option<Vec<std::path::PathBuf>> {
+    std::env::var(ROOTS_VAR).ok().map(|v| {
+        v.lines()
+            .filter(|l| !l.is_empty())
+            .map(Into::into)
+            .collect()
+    })
+}
+
+pub(crate) fn allowed(file: &Path, roots: &Option<Vec<std::path::PathBuf>>) -> bool {
     let Some(roots) = roots else { return true };
     // Fails closed: a file that is gone (or a path that does not resolve) is left out under roots, so a stored path
     // with `..` cannot pass the prefix test (security review of 0c8abe01).
@@ -123,18 +132,13 @@ pub fn find(dir: &Path, q: &str, limit: usize) -> Result<Vec<Value>, String> {
     // Each file is hashed once per search.
     let mut now: HashMap<String, Option<String>> = HashMap::new();
     let mut out = Vec::new();
-    let roots: Option<Vec<std::path::PathBuf>> = std::env::var(ROOTS_VAR).ok().map(|v| {
-        v.lines()
-            .filter(|l| !l.is_empty())
-            .map(Into::into)
-            .collect()
-    });
+    let roots = read_roots();
     for r in rows.flatten() {
         let (file, k, kind, start, end, text, _bm25) = r;
         if out.len() == limit {
             break;
         }
-        if !allowed(&file, &roots) {
+        if !allowed(Path::new(&file), &roots) {
             continue;
         }
         let cur = now

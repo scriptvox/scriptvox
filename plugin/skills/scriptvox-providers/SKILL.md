@@ -5,6 +5,11 @@ description: Choose where a scriptvox clip comes from - your own GPU service, fr
 
 # scriptvox-providers
 
+## Mischief 2 for motion from a still
+
+Of 15 clips tested on 28 Dec 2026, `mischief-2` gave the best value. At 768p it costs $0.02/s with or without sound. Use 5, 10 or 15 seconds and 9:16 or 16:9. Give one action in order. A locked camera can still move a little, light can drift in dark scenes and hair can change on a head turn. Check those details before the next shot. The plan discloses the upload of start and end pictures to fal.
+Use scene `sound: under` to mix generated audio below narration. The default is silent. Check the plan for sound charges on Kling.
+
 Money is spent only through a plan the user approves. This skill decides which row a clip uses, says what it costs,
 and keeps keys and charges safe.
 
@@ -60,11 +65,25 @@ can say to the user in one line.
 | `whisper-large-v3-turbo-local` | $0, on this machine, after `scriptvox setup speech-large` (about 1.6 GB, MIT) | transcript, used over the small row when 3 GB of memory is free | 29 s of Arabic in 23 s on 2 cores, 48 of 49 words where the small row had 45; peak memory 2.05 GB |
 | `whisper-small-local` | $0, on this machine, after `scriptvox setup speech-local` (about 490 MB to download, about 880 MB on disk, MIT) | transcript | 16 s of speech in about 8 s on 2 cores; English 71 of 73 words, Arabic with a few wrong words. Used only when no self-hosted speech row has a key |
 | `kling-2.6-pro` | $0.07/s exact, $0.35 for 5 s | t2v, i2v, 5 or 10 s | 1080x1920 in about 5 min; one ledger charge after a download retry |
-| `kling-3.0-pro` | $0.112/s exact, sound off | t2v, 3 to 15 s | no figure recorded here |
-| `kling-4.0-fal` | $0.235/s exact, at 1080p | t2v, 3 to 30 s | not run live yet |
-| `seedance-2-fal` | $0.3034/s base | t2v, 4 to 15 s | not run live yet |
-| `luma-ray-3.2-fal` | $0.2/s exact | t2v, 5 or 10 s | not run live yet |
-| `gemini-omni-flash-fal` | $0.0819/s exact | t2v, 3 to 15 s | not run live yet |
+| `kling-3.0-pro` | $0.112/s, sound off | text or start frame, 3 to 15 s | not run live yet |
+| `kling-4.0-fal` | $0.235/s at 1080p | text or start frame, 3 to 30 s | not run live yet |
+| `seedance-2-fal` | $0.3034/s at 720p | text or start frame, 4 to 15 s | not run live yet |
+| `luma-ray-3.2-fal` | $0.30 at 720p | 5 s from text or a start frame | not run live yet |
+| `gemini-omni-flash-fal` | $0.083/s estimate at 720p, $0.01 more with a picture | text or start frame, 3 to 15 s | not run live yet |
+| `kling-4.5-fal` | $0.246/s at 1080p | 3 to 45 s, up to 9 references | not run live yet |
+| `seedance-2.6-fal` | about $0.50544/s at 720p | 4 to 30 s, up to 10 references | not run live yet |
+| `seedance-2.6-flash-fal` | about $0.20304/s at 720p | 4 to 30 s, up to 10 references | not run live yet |
+| `flux-3.1-video-fast-fal` | $0.10/s at 720p, $0.11/s with references | 5 to 20 s, up to 8 references | not run live yet |
+| `muse-video-2-fal` | $0.08/s at 720p | 4 to 30 s, up to 20 references | not run live yet |
+| `happy-wan-fal` | $0.10/s at 720p | 2 to 45 s, up to 50 references | not run live yet |
+| `flux-3.1-fal` | $0.03 at 1k | single still | not run live yet |
+| `nano-banana-3-fal` | variable tokens, give --max-spend | 1K still | not run live yet |
+| `nano-banana-3-edit-fal` | variable tokens, give --max-spend | 1K edit with --image | not run live yet |
+| `mirelo-sfx-2.1-text-fal` | $0.02/s | one effect from words | not run live yet |
+| `mirelo-sfx-2.1-video-fal` | $0.02/s | effects for --video | not run live yet |
+| `elevenlabs-sfx-v3-fal` | $0.002/s | one effect from words, MP3 | not run live yet |
+| `lyria-3.5-fal` | $0.10 a generation | music, put length in prompt | not run live yet |
+| `sonilo-video-to-music-fal` | $0.009/s | score for --video | not run live yet |
 | `minimax-h3-max-turbo` | $0.046/s base, about $0.23 for 5 s | t2v, i2v, 5 s | not run live yet |
 | `grok-imagine` | $0.0704/s base, about $0.43 for 6 s | t2v, i2v, 6 s | not run live yet |
 | `flux-pro-ultra-fal` | $0.06 an image, base | image | not run live yet. A free image row with a key goes first |

@@ -2155,7 +2155,7 @@ pub fn run(mut a: Args) -> Envelope {
             ))
         }
         Some(_) => match crate::generators::all().into_iter().find(|g| {
-            g.kind == "music.gen" && !g.unknown_price() && crate::keys::resolve(&g.key).is_some()
+            g.kind == "music.gen" && !g.requires_video && !g.unknown_price() && crate::keys::resolve(&g.key).is_some()
         }) {
             Some(g) => Some(g),
             None => {
@@ -2254,7 +2254,7 @@ pub fn run(mut a: Args) -> Envelope {
                 Some("Add `media`, or drop them."),
             );
         }
-        // The scene clip's own sound: only for the user's own clip, and only a scene with words has time for it.
+        // A generated clip can supply background sound when its row has an audio switch.
         if let Some(mode) = sc.sound.as_deref() {
             let own = sc.media.is_some()
                 && sc.stock.is_none()
@@ -2265,9 +2265,12 @@ pub fn run(mut a: Args) -> Envelope {
                     format!("unknown sound {mode}: use keep, under or none"),
                     "Fix `sound` in that scene.",
                 ))
-            } else if !own {
+            } else if !(own
+                || (mode == "under" && sc.generate.as_ref().is_some_and(|g| g.still != Some(true))))
+            {
                 Some((
-                    "sound is for the scene's own `media` clip, not for stock, open_image or generate".to_string(),
+                    "sound is for the scene's own `media` clip, or use under with generated video"
+                        .to_string(),
                     "Give the scene your own clip as `media`, or drop `sound`.",
                 ))
             } else if sc.seconds.is_none() && pauses::strip(&sc.script).is_empty() {
@@ -2766,7 +2769,12 @@ pub fn run(mut a: Args) -> Envelope {
                     fr.cost_for(1.0, 0.0, g.cast.len())
                 }
             });
-            let each = (g.cost - first_frame) / segments as f64;
+            let each = if let Some(c) = g.chain.as_ref().filter(|_| !g.made) {
+                g.row
+                    .cost_for(c.seg_s, 0.0, usize::from(g.row.usd_per_reference > 0.0))
+            } else {
+                (g.cost - first_frame) / segments as f64
+            };
             stages.push(plan::Stage {
                 stage: "generate",
                 tool: format!("video.gen.{}", g.row.name),
@@ -2970,9 +2978,9 @@ pub fn run(mut a: Args) -> Envelope {
             cost_usd: mr.cost(s),
             network: true,
             explain: format!(
-                "{s} s bed through {} at ${}/s{}",
+                "{} bed through {}{}",
+                mr.cost_words(s),
                 mr.gateway,
-                mr.usd_per_s,
                 mr.stale_note() + &mr.external_note()
             ),
         });
@@ -3807,6 +3815,7 @@ pub fn run(mut a: Args) -> Envelope {
         );
         // Brief `captions_file` (`captions <run>`): its cues are the caption pages, one page a cue, each line wrapped to
         // the frame. The voice's `words` stay for everything else (scenes, cards, chapters, the listen).
+        let mut generated_checks = Vec::new();
         let mut cap_note = None;
         let cap = a.captions_file.as_ref().and_then(|f| {
             crate::caption_edit::read_file(f, &words)
@@ -4309,6 +4318,7 @@ pub fn run(mut a: Args) -> Envelope {
                 }
                 let cuts = media::shots(&starts, secs);
                 let mut items: Vec<Option<media::Item>> = scene_items.clone();
+                let mut generated_sound = vec![None; items.len()];
                 items.truncate(cuts.len());
                 // Each character's picture, made once when the first scene needs it.
                 let cast = cast_of(&a);
@@ -4507,14 +4517,20 @@ pub fn run(mut a: Args) -> Envelope {
                     }
                     let with_ref = |req: &Value| {
                         let mut r = req.clone();
+                        let direct = !g.still && g.frame.is_none() && g.row.r2v.is_some();
+                        let limit = if direct { usize::MAX } else { STILL_VIEWS + 1 };
                         let uris: Vec<&String> = g
                             .cast
                             .iter()
                             .filter_map(|&c| pictures[c].as_ref())
-                            .flatten()
+                            .flat_map(|pics| pics.iter().take(limit))
                             .collect();
                         if !uris.is_empty() {
-                            r["image_urls"] = json!(uris);
+                            r[if direct {
+                                g.row.reference_key()
+                            } else {
+                                "image_urls"
+                            }] = json!(uris);
                         }
                         r
                     };
@@ -4552,6 +4568,7 @@ pub fn run(mut a: Args) -> Envelope {
                         match got {
                             Ok((path, _)) => {
                                 keep(&path);
+                                generated_checks.extend(gates::picture_bars(&ff, &path));
                                 items[i] = Some(media::Item {
                                     path,
                                     kind: media::Kind::Image,
@@ -4568,7 +4585,12 @@ pub fn run(mut a: Args) -> Envelope {
                         }
                     }
                     // A first frame from the image row, then image to video from it.
-                    let mut input = g.input.clone();
+                    let mut input =
+                        if !g.cast.is_empty() && g.frame.is_none() && g.row.r2v.is_some() {
+                            with_ref(&g.input)
+                        } else {
+                            g.input.clone()
+                        };
                     if let Some((fr, req)) = g.frame.as_ref().filter(|_| made.is_none()) {
                         // A first frame already made with this row and request (a storyboard still, or an earlier
                         // run) comes from the store: no call. Not with a character: its reference picture is part
@@ -4616,17 +4638,14 @@ pub fn run(mut a: Args) -> Envelope {
                                 }
                             },
                         };
+                        generated_checks.extend(gates::picture_bars(&ff, &png));
                         match crate::generate::image_uri(&png) {
                             Ok((uri, _)) => {
-                                input = g.row.with_seed(
-                                    g.row.input(
-                                        &g.prompt,
-                                        g.chain.as_ref().map_or(g.seconds, |c| c.seg_s),
-                                        gen_aspect(&a.aspect),
-                                        Some(&uri),
-                                    ),
-                                    a.seed,
-                                )
+                                // Preserve the approved end frame, seed and audio settings.
+                                input[g.row.image_key()] = uri.into();
+                                if g.row.omit_image_aspect {
+                                    input.as_object_mut().unwrap().remove("aspect_ratio");
+                                }
                             }
                             Err(env) => return *env,
                         }
@@ -4653,6 +4672,7 @@ pub fn run(mut a: Args) -> Envelope {
                                     &id,
                                     a.max_spend.unwrap_or(run_cost),
                                     GEN_WAIT_S,
+                                    &mut generated_checks,
                                     None,
                                 ),
                                 None => crate::genjob::run_clip(
@@ -4735,6 +4755,10 @@ pub fn run(mut a: Args) -> Envelope {
                                         return env;
                                     }
                                 }
+                            }
+                            // The picture processors can discard audio. Mix from the original clip.
+                            if scenes[i].sound.is_some() {
+                                generated_sound[i] = Some(path.clone());
                             }
                             let mut path = path;
                             for (on, kind, verb) in [
@@ -4877,7 +4901,13 @@ pub fn run(mut a: Args) -> Envelope {
                         continue;
                     };
                     let len = (cuts[i].1 - cuts[i].0).min(it.to.map_or(f64::MAX, |t| t - it.from));
-                    match audio::clip_sound(&ff, &dir, &it.path, it.from, len, i + 1) {
+                    let source = generated_sound[i].as_ref().unwrap_or(&it.path);
+                    if generated_sound[i].is_some() && !ff.has_stream(source, "audio") {
+                        generated_checks
+                            .push(crate::genjob::missing_sound(&format!("scene {}", i + 1)));
+                        continue;
+                    }
+                    match audio::clip_sound(&ff, &dir, source, it.from, len, i + 1) {
                         Ok(file) => clip_sounds.push(audio::ClipSound {
                             at: cuts[i].0,
                             file,
@@ -4888,7 +4918,7 @@ pub fn run(mut a: Args) -> Envelope {
                                 Exit::Usage,
                                 format!(
                                     "scenes[{i}].sound: {} gave no sound: {e}",
-                                    it.path.display()
+                                    source.display()
                                 ),
                                 Some("Use a clip that has sound, or drop `sound` from that scene."),
                             );
@@ -5379,7 +5409,7 @@ pub fn run(mut a: Args) -> Envelope {
             );
             visual.label = "[blur]".into();
         }
-        let mut extra: Vec<gates::Finding> = Vec::new();
+        let mut extra: Vec<gates::Finding> = generated_checks;
         if let Some(e) = cap_note.take() {
             extra.push(gates::Finding {
                 gate: "captions_file",
@@ -7021,12 +7051,6 @@ fn plan_generated_once(
                 ));
             }
         }
-        if gs.who.len() > 4 {
-            return Err(usage(
-                format!("scene {n}: who names more than 4 people"),
-                "A picture takes at most 4 references.".into(),
-            ));
-        }
         let in_scene: Vec<usize> = (0..cast.len())
             .filter(|&c| {
                 gs.character != Some(false)
@@ -7035,7 +7059,18 @@ fn plan_generated_once(
                         || cast[c].name.as_ref().is_some_and(|m| gs.who.contains(m)))
             })
             .collect();
-        if in_scene.len() > 4 {
+        // A named reference endpoint can take the cast directly. An explicit opening frame keeps its own route.
+        let direct = gs
+            .model
+            .as_ref()
+            .filter(|_| {
+                !in_scene.is_empty()
+                    && gs.still != Some(true)
+                    && gs.first_frame.is_none()
+                    && gs.image.is_none()
+            })
+            .and_then(|m| rows.iter().find(|g| &g.name == m && g.r2v.is_some()));
+        if direct.is_none() && (in_scene.len() > 4 || gs.who.len() > 4) {
             return Err(usage(
                 format!("scene {n}: {} characters in one picture", in_scene.len()),
                 "A picture takes at most 4 references: name them with `who`.".into(),
@@ -7045,13 +7080,26 @@ fn plan_generated_once(
         let refs: usize = in_scene
             .iter()
             .map(|&c| {
-                1 + cast[c]
-                    .views
-                    .as_ref()
-                    .map_or(0, |v| v.names().len().min(STILL_VIEWS))
+                1 + cast[c].views.as_ref().map_or(0, |v| {
+                    if direct.is_some() {
+                        v.names().len()
+                    } else {
+                        v.names().len().min(STILL_VIEWS)
+                    }
+                })
             })
             .sum();
-        if refs > 4 {
+        if let Some(row) = direct {
+            if refs > row.max_references {
+                return Err(usage(
+                    format!(
+                        "scene {n}: {refs} reference pictures exceed the limit of {} for {}",
+                        row.max_references, row.name
+                    ),
+                    "Give fewer views or select fewer characters with who.".into(),
+                ));
+            }
+        } else if refs > 4 {
             return Err(usage(
                 format!("scene {n}: {refs} reference pictures with the views of its characters"),
                 "A picture takes at most 4 references: give fewer `views`, or name fewer people with `who`.".into(),
@@ -7154,10 +7202,9 @@ fn plan_generated_once(
             }
         };
         // A clip carries the character through its first frame, so it gets one.
-        let first_frame = gs
-            .first_frame
-            .clone()
-            .or_else(|| (with_character && gs.still != Some(true)).then(|| styled.clone()));
+        let first_frame = gs.first_frame.clone().or_else(|| {
+            (with_character && direct.is_none() && gs.still != Some(true)).then(|| styled.clone())
+        });
         let frame_row = match &first_frame {
             None => None,
             Some(fp) if fp.trim().is_empty() => {
@@ -7181,6 +7228,7 @@ fn plan_generated_once(
                 .iter()
                 .filter(|g| {
                     g.kind == "image.gen"
+                        && !g.unknown_price()
                         && (!with_character || g.takes_reference)
                         && gs.model.as_deref().is_none_or(|m| g.name == m)
                         && g.aspects.iter().any(|x| x == gen_aspect(&a.aspect))
@@ -7247,8 +7295,21 @@ fn plan_generated_once(
             Some(s) => crate::genjob::chain_for(g, s, last.is_some()),
             None => Ok(None),
         };
+        let sound = sc.sound.as_deref() == Some("under");
+        // Rank and price the actual requests, including the sound surcharge.
+        let audible = sound.then(|| {
+            let mut candidates = rows.clone();
+            for g in &mut candidates {
+                if let Some(key) = g.sound_switch() {
+                    g.extra.insert(key.into(), json!(true));
+                }
+            }
+            candidates
+        });
+        let rows = audible.as_ref().unwrap_or(&rows);
         let fits = |g: &crate::generators::Generator| {
             g.kind == "video.gen"
+                && (!sound || g.sound_switch().is_some())
                 // Priced by the length of a source video: a scene has none, so a plan cannot price it.
                 && g.usd_per_input_s == 0.0
                 && g.aspects.iter().any(|x| x == gen_aspect(&a.aspect))
@@ -7276,6 +7337,12 @@ fn plan_generated_once(
                         b.fix
                     };
                     return Err(usage(format!("scene {n}: {}", b.why), fix));
+                }
+                Some(g) if sound && g.sound_switch().is_none() => {
+                    return Err(usage(
+                        format!("scene {n}: {} has no sound switch", g.name),
+                        "Use mischief-2 or drop sound.".into(),
+                    ));
                 }
                 Some(g) if chain_of(g).is_err() => {
                     let (why, fix) = chain_of(g).unwrap_err();
@@ -7399,8 +7466,7 @@ fn plan_generated_once(
         }
         let chain = chain_of(row).unwrap_or_default();
         let seconds = chain.as_ref().map_or(row.duration_for(want), |c| c.seg_s);
-        // A clip row never sees the reference picture, and leaves the first frame by its own words (5 Nov 2026: by frame
-        // 15 a navy abaya turned grey and glasses became sunglasses). So its prompt names the character too.
+        // Keep the description in the prompt for continuity across chained clips.
         let words: Vec<&str> = in_scene
             .iter()
             .filter_map(|&c| cast[c].prompt.as_deref())
@@ -7427,6 +7493,26 @@ fn plan_generated_once(
             id_input[f.as_str()] = json!(format!("blake3:{h}"));
         }
         let segments = chain.as_ref().map_or(1, |c| c.segments);
+        let reference_count = if direct.is_some() {
+            refs
+        } else {
+            usize::from(
+                (image.is_some() || frame_row.is_some())
+                    && (row.takes_reference || row.usd_per_reference > 0.0),
+            )
+        };
+        let why = if sound {
+            format!("{why}, own sound under the voice")
+        } else {
+            why
+        };
+        let why = if let Some(r) = direct {
+            let fee = r.cost_for(seconds, 0.0, refs) - r.cost(seconds);
+            id_input["reference_route"] = json!({"endpoint": r.r2v, "count": refs, "fee": fee});
+            format!("{why}, {refs} reference pictures sent directly (+${fee:.2})")
+        } else {
+            why
+        };
         let frame = frame_row.map(|fr| {
             let req = fr.with_seed(
                 fr.request(&crate::generators::GenInput {
@@ -7441,8 +7527,8 @@ fn plan_generated_once(
         out.push(Some(GenShot {
             why,
             // A paid first frame is part of the bill.
-            cost: row.cost_for(seconds, 0.0, usize::from(image.is_some() && row.takes_reference))
-                * segments as f64
+            cost: row.cost_for(seconds, 0.0, reference_count)
+                + row.cost_for(seconds, 0.0, usize::from(row.usd_per_reference > 0.0)) * (segments - 1) as f64
                 + frame
                     .as_ref()
                     .map_or(0.0, |(fr, _)| fr.cost_for(1.0, 0.0, in_scene.len())),
@@ -7669,6 +7755,7 @@ fn frame_row(
     rows.iter()
         .filter(|g| {
             g.kind == "image.gen"
+                && !g.unknown_price()
                 && (!with_character || g.takes_reference)
                 && g.aspects.iter().any(|x| x == gen_aspect(aspect))
                 && g.ready()
@@ -8202,7 +8289,7 @@ fn view_request(
 
 /// G207: the views of character `n` from its reference picture (one image row call each, kept in the store), and a
 /// sheet of the reference and its views, `character_views.png` (`character2_views.png` for the second person). It
-/// gives the data URIs of the first `STILL_VIEWS` views, the ones the stills get.
+/// returns all views. Stills use the first `STILL_VIEWS`.
 #[allow(clippy::too_many_arguments)]
 fn character_views(
     a: &Args,
@@ -8282,7 +8369,7 @@ fn character_views(
         made[k] = Some((crate::generate::image_uri(&path)?.0, path));
     }
     let made: Vec<_> = made.into_iter().flatten().collect();
-    let uris = made.iter().take(STILL_VIEWS).map(|m| m.0.clone()).collect();
+    let uris = made.iter().map(|m| m.0.clone()).collect();
     let files: Vec<PathBuf> = std::iter::once(reference.1.to_path_buf())
         .chain(made.into_iter().map(|m| m.1))
         .collect();

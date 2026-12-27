@@ -197,7 +197,11 @@ pub fn master(ff: &Ffmpeg, out: &Path) -> Option<f64> {
         .parse()
         .ok()
         .filter(|v: &f64| v.is_finite())?;
-    if (i - crate::audio::TARGET_LUFS).abs() <= 1.0 {
+    if (i - crate::audio::TARGET_LUFS).abs() <= 1.0
+        && get("input_tp")
+            .parse::<f64>()
+            .is_ok_and(|p| p <= crate::audio::DELIVERY_PEAK)
+    {
         return Some(i);
     }
     let tmp = out.with_extension("loud.mp4");

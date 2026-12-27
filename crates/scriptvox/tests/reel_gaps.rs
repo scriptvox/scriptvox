@@ -156,12 +156,18 @@ fn providers_say_which_video_row_takes_a_start_picture_and_the_error_names_them(
         rows.iter().find(|g| g["name"] == name).unwrap()["takes_start_picture"].clone()
     };
     assert_eq!(takes("kling-2.6-pro"), json!(true));
-    assert_eq!(takes("kling-3.0-pro"), json!(false));
+    assert_eq!(takes("kling-3.0-pro"), json!(true));
     assert!(
         rows.iter().all(|g| g["takes_start_picture"].is_boolean()),
         "{v}"
     );
-    // A character makes each clip start from a picture: a row with no image to video is refused at plan, by name.
+    // A text-only overlay is still refused, even though Kling now has image starts.
+    std::fs::write(
+        d.path().join("rows.toml"),
+        include_str!("../../../registry/generators.toml")
+            .replace("i2v = \"fal-ai/kling-video/v3/pro/image-to-video\"", ""),
+    )
+    .unwrap();
     std::fs::write(
         d.path().join("b.json"),
         cat(Some("kling-3.0-pro")).to_string(),
@@ -175,6 +181,7 @@ fn providers_say_which_video_row_takes_a_start_picture_and_the_error_names_them(
         &["plan", "--brief", "b.json"],
         &[
             ("FAL_KEY", "test"),
+            ("SCRIPTVOX_GENERATORS", "rows.toml"),
             ("SCRIPTVOX_SELFHOST_KEY", "test"),
             ("SCRIPTVOX_FAL_BASE", &base),
         ],

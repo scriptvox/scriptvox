@@ -18,8 +18,8 @@ Before: every `media` clip was silent in the result. RVX-013 dropped clip sound 
 ## Refusals (exit 2, at `plan` and before any voice call in `make`; each names `scenes[i].sound`)
 
 - The clip has no audio stream: the message names the file.
-- The `media` is a photo, or the scene has no `media`.
-- The scene has `stock`, `open_image` or `generate`: tonight `sound` is only for the user's own clip. The licence of stock sound is a separate question.
+- The `media` is a photo, or the scene has neither a clip nor a video generator.
+- The scene has `stock`, `open_image` or a generated still. Only own clips take `keep`.
 - The scene's script has no words.
 
 ## How
@@ -56,3 +56,12 @@ Real run, free Edge voice, 16:9, 14.3 s, 3 scenes: narration on the plain backgr
 - A sound shorter than about 0.4 s cannot be measured and goes in at its file level.
 - A scene with no words at all cannot hold a clip (see Timing).
 - Not run: a paid voice, 9:16, `--only-scene`, a kill and resume in the middle of a render with the field, `ambience` or a music file together with `sound`, a listening check by a person, Windows and macOS.
+
+## Generated video
+
+Set scene `sound` to `under` to request the generated clip's audio and mix it like a user clip.
+Choose a row with a boolean `audio` or `generate_audio` switch. The switch enters the request and cache key.
+Kling 2.6 Pro adds $0.07/s and Kling 3.0 Pro adds $0.056/s. Mischief 2 costs the same either way.
+The default stays silent. A chained shot keeps sound across cuts and drops the repeated frame's audio.
+When smoothing or upscaling a generated shot, mix the sound from the original clip.
+If a generated clip or chain segment lacks an audio track, use silence for that part and report a `generated_sound` warning.

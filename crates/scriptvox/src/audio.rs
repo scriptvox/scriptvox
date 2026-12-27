@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 
 /// Short-form platforms normalise to about -14 LUFS.
 pub const TARGET_LUFS: f64 = -14.0;
-pub const TRUE_PEAK: f64 = -1.5;
+// AAC can add more than 0.5 dB after loudnorm (0.7 dB on F004).
+// Keep separate targets for the PCM master and the delivered file.
+pub const TRUE_PEAK: f64 = -2.5;
+pub const DELIVERY_PEAK: f64 = -1.0;
 
 /// A built-in bed as an `aevalsrc` expression (stereo-free, 48 kHz).
 pub fn bed(name: &str) -> Option<&'static str> {
@@ -446,6 +449,66 @@ pub fn measure(ff: &Ffmpeg, dir: &Path, file: &Path) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn master_leaves_headroom_for_aac() {
+        let Ok(ff) = Ffmpeg::locate(false, false) else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let voice = dir.join("voice.wav");
+        let encoded = dir.join("test.m4a");
+        let run = |args: &[&str]| {
+            ff.run(
+                dir,
+                &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                None,
+            )
+            .unwrap()
+        };
+        // Short transients on a quiet signal force peak limiting at the loudness target.
+        run(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=0.06*sin(2*PI*330*t)+0.9*lt(mod(t\\,0.25)\\,0.001):s=48000:d=4",
+            "voice.wav",
+        ]);
+        let wav = master(
+            &ff,
+            dir,
+            &voice,
+            &Music::None,
+            &[],
+            &[],
+            &[],
+            4.,
+            10.,
+            false,
+        )
+        .unwrap();
+        run(&[
+            "-i",
+            "master.wav",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "test.m4a",
+        ]);
+        let peak = |file: &Path| {
+            measure(&ff, dir, file).unwrap()["input_tp"]
+                .as_str()
+                .unwrap()
+                .parse::<f64>()
+                .unwrap()
+        };
+        let pcm = peak(&wav);
+        let aac = peak(&encoded);
+        assert!(pcm.is_finite() && pcm <= TRUE_PEAK + 0.2, "{pcm}");
+        assert!(aac.is_finite() && aac <= DELIVERY_PEAK, "{aac}");
+    }
 
     #[test]
     fn sfx_track_places_each_cue() {

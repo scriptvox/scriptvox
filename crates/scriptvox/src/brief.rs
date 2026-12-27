@@ -43,7 +43,7 @@ pub struct Scene {
     pub media_to: Option<f64>,
     /// The sound of this scene's own `media` clip: `none` (default, the clip is silent), `under` (quiet, about 12 dB
     /// under the voice) or `keep` (at the voice's level, lowered while the voice speaks). It is the same part of the
-    /// file as the picture, at the clip's own speed. Not for `stock`, `open_image` or `generate`.
+    /// file as the picture, at the clip's own speed. Generated video can use `under` on a row with audio. Not for stock or open images.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound: Option<String>,
     /// A stock search term for this scene (Pexels or Pixabay with a key, else Commons and Internet Archive).
@@ -307,7 +307,7 @@ pub struct GenScene {
     /// `false`: this scene leaves out the brief's `character` or `characters` (a skyline, a chart, an empty room).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character: Option<bool>,
-    /// Which of the brief's `characters` are in this scene, by name (at most 4). Default: all of them.
+    /// Which of the brief's `characters` are in this scene, by name (up to 4 pictures for stills or first frames, or max_references for direct video). Default: all of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub who: Vec<String>,
     /// Which take this scene uses (1 to the brief's `takes`). Default 1. `resume <run> --take 3=2` sets it; a take that
@@ -642,6 +642,7 @@ pub struct Brief {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character: Option<Character>,
     /// Two or more people in one story, each with a `name`. A scene names who is in it with `generate.who`.
+    /// Name an r2v video model and omit image and first_frame to send the selected pictures and views directly.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub characters: Vec<Character>,
     /// A logo on every frame: a PNG (transparent background) in a top corner, under the captions. `"logo.png"` alone, or

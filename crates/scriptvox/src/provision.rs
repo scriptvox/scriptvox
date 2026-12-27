@@ -963,14 +963,49 @@ fn pins_there(names: &[&str]) -> bool {
         .all(|n| pin(n).and_then(|p| installed(&p)).is_some())
 }
 
-fn whisper_prepared() -> bool {
-    whisper_dir().join(".scriptvox-ready").is_file()
+// Setup writes only to this version. A prior install can still run if its complete
+// plugin (including the dependency lock) matches and all pinned model files exist.
+fn prepared_whisper(current: &Path, folder: &str, files: &[(&str, &str)]) -> Option<PathBuf> {
+    let ready = |dir: &Path| {
+        dir.join(".scriptvox-ready").is_file() && dir.join(folder).join("model.bin").is_file()
+    };
+    if ready(current) {
+        return Some(current.to_owned());
+    }
+    let mut dirs = std::fs::read_dir(current.parent()?)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    dirs.sort();
+    dirs.into_iter().rev().find(|dir| {
+        ready(dir)
+            && files.iter().all(|(path, contents)| {
+                std::fs::read(dir.join(path)).is_ok_and(|b| b == contents.as_bytes())
+            })
+    })
 }
 
-/// The tool files and their link in this plugin folder: a new version's folder has no model link until setup runs
-/// again, and the plugin would then fail on a model that "is installed".
 fn whisper_model_ready(pins: &[&str], folder: &str) -> bool {
-    whisper_prepared() && pins_there(pins) && whisper_dir().join(folder).join("model.bin").is_file()
+    pins_there(pins) && prepared_whisper(&whisper_dir(), folder, WHISPER_FILES).is_some()
+}
+
+#[test]
+fn whisper_reuses_only_an_installed_matching_plugin() {
+    let temp = tempfile::tempdir().unwrap();
+    let old = temp.path().join("old");
+    let current = temp.path().join("current");
+    std::fs::create_dir_all(old.join("model")).unwrap();
+    std::fs::write(old.join("model/model.bin"), "data").unwrap();
+    std::fs::write(old.join("uv.lock"), "same").unwrap();
+    let find = || prepared_whisper(&current, "model", &[("uv.lock", "same")]);
+    assert_eq!(find(), None);
+    std::fs::write(old.join(".scriptvox-ready"), "").unwrap();
+    assert_eq!(find().as_ref(), Some(&old));
+    assert!(prepared_whisper(&current, "model-large", &[("uv.lock", "same")]).is_none());
+    std::fs::write(old.join("uv.lock"), "changed").unwrap();
+    assert_eq!(find(), None);
 }
 
 pub fn whisper_small_ready() -> bool {
@@ -1098,7 +1133,8 @@ pub fn whisper_row_name() -> &'static str {
 
 /// The plugin process command, with the model folder (`whisper_folder_now`) in the environment.
 pub fn whisper_command(folder: &str) -> Result<Command, String> {
-    let dir = whisper_dir();
+    let dir = prepared_whisper(&whisper_dir(), folder, WHISPER_FILES)
+        .ok_or("No compatible local speech installation")?;
     let mut c = plugin_command(&dir, "scriptvox_whisper")?;
     c.env("PYTHONPATH", &dir)
         .env("SCRIPTVOX_WHISPER_MODEL", dir.join(folder));

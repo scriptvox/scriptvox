@@ -46,8 +46,8 @@ fn fail(exit: Exit, msg: impl Into<String>, fix: &str) -> Envelope {
 /// the `[Parsed_showinfo` prefix is not required: the audio and video filters log from two threads, and a line that
 /// lands inside another filter's unfinished line loses its prefix (a cut missed once in about 5 CI runs under load).
 /// The 4 fps scene filter with every sample's score in the log (`pick_cuts` reads them).
-fn scene_filter() -> &'static str {
-    "fps=4,select='gte(scene,0)',metadata=print:key=lavfi.scene_score"
+fn scene_filter(before_score: &str) -> String {
+    format!("fps=4,{before_score}select='gte(scene,0)',metadata=print:key=lavfi.scene_score")
 }
 
 /// (time, scene score) of each 4 fps sample, from the log of `scene_filter`.
@@ -170,7 +170,7 @@ pub fn picture_cuts(ff: &Ffmpeg, video: &Path, threshold: f64) -> Result<Vec<f64
         .command()
         .args(["-hide_banner", "-nostdin"])
         .args(crate::media_gate::input(video)?)
-        .args(["-an", "-vf", scene_filter(), "-f", "null", "-"])
+        .args(["-an", "-vf", &scene_filter(""), "-f", "null", "-"])
         .output()
         .map_err(|e| format!("cannot start FFmpeg: {e}"))?;
     Ok(pick_cuts(
@@ -202,7 +202,12 @@ pub fn shot_stats(cuts: &[f64], total: f64) -> (Vec<(f64, f64)>, serde_json::Val
     (shots, stats)
 }
 
+mod folder;
+
 pub fn run(a: Args) -> Envelope {
+    if a.input.is_dir() {
+        return folder::run(a);
+    }
     if !a.input.is_file() {
         return fail(
             Exit::Usage,
@@ -240,7 +245,7 @@ pub fn run(a: Args) -> Envelope {
             "-vf",
             // Sampled at 4 fps: a crossfade spreads a cut over many frames (0.09 per frame on a scriptvox fade),
             // but between two samples 0.25 s apart it scores about 0.4; a moving shot with no cut stays near 0.08.
-            scene_filter(),
+            &scene_filter(""),
             "-af",
             // framelog=quiet: only the summary, not a line per 100 ms written in pieces between the showinfo lines.
             "silencedetect=n=-40dB:d=0.5,ebur128=framelog=quiet",
