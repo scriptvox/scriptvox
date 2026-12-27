@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "arm = Apple silicon only (a macOS minute counts as ten on a private repository). Empty = both"
+        description: "arm = Apple silicon only (a macOS minute counts as ten on a private repository), x86 = the Intel program built on Apple silicon. Empty = both"
         required: false
         default: ""
   push:
@@ -26,7 +26,7 @@ jobs:
       matrix:
         # 11 Nov 2026: GitHub answered "The configuration 'macos-14-arm64-us-xl' is not supported" for macos-14,
         # and a macos-13 job stayed in the queue. `macos-latest` is Apple silicon; `macos-15-intel` is the Intel image.
-        include: ${{ fromJSON(inputs.only == 'arm' && '[{"runner":"macos-latest","target":"aarch64-apple-darwin"}]' || '[{"runner":"macos-latest","target":"aarch64-apple-darwin"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin"}]') }}
+        include: ${{ fromJSON(inputs.only == 'arm' && '[{"runner":"macos-latest","target":"aarch64-apple-darwin"}]' || inputs.only == 'x86' && '[{"runner":"macos-latest","target":"x86_64-apple-darwin"}]' || '[{"runner":"macos-latest","target":"aarch64-apple-darwin"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin"}]') }}
     runs-on: ${{ matrix.runner }}
     # Intel runners are about 4 times slower: the integration tests did not end in 60 min (16 Nov 2026).
     timeout-minutes: 180
@@ -52,6 +52,10 @@ jobs:
           if [ -z "$ff" ]; then echo "no FFmpeg with the ass filter (libass) was found on this runner"; exit 1; fi
           echo "SCRIPTVOX_FFMPEG=$ff" >> "$GITHUB_ENV"
           "$ff" -version | head -1
+
+      - name: Rosetta
+        if: ${{ inputs.only == 'x86' }}
+        run: /usr/bin/arch -x86_64 /usr/bin/true || softwareupdate --install-rosetta --agree-to-license
 
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
@@ -80,6 +84,7 @@ jobs:
 
       # The whole test suite, for information: some tests may assume Linux. It does not fail the job yet.
       - name: Integration tests (report only)
+        if: ${{ inputs.only != 'x86' }}
         continue-on-error: true
         timeout-minutes: 140
         run: |
@@ -103,6 +108,8 @@ jobs:
       # The Homebrew way, as a user gets it: the formula from scripts/packaging.sh with this archive, in a local tap.
       # It must bring FFmpeg and uv by itself, so SCRIPTVOX_FFMPEG is unset here.
       - name: Homebrew install test
+        # `x86` builds the Intel program on Apple silicon (Rosetta runs it); Homebrew there would ask for the other archive.
+        if: ${{ inputs.only != 'x86' }}
         run: |
           set -eu
           SCRIPTVOX_MAINTAINER="CI <ci@example.invalid>" SCRIPTVOX_BASE_URL="file://$PWD/dist" sh scripts/packaging.sh dist "$PWD/pkg-out"
@@ -122,6 +129,7 @@ jobs:
       # The default voice needs uv, Python packages and Microsoft's read-aloud service. A data-centre address may be
       # refused by that service, so this step reports and does not fail the job.
       - name: Voice through the Homebrew uv (report only)
+        if: ${{ inputs.only != 'x86' }}
         continue-on-error: true
         run: |
           cd brewtest
