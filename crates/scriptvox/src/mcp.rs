@@ -1891,7 +1891,8 @@ mod tests {
         // With the data folder in the write folders: add works, a picture outside the read folders does not.
         let roots = Roots {
             read: vec![],
-            write: vec![rw.clone(), crate::persona::root()],
+            // As the server starts: by its real path (on macOS the temporary folder is a link).
+            write: vec![rw.clone(), real_path(&crate::persona::root(), &rw)],
         };
         let no = |a: &[&str]| outside_roots("persona", &v(a), &rw, &roots);
         assert!(no(&["add", "maya", "--picture", "m.png"]).is_none());
