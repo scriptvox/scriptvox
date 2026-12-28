@@ -46,6 +46,6 @@ jobs:
       - name: Tests
         run: |
           mkdir -p target/test-config target/test-data
-          SCRIPTVOX_CONFIG="$PWD/target/test-config" SCRIPTVOX_DATA="$PWD/target/test-data" cargo test --locked -q
+          SCRIPTVOX_CONFIG="$PWD/target/test-config" SCRIPTVOX_DATA="$PWD/target/test-data" cargo test --locked -q --no-fail-fast
           uv run --quiet --frozen --project python pytest -q python/tests
           python3 services/gen/test_engines.py
