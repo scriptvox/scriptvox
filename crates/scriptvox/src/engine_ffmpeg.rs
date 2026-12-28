@@ -250,24 +250,7 @@ impl Ffmpeg {
             let _ = stderr.read_to_string(&mut s);
             s
         });
-        let end = std::time::Instant::now() + watch.wall;
-        loop {
-            let left = end.saturating_duration_since(std::time::Instant::now());
-            match rx.recv_timeout(watch.stall.min(left)) {
-                Ok(()) => continue,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(if left < watch.stall {
-                        RunError::Overtime(watch.wall.as_secs())
-                    } else {
-                        RunError::Stalled(watch.stall.as_secs())
-                    });
-                }
-            }
-        }
-        let status = child.wait().map_err(|e| RunError::Failed(e.to_string()))?;
+        let status = wait_watched(&mut child, rx, watch)?;
         let err = err_thread.join().unwrap_or_default();
         if status.success() {
             return Ok(());
@@ -777,6 +760,32 @@ impl RunError {
             RunError::Failed(_) => None,
         }
     }
+}
+
+/// The heartbeat comes from progress reports or from decoded frames on a raw video pipe.
+pub(crate) fn wait_watched(
+    child: &mut std::process::Child,
+    rx: std::sync::mpsc::Receiver<()>,
+    watch: Watch,
+) -> Result<std::process::ExitStatus, RunError> {
+    let end = std::time::Instant::now() + watch.wall;
+    loop {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(watch.stall.min(left)) {
+            Ok(()) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(if left < watch.stall {
+                    RunError::Overtime(watch.wall.as_secs())
+                } else {
+                    RunError::Stalled(watch.stall.as_secs())
+                });
+            }
+        }
+    }
+    child.wait().map_err(|e| RunError::Failed(e.to_string()))
 }
 
 /// The limits of the watchdog on one FFmpeg run.

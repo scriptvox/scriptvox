@@ -1,6 +1,6 @@
 ---
 name: scriptvox-edit
-description: Work on a video that already exists with scriptvox - read it (shots, pace, loudness, transcript), cut pauses, crop it to 9:16, put a new background behind the subject, cut the subject out, make a small clip sharper, and re-voice or translate it into Arabic or English over the same picture. Use whenever the user gives a video file and wants it shorter, vertical, on a clean background, upscaled, analysed, translated, dubbed or re-narrated, or wants to copy the pace and style of a reference video.
+description: Work on a video that already exists with scriptvox - read it (shots, pace, loudness, transcript), cut pauses, crop it to 9:16, put a new background behind the subject, cut the subject out, make a small clip sharper, and re-voice or translate it into Arabic or English over the same picture. Use for a vlog from a folder of raw clips or whenever the user gives a video file and wants it shorter, vertical, on a clean background, upscaled, analysed, translated, dubbed or re-narrated, or wants to copy the pace and style of a reference video.
 ---
 
 # scriptvox-edit
@@ -8,6 +8,28 @@ description: Work on a video that already exists with scriptvox - read it (shots
 Every edit starts by reading the video, and ends by looking at the result. Cuts, crops, speed, music and labels
 are local and free. A transcript, `--track`, `--lipsync`, `--background`, `--alpha` and `--enhance` send the sound
 or the picture to a row.
+
+## Cut a vlog from a folder
+
+1. Run `scriptvox analyze raw --json`. Read `clips` in shot order. Check `file_modified` times against the story.
+   Skip files with findings. Review `unusable` ranges before you cut. A frozen picture can be intentional.
+   If speech is `not_checked`, listen before you cut a sentence.
+2. Choose an opening, the main action and an ending. Use each clip's own seconds. Save cuts outside `raw`.
+
+```
+scriptvox edit raw/walk.mp4 --keep "1-4,6-9" --out walk.mp4 --json
+scriptvox edit raw/view.mp4 --keep "2-7" --out view.mp4 --json
+scriptvox join walk.mp4 view.mp4 --transition cut --out vlog.mp4 --json
+```
+
+3. For a narrated version, save this brief beside the cuts as `vlog.json`. Replace the example words.
+
+```json
+{"scenes":[{"media":"walk.mp4","script":"We started before sunrise."},{"media":"view.mp4","script":"The clouds cleared at the summit."}]}
+```
+
+Run `scriptvox plan --brief vlog.json --json`. Check the voice and cost before `scriptvox make --brief vlog.json --json`.
+Check the result for audio drift. Watch the cuts and listen to the final sound.
 
 ## 1. Read it first
 

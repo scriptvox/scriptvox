@@ -10,6 +10,14 @@ use std::sync::Arc;
 /// How the fake answers.
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
+    InitError,
+    PutError,
+    UnsafePut,
+    RefusedBalance,
+    Locked,
+    Blocked,
+    Echo,
+    DelayedStatus,
     Normal,
     /// As Normal, and each submit answers after 150 ms (a job that takes time; this server answers one call at a time).
     Slow,
@@ -146,6 +154,23 @@ fn fake() -> Fake {
                     "content": content}}],
                     "usage": {"prompt_tokens": 100, "completion_tokens": 20}});
                 (200, "application/json", answer.to_string().into_bytes())
+            } else if line.starts_with("POST /storage/upload/initiate ") {
+                assert!(auth_ok);
+                let v: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(v["content_type"], "image/png");
+                match mode {
+                    Mode::InitError => (403,"text/plain",b"private".to_vec()),
+                    Mode::UnsafePut => (200,"application/json",serde_json::json!({"upload_url":"http://127.0.0.1:1/private","file_url":format!("{base}/frame.png")}).to_string().into_bytes()),
+                    _ =>                 (200,"application/json",serde_json::json!({"upload_url":format!("{base}/put"),"file_url":format!("{base}/frame.png")}).to_string().into_bytes()),
+                }
+            } else if line.starts_with("PUT /put ") {
+                assert!(!auth_ok);
+                assert!(body.starts_with(b"\x89PNG"));
+                if mode == Mode::PutError {
+                    (503, "text/plain", b"private".to_vec())
+                } else {
+                    (200, "text/plain", vec![])
+                }
             } else if line.starts_with("POST ") {
                 s.fetch_add(1, Ordering::SeqCst);
                 if mode == Mode::Slow {
@@ -207,8 +232,15 @@ fn fake() -> Fake {
                     br#"{"status":"CANCELLATION_REQUESTED"}"#.to_vec(),
                 )
             } else if line.contains("/status") {
+                if mode == Mode::DelayedStatus {
+                    *m.lock().unwrap() = Mode::Normal;
+                    std::thread::sleep(std::time::Duration::from_millis(1100));
+                }
                 let st = match mode {
                     Mode::Busy | Mode::CancelAsked => r#""IN_PROGRESS""#,
+                    Mode::Blocked => {
+                        r#""COMPLETED","error":"blocked by safety filter, request was rejected""#
+                    }
                     Mode::Failed => r#""COMPLETED","error":"CUDA out of memory""#,
                     _ => r#""COMPLETED""#,
                 };
@@ -216,6 +248,25 @@ fn fake() -> Fake {
                     200,
                     "application/json",
                     format!(r#"{{"status":{st}}}"#).into_bytes(),
+                )
+            } else if mode == Mode::RefusedBalance {
+                (
+                    403,
+                    "application/json",
+                    br#"{"detail":"Account locked. Exhausted balance","charged":false}"#.to_vec(),
+                )
+            } else if mode == Mode::Echo {
+                (
+                    403,
+                    "application/json",
+                    br#"{"prompt":"account locked request was rejected","status":"REJECTED"}"#
+                        .to_vec(),
+                )
+            } else if mode == Mode::Locked {
+                (
+                    403,
+                    "application/json",
+                    br#"{"detail":"User is locked. Reason: Exhausted balance. Top up your balance at fal.ai/dashboard/billing."}"#.to_vec(),
                 )
             } else if line.contains("/q/requests/r1 ") && mode == Mode::NoResult {
                 (500, "text/plain", b"no result yet".to_vec())
@@ -559,7 +610,7 @@ fn the_plan_prices_a_generated_scene_and_picks_the_cheapest_row() {
         .filter(|s| s["stage"] == "generate")
         .collect();
     assert_eq!(gen.len(), 1, "{v}");
-    assert_eq!(gen[0]["tool"], "video.gen.minimax-h3-max-turbo");
+    assert_eq!(gen[0]["tool"], "video.gen.mischief-2");
     let why = gen[0]["explain"].as_str().unwrap();
     assert!(why.starts_with("scene 2: 5 s"), "{why}");
     // G202: the reason, with the next row the person could name instead.
@@ -568,7 +619,7 @@ fn the_plan_prices_a_generated_scene_and_picks_the_cheapest_row() {
         why.contains("rows that fit this scene and can run now; next: "),
         "{why}"
     );
-    assert_eq!(v["metrics"]["cost_usd"], 0.23);
+    assert_eq!(v["metrics"]["cost_usd"], 0.10);
     // Another prompt is another plan; nothing was sent.
     brief(&e, None, "aerial over a city");
     let (_, w) = e.make(&["--plan"], true);
@@ -1591,6 +1642,15 @@ fn runner_keyed(
     ff: &str,
     key: (&'static str, &'static str),
 ) -> impl Fn(&[&str]) -> (Option<i32>, Value) {
+    runner_with_processors(e, ff, key, false)
+}
+
+fn runner_with_processors(
+    e: &Env,
+    ff: &str,
+    key: (&'static str, &'static str),
+    processors: bool,
+) -> impl Fn(&[&str]) -> (Option<i32>, Value) {
     let w = common::Env::new(ff);
     common::copy_dir(&w.dir.path().join("worker"), &e.dir.path().join("worker"));
     std::fs::copy(
@@ -1602,6 +1662,9 @@ fn runner_keyed(
     let port = e.fake.port;
     move |args: &[&str]| {
         let mut c = common::bin();
+        if processors {
+            c.env("SCRIPTVOX_SELFHOST_KEY", "test-fal-key");
+        }
         common::shared_uv(&mut c);
         c.current_dir(&p)
             .env("SCRIPTVOX_WORKER_SRC", p.join("worker"))
@@ -2741,8 +2804,8 @@ fn image_and_transcript_rows_are_priced_and_need_approval() {
     let (code, v) = run(&["plan", "--brief", "b.json"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(
-        v["metrics"]["cost_usd"], 0.41,
-        "clip 0.35 + frame 0.06: {v}"
+        v["metrics"]["cost_usd"], 0.38,
+        "clip 0.35 + frame 0.03: {v}"
     );
     assert_eq!(submits(), 4, "{v}");
 }
@@ -2970,8 +3033,8 @@ fn over_the_cap_next_gives_runnable_cheaper_commands_with_prices() {
     let next = &next[1..];
     assert!(next[0].contains("Raise --max-spend"), "{v}");
     // The two cheapest that can run: the free selfhost rows have no key here, and the row with no price is left out.
-    assert_eq!(next[1], "scriptvox generate --model minimax-h3-max-turbo --prompt 'aerial over an oasis' --seconds 5 --aspect 9:16 --plan --max-spend 0.5  # $0.23");
-    assert_eq!(next[2], "scriptvox generate --model gemini-omni-flash-fal --prompt 'aerial over an oasis' --seconds 5 --aspect 9:16 --plan --max-spend 0.5  # $0.41");
+    assert_eq!(next[1], "scriptvox generate --model mischief-2 --prompt 'aerial over an oasis' --seconds 5 --aspect 9:16 --plan --max-spend 0.5  # $0.10");
+    assert_eq!(next[2], "scriptvox generate --model minimax-h3-max-turbo --prompt 'aerial over an oasis' --seconds 5 --aspect 9:16 --plan --max-spend 0.5  # $0.23");
     assert!(!v["next"].to_string().contains("--approve"), "{v}");
 
     // Nothing fits: the free list stays.
@@ -3203,7 +3266,7 @@ fn a_voice_sample_needs_the_open_voice_and_a_consent_record() {
     assert_eq!(e.submits(), 0, "nothing is sent before the record: {v}");
 }
 
-/// money-5: the reserve is the plan's price. Luma writes its length "10s", and $2.00 is more than this cap.
+/// money-5: the reserve is the plan's price. Luma writes its length "5s", and $0.30 is more than this cap.
 #[test]
 fn the_reserve_holds_the_price_of_the_plan() {
     let e = env();
@@ -3214,21 +3277,21 @@ fn the_reserve_holds_the_price_of_the_plan() {
         "--prompt",
         "a kite",
         "--seconds",
-        "10",
+        "5",
     ];
     let (_, plan) = e.cli(&[&row[..], &["--plan"]].concat());
-    assert_eq!(plan["metrics"]["cost_usd"], 2.0, "{plan}");
+    assert_eq!(plan["metrics"]["cost_usd"], 0.30, "{plan}");
     let id = plan["plan_id"].as_str().unwrap().to_string();
-    let (code, v) = e.cli(&[&row[..], &["--approve", &id, "--max-spend", "1.5"]].concat());
+    let (code, v) = e.cli(&[&row[..], &["--approve", &id, "--max-spend", "0.25"]].concat());
     assert_eq!(code, 4, "{v}");
     assert_eq!(e.submits(), 0, "the cap held: {v}");
     // `make` has the same row and the same cap, through the row's own price.
     let Some(ff) = common::ready() else { return };
     let scriptvox = paid_runner(&e, &ff);
     let b = serde_json::json!({"scenes": [{"script": "A kite over the sea.",
-        "generate": {"prompt": "a kite", "model": "luma-ray-3.2-fal", "seconds": 10}}]});
+        "generate": {"prompt": "a kite", "model": "luma-ray-3.2-fal", "seconds": 5}}]});
     std::fs::write(e.dir.path().join("b.json"), b.to_string()).unwrap();
-    let plan_args = ["make", "--brief", "b.json", "--json", "--max-spend", "1.5"];
+    let plan_args = ["make", "--brief", "b.json", "--json", "--max-spend", "0.25"];
     let (code, plan) = scriptvox(&[&plan_args[..], &["--plan"]].concat());
     assert_eq!(code, Some(4), "{plan}");
     let id = plan["plan_id"].as_str().unwrap().to_string();
@@ -4004,14 +4067,14 @@ fn a_paid_storyboard_needs_its_own_approval_and_never_the_clips_cost() {
     let (code, clips) = scriptvox(&["plan", "--brief", "b.json", "--json"]);
     assert_eq!(code, Some(0), "{clips}");
     let clip_cost = clips["metrics"]["cost_usd"].as_f64().unwrap();
-    assert!(clip_cost > 0.06, "{clips}");
+    assert!(clip_cost > 0.03, "{clips}");
     let clip_plan = clips["plan_id"].as_str().unwrap().to_string();
     let board = ["make", "--brief", "b.json", "--storyboard", "--json"];
     let (code, v) = scriptvox(&board);
     assert_eq!(code, Some(4), "{v}");
     assert_eq!(v["status"], "approval_needed");
     assert_eq!(
-        v["metrics"]["cost_usd"], 0.06,
+        v["metrics"]["cost_usd"], 0.03,
         "one picture, not the clip: {v}"
     );
     assert_eq!(v["stages"].as_array().unwrap().len(), 1, "{v}");
@@ -4021,7 +4084,7 @@ fn a_paid_storyboard_needs_its_own_approval_and_never_the_clips_cost() {
     let (code, v) = scriptvox(&["plan", "--brief", "b.json", "--storyboard", "--json"]);
     assert_eq!(code, Some(0), "{v}");
     assert_eq!(v["plan_id"], id.as_str());
-    assert_eq!(v["metrics"]["cost_usd"], 0.06);
+    assert_eq!(v["metrics"]["cost_usd"], 0.03);
     // In the background too (the MCP tool always sends it there): the same stop, no call, and no run.
     let (code, v) = scriptvox(&[&board[..], &["--detach"]].concat());
     assert_eq!(code, Some(4), "{v}");
@@ -4044,7 +4107,7 @@ fn a_paid_storyboard_needs_its_own_approval_and_never_the_clips_cost() {
     let (code, v) = scriptvox(&[&board[..], &["--approve", &id]].concat());
     assert_eq!(code, Some(0), "{v}");
     assert_eq!(e.submits(), 1, "one picture and no clip");
-    assert_eq!(v["metrics"]["cost_usd"], 0.06, "{v}");
+    assert_eq!(v["metrics"]["cost_usd"], 0.03, "{v}");
     assert_eq!(v["make_plan"]["cost_usd"], clip_cost, "{v}");
     assert_eq!(v["make_plan"]["plan_id"], clip_plan.as_str());
     // Paid once: again with no approval, from the store.
@@ -4313,7 +4376,7 @@ fn prefer_picks_the_row_by_price_speed_or_quality() {
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(
         data.join("clip-checks.json"),
-        r#"{"grok-imagine": [6, 0], "minimax-h3-max-turbo": [0, 6]}"#,
+        r#"{"grok-imagine": [6, 0], "mischief-2": [0, 6]}"#,
     )
     .unwrap();
     let pick = |prefer: Option<&str>| {
@@ -4341,7 +4404,7 @@ fn prefer_picks_the_row_by_price_speed_or_quality() {
     };
     // The default is today's pick.
     let (tool, why) = pick(None);
-    assert_eq!(tool, "video.gen.minimax-h3-max-turbo");
+    assert_eq!(tool, "video.gen.mischief-2");
     assert!(why.contains("; picked: the cheapest of "), "{why}");
     assert!(why.contains("clip checks 0 of 6 passed"), "{why}");
     assert_eq!(pick(Some("price")).0, tool);
@@ -4824,7 +4887,15 @@ fn a_long_shot_on_a_short_row_is_a_chain_of_clips_from_each_last_frame() {
     let (_, one) = gen(&["--model", "fastwan22-self", "--seconds", "5", "--plan"]);
     assert_ne!(one["plan_id"], v["plan_id"]);
     assert!(one.get("chain").is_none(), "{one}");
-    // A row with no image to video cannot chain: exit 2 with the fix.
+    // Exercise a text-only overlay now that Seedance also supports image starts.
+    let path = e.dir.path().join("gen.toml");
+    std::fs::write(
+        &path,
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("i2v = \"bytedance/seedance-2.0/image-to-video\"", ""),
+    )
+    .unwrap();
     let (code, v) = gen(&["--model", "seedance-2-fal", "--seconds", "20", "--plan"]);
     assert_eq!(code, 2, "{v}");
     assert!(
@@ -5024,4 +5095,304 @@ fn a_brief_scene_longer_than_its_row_is_made_as_a_chain() {
             .any(|f| f["gate"] == "chain"),
         "{v}"
     );
+}
+
+#[test]
+fn fal_dec_refusal_releases_once_and_uncertain_charges_stay_bound() {
+    for mode in [Mode::RefusedBalance, Mode::Locked] {
+        let e = env();
+        e.set(mode);
+        let (code, v) = e.approved(&[]);
+        assert_ne!(code, 0);
+        assert!(
+            v.to_string().contains(if mode == Mode::Locked {
+                "locked"
+            } else {
+                "Exhausted balance"
+            }),
+            "{v}"
+        );
+        e.set(Mode::Normal);
+        for _ in 0..2 {
+            let (code, v) = e.approved(&[]);
+            assert_eq!(code, 0, "{v}");
+        }
+        assert_eq!(e.submits(), if mode == Mode::Locked { 1 } else { 2 });
+    }
+}
+
+#[test]
+fn fal_dec_unconfirmed_never_rebuys_or_echoes_prompts() {
+    for mode in [Mode::Locked, Mode::Blocked, Mode::Echo] {
+        let e = env();
+        e.set(mode);
+        for _ in 0..2 {
+            let (code, v) = e.approved(&[]);
+            assert_eq!(code, 6, "{v}");
+            let msg = v.to_string();
+            assert_eq!(msg.contains("account locked"), mode == Mode::Locked, "{v}");
+            assert_eq!(msg.contains("Exhausted balance"), mode == Mode::Locked);
+            assert!(msg.contains("--prompt"));
+        }
+        let (_, old) = e.run(&["--plan"]);
+        let args = [
+            "generate",
+            "--model",
+            "kling-2.6-pro",
+            "--prompt",
+            "oasis take two",
+            "--seconds",
+            "5",
+        ];
+        let (code, _) =
+            e.cli(&[&args[..], &["--approve", old["plan_id"].as_str().unwrap()]].concat());
+        assert_ne!(code, 0);
+        assert_eq!(e.submits(), 1);
+    }
+}
+
+#[test]
+fn fal_dec_timeout_keeps_the_status_job() {
+    let e = env();
+    e.set(Mode::DelayedStatus);
+    let (code, v) = e.approved(&["--wait-s", "2"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(e.submits(), 1);
+}
+
+#[test]
+fn fal_dec_direct_cast_is_one_paid_request() {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let run = paid_runner(&e, &ff);
+    let dir = e.dir.path();
+    std::fs::write(dir.join("a.png"), e.fake.still.lock().unwrap().clone()).unwrap();
+    let brief = serde_json::json!({"tts":"none","characters":[{"name":"robot","kind":"object","file":"a.png"},{"name":"city","kind":"place","file":"a.png"}],
+        "scenes":[{"seconds":5,"generate":{"model":"flux-3.1-video-fast-fal","prompt":"image 1 walks through image 2","seconds":5}}]});
+    let mut crowded = brief.clone();
+    crowded["characters"] = serde_json::json!((0..9)
+        .map(|n| serde_json::json!({"name":format!("robot{n}"),"file":"a.png"}))
+        .collect::<Vec<_>>());
+    std::fs::write(dir.join("b.json"), crowded.to_string()).unwrap();
+    let (code, refused) = run(&["plan", "--brief", "b.json", "--json"]);
+    assert_eq!(code, Some(2), "{refused}");
+    assert!(
+        refused
+            .to_string()
+            .contains("9 reference pictures exceed the limit of 8"),
+        "{refused}"
+    );
+    assert_eq!(e.submits(), 0);
+    std::fs::write(dir.join("b.json"), brief.to_string()).unwrap();
+    let (_, plan) = run(&["make", "--brief", "b.json", "--json", "--plan"]);
+    assert!(
+        plan.to_string()
+            .contains("2 reference pictures sent directly (+$0.05)"),
+        "{plan}"
+    );
+    assert_eq!(plan["metrics"]["cost_usd"], 0.55, "{plan}");
+    let (code, v) = run(&[
+        "make",
+        "--brief",
+        "b.json",
+        "--json",
+        "--approve",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(0), "{v}");
+    let sent = e.fake.sent.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].0.contains("/fast/reference-to-video"));
+    assert_eq!(sent[0].1["image_urls"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn fal_dec_budget_and_inputs_before_submit() {
+    let e = env();
+    for (name, expected) in [
+        ("nano-banana-3-fal", "--max-spend"),
+        ("nano-banana-3-edit-fal", "--image"),
+        ("sonilo-video-to-music-fal", "--video"),
+        ("mirelo-sfx-2.1-video-fal", "--video"),
+    ] {
+        let mut args = vec!["generate", "--model", name, "--prompt", "river", "--plan"];
+        if name.contains("edit") {
+            args.extend(["--max-spend", "1"])
+        }
+        let (code, v) = e.cli(&args);
+        assert_eq!(code, 2, "{v}");
+        assert!(v.to_string().contains(expected), "{v}");
+    }
+    for (name, price) in [
+        ("lyria-3.5-fal", 0.10),
+        ("seedance-2.6-fal", 2.53),
+        ("seedance-2.6-flash-fal", 1.02),
+        ("happy-wan-fal", 0.50),
+    ] {
+        let (code, v) = e.cli(&[
+            "generate",
+            "--model",
+            name,
+            "--prompt",
+            "river",
+            "--seconds",
+            "5",
+            "--plan",
+        ]);
+        assert_eq!(code, 0, "{v}");
+        assert_eq!(v["metrics"]["cost_usd"], price, "{v}");
+    }
+    assert_eq!(e.submits(), 0);
+}
+
+#[test]
+fn mischief_uploads_both_frames_only_after_approval() {
+    let e = env();
+    std::fs::write(e.dir.path().join("frame.png"), b"\x89PNG\r\n\x1a\nbytes").unwrap();
+    let args = [
+        "generate",
+        "--model",
+        "mischief-2",
+        "--prompt",
+        "walk",
+        "--seconds",
+        "5",
+        "--image",
+        "frame.png",
+        "--last-image",
+        "frame.png",
+    ];
+    let (_, plan) = e.cli(&[&args[..], &["--plan"]].concat());
+    assert!(plan.to_string().contains("uploaded to fal"), "{plan}");
+    assert_eq!(plan["metrics"]["cost_usd"], 0.1, "{plan}");
+    for (mode, msg) in [
+        (Mode::InitError, "HTTP 403"),
+        (Mode::PutError, "HTTP 503"),
+        (Mode::UnsafePut, "unsafe address"),
+    ] {
+        e.set(mode);
+        let (code, v) =
+            e.cli(&[&args[..], &["--approve", plan["plan_id"].as_str().unwrap()]].concat());
+        assert_ne!(code, 0);
+        assert!(
+            v.to_string().contains(msg) && !v.to_string().contains("private"),
+            "{v}"
+        );
+        assert_eq!(e.submits(), 0);
+    }
+    e.set(Mode::Normal);
+    let (code, v) = e.cli(&[&args[..], &["--approve", plan["plan_id"].as_str().unwrap()]].concat());
+    assert_eq!(code, 0, "{v}");
+    let db = rusqlite::Connection::open(e.dir.path().join(".scriptvox/state.db")).unwrap();
+    let count: i64 = db
+        .query_row("SELECT COUNT(*) FROM ledger", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+    let sent = e.fake.sent.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    let body = &sent[0].1;
+    for field in ["image_url", "end_image_url"] {
+        assert_eq!(
+            body[field],
+            format!("http://127.0.0.1:{}/frame.png", e.fake.port)
+        );
+    }
+    assert_eq!(body["audio"], false);
+    assert_eq!(body["prompt_processing"], "original");
+    assert_eq!(body["duration"], 5);
+}
+
+#[test]
+fn generated_sound_under_is_priced_and_mixed() {
+    let Some(ff) = common::ready() else { return };
+    let e = env();
+    let run = runner_with_processors(&e, &ff, ("FAL_KEY", "test-fal-key"), true);
+    let dir = e.dir.path();
+    let silent = e.fake.clip.lock().unwrap().clone();
+    let original = clip(
+        &ff,
+        "testsrc2=size=360x640:rate=24[out0];sine=frequency=800:sample_rate=48000[out1]",
+        5.,
+    );
+    *e.fake.clips.lock().unwrap() = vec![original, silent.clone(), silent];
+    let path = dir.join("b.json");
+    let mut b = serde_json::json!({"tts":"none","scenes":[{"seconds":5,"sound":"under","generate":{"model":"kling-2.6-pro","prompt":"rain","seconds":5}}]});
+    std::fs::write(&path, b.to_string()).unwrap();
+    let (_, k) = run(&["plan", "--brief", "b.json", "--json"]);
+    assert_eq!(k["metrics"]["cost_usd"], 0.7, "{k}");
+    b["scenes"][0]["generate"]["model"] = "mischief-2".into();
+    b["smooth"] = true.into();
+    b["upscale"] = true.into();
+    std::fs::write(&path, b.to_string()).unwrap();
+    let (_, plan) = run(&["make", "--brief", "b.json", "--plan", "--json"]);
+    assert_eq!(plan["metrics"]["cost_usd"], 0.1, "{plan}");
+    let (code, v) = run(&[
+        "make",
+        "--brief",
+        "b.json",
+        "--json",
+        "--approve",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(e.fake.sent.lock().unwrap()[0].1["audio"], true);
+    assert!(e.submits() >= 3);
+    let master = dir
+        .join(".scriptvox/runs")
+        .join(v["run_id"].as_str().unwrap())
+        .join("master.wav");
+    let wav = std::fs::read(master).unwrap();
+    assert!(wav[1024..].iter().any(|&b| b != 0));
+}
+
+#[test]
+fn generated_sound_missing_warns_in_single_and_chained_clips() {
+    let Some(ff) = common::ready() else { return };
+    for seconds in [5, 10] {
+        let e = env();
+        let run = paid_runner(&e, &ff);
+        let file = e.dir.path().join("gen.toml");
+        let rows = std::fs::read_to_string(&file).unwrap();
+        let (prefix, tail) = rows.split_once("name = \"mischief-2\"").unwrap();
+        std::fs::write(
+            file,
+            format!(
+                "{prefix}name = \"mischief-2\"{}",
+                tail.replacen("durations = [5, 10, 15]", "durations = [5]", 1)
+            ),
+        )
+        .unwrap();
+        if seconds == 10 {
+            *e.fake.clips.lock().unwrap()=vec![e.fake.clip.lock().unwrap().clone(),clip(&ff,"testsrc2=size=360x640:rate=24[out0];sine=frequency=800:sample_rate=48000[out1]",5.)];
+        }
+        let b = serde_json::json!({"tts":"none","scenes":[{"seconds":seconds,"sound":"under","generate":{"model":"mischief-2","prompt":"rain","seconds":seconds}}]});
+        std::fs::write(e.dir.path().join("b.json"), b.to_string()).unwrap();
+        let (_, plan) = run(&["make", "--brief", "b.json", "--plan", "--json"]);
+        let (code, v) = run(&[
+            "make",
+            "--brief",
+            "b.json",
+            "--json",
+            "--approve",
+            plan["plan_id"].as_str().unwrap(),
+        ]);
+        assert_eq!(code, Some(0), "{v}");
+        assert_eq!(e.submits(), seconds / 5);
+        assert!(
+            v["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["gate"] == "generated_sound" && f["status"] == "warn"),
+            "{v}"
+        );
+        let master = e
+            .dir
+            .path()
+            .join(".scriptvox/runs")
+            .join(v["run_id"].as_str().unwrap())
+            .join("master.wav");
+        let wav = std::fs::read(master).unwrap();
+        assert_eq!(wav[1024..].iter().any(|&b| b != 0), seconds == 10);
+    }
 }

@@ -411,7 +411,7 @@
           ]
         },
         "who": {
-          "description": "Which of the brief's `characters` are in this scene, by name (at most 4). Default: all of them.",
+          "description": "Which of the brief's `characters` are in this scene, by name (up to 4 pictures for stills or first frames, or max_references for direct video). Default: all of them.",
           "items": {
             "type": "string"
           },
@@ -900,7 +900,7 @@
           ]
         },
         "sound": {
-          "description": "The sound of this scene's own `media` clip: `none` (default, the clip is silent), `under` (quiet, about 12 dB\nunder the voice) or `keep` (at the voice's level, lowered while the voice speaks). It is the same part of the\nfile as the picture, at the clip's own speed. Not for `stock`, `open_image` or `generate`.",
+          "description": "The sound of this scene's own `media` clip: `none` (default, the clip is silent), `under` (quiet, about 12 dB\nunder the voice) or `keep` (at the voice's level, lowered while the voice speaks). It is the same part of the\nfile as the picture, at the clip's own speed. Generated video can use `under` on a row with audio. Not for stock or open images.",
           "type": [
             "string",
             "null"
@@ -1137,7 +1137,7 @@
       "description": "The same person or thing in every generated scene: each still and first frame starts from one reference\npicture, and a clip with no first frame gets one. Name them in the scene prompts as \"the same woman\". Where they\nmust be recognised, ask for the face toward the camera (a medium shot): reading or looking down hides the face."
     },
     "characters": {
-      "description": "Two or more people in one story, each with a `name`. A scene names who is in it with `generate.who`.",
+      "description": "Two or more people in one story, each with a `name`. A scene names who is in it with `generate.who`.\nName an r2v video model and omit image and first_frame to send the selected pictures and views directly.",
       "items": {
         "$ref": "#/$defs/Character"
       },

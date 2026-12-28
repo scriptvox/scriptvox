@@ -887,7 +887,22 @@ pub fn words_heard_by(script: &str, doc: &serde_json::Value, lang: &str) -> Find
         );
         f.fix = Some("scriptvox setup speech-large".into());
     }
+    if let (Some(remote), Some(local)) = (doc["unreachable_row"].as_str(), doc["row"].as_str()) {
+        f.detail +=
+            &format!(". {remote} was unavailable. Used local speech recognition ({local}).");
+    }
     f
+}
+
+#[test]
+fn words_reports_local_speech_fallback() {
+    let doc = serde_json::json!({"unreachable_row":"whisper-large-v3-self","row":"whisper-small-local","text":"one two three"});
+    let check = words_heard_by("one two three", &doc, "en");
+    assert_eq!(check.status, "pass");
+    assert!(check
+        .detail
+        .contains("whisper-large-v3-self was unavailable"));
+    assert!(check.detail.contains("whisper-small-local"));
 }
 
 pub fn words_heard(script: &str, heard: &str) -> Finding {
@@ -1008,6 +1023,70 @@ fn sum_after(text: &str, key: &str) -> (f64, f64) {
         vals.iter().sum::<f64>() + 0.0,
         vals.iter().cloned().fold(0.0, f64::max),
     )
+}
+
+// A small gray frame suffices. Require flat black lines at opposite edges
+// and a visible picture in between. A single shadow is not a letterbox.
+fn black_edges(gray: &[u8]) -> Option<(usize, usize, usize, usize)> {
+    const N: usize = 320;
+    if gray.len() != N * N || !gray.iter().any(|&p| p > 64) {
+        return None;
+    }
+    let rows = |i: usize| gray[i * N..(i + 1) * N].iter().all(|&p| p <= 12);
+    let cols = |i: usize| gray[i..].iter().step_by(N).all(|&p| p <= 12);
+    let top = (0..N).take_while(|&i| rows(i)).count();
+    let bottom = (0..N).rev().take_while(|&i| rows(i)).count();
+    let left = (0..N).take_while(|&i| cols(i)).count();
+    let right = (0..N).rev().take_while(|&i| cols(i)).count();
+    ((top.min(bottom) >= 2 && top + bottom >= 6) || (left.min(right) >= 2 && left + right >= 6))
+        .then_some((top, bottom, left, right))
+}
+
+pub fn picture_bars(ff: &Ffmpeg, path: &Path) -> Option<Finding> {
+    let frame = ff
+        .command()
+        .args(["-v", "error", "-nostdin"])
+        .args(crate::media_gate::input(path).ok()?)
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=320:320,format=gray",
+            "-f",
+            "rawvideo",
+            "-",
+        ])
+        .output()
+        .ok()?;
+    if !frame.status.success() {
+        return None;
+    }
+    let (t, b, l, r) = black_edges(&frame.stdout)?;
+    Some(f(
+        "clip_bars",
+        "warn",
+        format!(
+            "{} has possible black bars (top {t}, bottom {b}, left {l}, right {r} on a 320 by 320 sample)",
+            path.display()
+        ),
+        Some("Inspect the picture before use. Crop it manually or try another prompt."),
+    ))
+}
+
+#[test]
+fn clip_bars_requires_opposite_black_edges_and_content() {
+    let mut frame = vec![128u8; 320 * 320];
+    assert!(black_edges(&frame).is_none());
+    frame[..7 * 320].fill(2);
+    assert!(black_edges(&frame).is_none());
+    frame[318 * 320..].fill(3);
+    assert_eq!(black_edges(&frame), Some((7, 2, 0, 0)));
+    frame.fill(0);
+    assert!(black_edges(&frame).is_none());
+    for row in frame.chunks_mut(320) {
+        row[5..315].fill(150);
+    }
+    assert_eq!(black_edges(&frame), Some((0, 0, 5, 5)));
 }
 
 /// Checks one generated clip before it is used (P2-006): it decodes, it is long enough, its frame matches the asked
@@ -1415,12 +1494,12 @@ pub fn check_within(
     });
     let peak = log.rfind("Summary:").and_then(|i| true_peak(&log[i..]));
     out.push(match (lufs, peak) {
-        // The master pass limits the true peak to TRUE_PEAK; the encoder may add a little. Above the limit plus 0.5 dB a
+        // The master pass limits the true peak to TRUE_PEAK; the encoder may add a little. Above the delivery limit a
         // platform's own normalising or a speaker can clip it (onetake checks the peak of a film, licence row 27).
-        (Some(i), Some(p)) if p > crate::audio::TRUE_PEAK + 0.5 => f(
+        (Some(i), Some(p)) if p > crate::audio::DELIVERY_PEAK => f(
             "loudness",
             "warn",
-            format!("{i:.1} LUFS, true peak {p:.1} dBTP (at most {:.1})", crate::audio::TRUE_PEAK + 0.5),
+            format!("{i:.1} LUFS, true peak {p:.1} dBTP (at most {:.1})", crate::audio::DELIVERY_PEAK),
             Some("Write the file again: `scriptvox edit <this file> --from 0 --out <new file>.mp4` limits the peak. Then run `check` on the new file."),
         ),
         (Some(i), _) if (i - crate::audio::TARGET_LUFS).abs() > 2.0 => f(

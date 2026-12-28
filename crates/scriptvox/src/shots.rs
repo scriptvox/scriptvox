@@ -20,9 +20,9 @@ pub fn calls(n: usize) -> usize {
 }
 
 // The motion measure: small grey frames at 4 fps.
-const W: usize = 64;
-const H: usize = 36;
-const STEP: f64 = 0.25;
+pub(crate) const W: usize = 64;
+pub(crate) const H: usize = 36;
+pub(crate) const STEP: f64 = 0.25;
 
 /// Every 0.25 s of the video as a 64x36 grey picture, from one FFmpeg pass.
 pub fn grey_frames(ff: &Ffmpeg, video: &Path) -> Result<Vec<Vec<u8>>, String> {
@@ -43,7 +43,7 @@ pub fn grey_frames(ff: &Ffmpeg, video: &Path) -> Result<Vec<Vec<u8>>, String> {
 }
 
 /// Mean difference (0 to 1) of `a` and `b` when `b` is read `dx`, `dy` pixels further on, over the part both hold.
-fn diff(a: &[u8], b: &[u8], dx: i32, dy: i32) -> f64 {
+pub(crate) fn diff(a: &[u8], b: &[u8], dx: i32, dy: i32) -> f64 {
     let (mut s, mut n) = (0u64, 0u64);
     for y in 0..H as i32 {
         let y2 = y + dy;
@@ -68,7 +68,7 @@ fn diff(a: &[u8], b: &[u8], dx: i32, dy: i32) -> f64 {
 
 /// How far the picture moved from `a` to `b`, in pixels of the 64x36 frame (right and down are positive), or (0, 0)
 /// when no shift fits clearly better than none.
-fn shift(a: &[u8], b: &[u8]) -> (i32, i32) {
+pub(crate) fn shift(a: &[u8], b: &[u8]) -> (i32, i32) {
     let still = diff(a, b, 0, 0);
     let mut best = (0, 0, still);
     for dy in -4..=4 {

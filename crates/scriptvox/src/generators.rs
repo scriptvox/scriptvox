@@ -50,7 +50,42 @@ pub const KINDS: [&str; 14] = [
 const ASPECTS: [&str; 3] = ["9:16", "16:9", "1:1"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TokenPrice {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub usd_per_thousand: f64,
+}
+
+impl TokenPrice {
+    fn cost(&self, seconds: f64) -> f64 {
+        let frames = (seconds * f64::from(self.fps)).ceil();
+        let pixels = f64::from(self.width) * f64::from(self.height);
+        (pixels * frames / 1024.0).ceil() * self.usd_per_thousand / 1000.0
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Generator {
+    pub r2v: Option<String>,
+    #[serde(default)]
+    pub max_references: usize,
+    pub reference_field: Option<String>,
+    pub reference_usd_per_s: Option<f64>,
+    pub token_price: Option<TokenPrice>,
+    #[serde(default)]
+    pub omit_image_aspect: bool,
+    #[serde(default)]
+    pub requires_video: bool,
+    #[serde(default)]
+    pub requires_image: bool,
+    pub prompt_field: Option<String>,
+    pub duration_field: Option<String>,
+    #[serde(default)]
+    pub provider_duration: bool,
+    #[serde(default)]
+    pub fal_upload: bool,
+    pub audio_ext: Option<String>,
     pub name: String,
     /// Measured seconds for one clip on a free row: an agent chooses a row by it before it starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -416,7 +451,7 @@ pub fn choose_by_word(word: &str, kind: &str) -> Option<Result<(Generator, Strin
     };
     let mut rows: Vec<Generator> = all()
         .into_iter()
-        .filter(|g| g.kind == full && g.ready() && !g.unknown_price())
+        .filter(|g| g.kind == full && !g.requires_video && g.ready() && !g.unknown_price())
         .collect();
     if word == "free" {
         rows.retain(|g| !g.paid());
@@ -839,10 +874,25 @@ pub fn validate(rows: &[Generator]) -> Vec<String> {
                 g.key
             ));
         }
+        if g.r2v.is_some() != (g.max_references > 0) || (g.r2v.is_some() && g.kind != "video.gen") {
+            errs.push(format!(
+                "{at}: r2v needs a video row and a positive max_references"
+            ));
+        }
+        if g.reference_usd_per_s
+            .is_some_and(|x| !(0.0..10.0).contains(&x) || x < g.usd_per_s)
+            || g.token_price
+                .as_ref()
+                .is_some_and(|t| !(t.cost(1.0) > 0.0 && (t.cost(1.0) - g.usd_per_s).abs() < 1e-9))
+        {
+            errs.push(format!(
+                "{at}: check token or reference price against usd_per_s"
+            ));
+        }
         match (&g.t2v, &g.i2v) {
             (None, None) => errs.push(format!("{at}: set t2v, i2v or both")),
             _ => {
-                for e in [&g.t2v, &g.i2v].into_iter().flatten() {
+                for e in [&g.t2v, &g.i2v, &g.r2v].into_iter().flatten() {
                     // A service names its own models, such as `flux:Latest`. It goes only into the JSON body.
                     let free_name = (g.gateway == OPENAI_IMAGES
                         || g.gateway == COMFYUI
@@ -857,7 +907,7 @@ pub fn validate(rows: &[Generator]) -> Vec<String> {
                 }
             }
         }
-        if (g.timed() && g.durations.is_empty() && !g.unknown_price())
+        if (g.timed() && !g.provider_duration && g.durations.is_empty() && !g.unknown_price())
             || g.durations.iter().any(|d| !(*d > 0.0 && *d <= 120.0))
         {
             errs.push(format!(
@@ -875,6 +925,7 @@ pub fn validate(rows: &[Generator]) -> Vec<String> {
                 && g.usd_per_s == 0.0)
                 || g.unknown_price();
         if !(free_ok
+            || g.usd_min > 0.0
             || g.usd_each > 0.0
             || g.usd_per_input_s > 0.0
             || (g.usd_per_s > 0.0 && g.usd_per_s < 10.0))
@@ -959,13 +1010,22 @@ impl Generator {
 
     /// As `cost`, with the source length and the reference pictures that a call sends.
     pub fn cost_for(&self, seconds: f64, input_s: f64, references: usize) -> f64 {
-        let sound = if self.extra.get("generate_audio") == Some(&serde_json::Value::Bool(true)) {
+        let sound = if self.sound_on() {
             self.usd_per_s_sound * seconds
         } else {
             0.0
         };
+        let rate = if references > 0 {
+            self.reference_usd_per_s.unwrap_or(self.usd_per_s)
+        } else {
+            self.usd_per_s
+        };
+        let time = self
+            .token_price
+            .as_ref()
+            .map_or(rate * seconds, |t| t.cost(seconds));
         let sum = self.usd_each
-            + self.usd_per_s * seconds
+            + time
             + sound
             + self.usd_per_input_s * input_s
             + self.usd_per_reference * references as f64;
@@ -984,6 +1044,9 @@ impl Generator {
         }
         if self.usd_per_s_sound > 0.0 {
             w += &format!(", plus ${}/s with sound", self.usd_per_s_sound);
+        }
+        if let Some(rate) = self.reference_usd_per_s {
+            w += &format!(", ${rate}/s with reference pictures");
         }
         if self.usd_min > 0.0 {
             w += &format!(", at least ${} a call", self.usd_min);
@@ -1014,7 +1077,9 @@ impl Generator {
 
     /// The price in plain words.
     fn price_words(&self) -> String {
-        if self.unknown_price() {
+        if self.provider_duration {
+            format!("${} per generation", self.usd_min)
+        } else if self.unknown_price() {
             "price not known".to_string()
         } else if self.priced_by_source() {
             format!("${}/s of the source", self.usd_per_input_s)
@@ -1029,7 +1094,9 @@ impl Generator {
 
     /// What this call costs, in words, for a plan line.
     pub fn cost_words(&self, seconds: f64) -> String {
-        if self.unknown_price() {
+        if self.provider_duration {
+            format!("one generation at ${}", self.usd_min)
+        } else if self.unknown_price() {
             self.price_words()
         } else if self.priced_by_source() {
             format!("{}{}", self.price_words(), self.shape_words())
@@ -1110,7 +1177,9 @@ impl Generator {
     pub fn external_note(&self) -> String {
         let s = self.service();
         let s = s.rsplit_once(", $").map_or(s.as_str(), |x| x.0);
-        if self.undeployed() {
+        if self.fal_upload {
+            format!("; {s}; any start and end pictures are uploaded to fal")
+        } else if self.undeployed() {
             format!("; {s}; not deployed yet: {}", self.deploy_step())
         } else {
             format!("; {s}{}", self.spread_words())
@@ -1330,6 +1399,8 @@ impl Generator {
             }
             "image.gen" => "png",
             "stt" => "json",
+            _ if self.audio_ext.as_deref() == Some("mp3") => "mp3",
+            _ if self.audio_ext.as_deref() == Some("m4a") => "m4a",
             _ => "wav",
         }
     }
@@ -1388,11 +1459,13 @@ impl Generator {
             // A song master: the take split in stems, a gain per stem, one bus chain (`melody-first.md`).
             "master" => put("audio_url", r.audio.clone().map(Into::into)),
             _ => {
-                put("prompt", text);
-                put(
-                    "duration",
-                    Some(serde_json::json!(self.duration_for(r.seconds))),
-                );
+                put(self.prompt_field.as_deref().unwrap_or("prompt"), text);
+                if !self.provider_duration {
+                    put(
+                        self.duration_field.as_deref().unwrap_or("duration"),
+                        Some(serde_json::json!(self.duration_for(r.seconds))),
+                    );
+                }
                 // Sound that follows a picture (MMAudio v2a): the clip to score.
                 put("video_url", r.video.clone().map(Into::into));
             }
@@ -1427,7 +1500,9 @@ impl Generator {
         let d = self.duration_for(seconds);
         let mut v = self.base();
         v.insert("prompt".into(), prompt.into());
-        v.insert("aspect_ratio".into(), aspect.into());
+        if image_url.is_none() || !self.omit_image_aspect {
+            v.insert("aspect_ratio".into(), aspect.into());
+        }
         v.insert(
             "duration".into(),
             if self.duration_string || self.duration_suffix.is_some() {
@@ -1440,6 +1515,20 @@ impl Generator {
             v.insert(self.image_key().into(), u.into());
         }
         serde_json::Value::Object(v)
+    }
+
+    /// An explicit switch in the registry also specifies how to request a silent clip.
+    pub fn sound_switch(&self) -> Option<&'static str> {
+        ["generate_audio", "audio"].into_iter().find(|key| {
+            self.extra
+                .get(*key)
+                .is_some_and(serde_json::Value::is_boolean)
+        })
+    }
+
+    pub fn sound_on(&self) -> bool {
+        self.sound_switch()
+            .is_some_and(|key| self.extra[key] == true)
     }
 
     /// The request field that carries the first picture.
@@ -1498,13 +1587,21 @@ impl Generator {
         }
     }
 
-    /// "t2v" and "i2v", for the modes this row has.
+    /// Text, start picture and reference modes supported by the row.
     pub fn modes(&self) -> Vec<&'static str> {
-        [(self.t2v.is_some(), "t2v"), (self.i2v.is_some(), "i2v")]
-            .into_iter()
-            .filter(|m| m.0)
-            .map(|m| m.1)
-            .collect()
+        [
+            (self.t2v.is_some(), "t2v"),
+            (self.i2v.is_some(), "i2v"),
+            (self.r2v.is_some(), "r2v"),
+        ]
+        .into_iter()
+        .filter(|m| m.0)
+        .map(|m| m.1)
+        .collect()
+    }
+
+    pub fn reference_key(&self) -> &str {
+        self.reference_field.as_deref().unwrap_or("image_urls")
     }
 
     pub fn endpoint(&self, image: bool) -> Option<&str> {
@@ -1548,6 +1645,152 @@ pub fn base_answers(base: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fal_dec_video_requests_and_resolution_prices() {
+        let rows = parse(REGISTRY).unwrap();
+        let pro = rows.iter().find(|g| g.name == "kling-3.0-pro").unwrap();
+        let start = pro.input("run", 5., "9:16", Some("pic"));
+        assert_eq!(start["start_image_url"], "pic");
+        assert_eq!(start["duration"], "5");
+        assert_eq!(start["generate_audio"], false);
+        assert!(start.get("aspect_ratio").is_none());
+        assert!(pro.cost(5.) >= 0.56);
+        for (name, resolution, rate, limit, image) in [
+            ("kling-4.5-fal", "1080p", 0.246, 9, "start_image_url"),
+            ("seedance-2.6-fal", "720p", 0.0234 * 21.6, 10, "image_url"),
+            (
+                "seedance-2.6-flash-fal",
+                "720p",
+                0.0094 * 21.6,
+                10,
+                "image_url",
+            ),
+            ("flux-3.1-video-fast-fal", "720p", 0.10, 8, "image_url"),
+            ("muse-video-2-fal", "720p", 0.08, 20, "image_url"),
+            ("happy-wan-fal", "720p", 0.10, 50, "start_image_url"),
+            ("gemini-omni-flash-fal", "720p", 0.0819, 0, "image_url"),
+            ("luma-ray-3.2-fal", "720p", 0.06, 0, "image_url"),
+            ("seedance-2-fal", "720p", 0.3034, 0, "image_url"),
+            ("kling-4.0-fal", "1080p", 0.235, 0, "start_image_url"),
+        ] {
+            let g = rows.iter().find(|g| g.name == name).unwrap();
+            assert!(g.i2v.is_some() && g.t2v.is_some());
+            assert_eq!(g.max_references, limit);
+            assert_eq!(
+                g.reference_key(),
+                if matches!(limit, 20 | 50) {
+                    "reference_image_urls"
+                } else {
+                    "image_urls"
+                }
+            );
+            for &s in &g.durations {
+                let v = g.input("run", s, "9:16", Some("pic"));
+                assert_eq!(v[image], "pic", "{name}");
+                if !v["duration"].is_string() {
+                    assert_eq!(v["duration"].to_string(), serde_json::json!(s).to_string());
+                }
+                assert_eq!(v["resolution"], resolution);
+                assert_eq!(
+                    v["duration"].is_string(),
+                    name.starts_with("seedance") || name.starts_with("luma")
+                );
+                assert_eq!(v.get("aspect_ratio").is_none(), name.starts_with("kling"));
+                let text = g.input("run", s, "9:16", None);
+                assert_eq!(text["aspect_ratio"], "9:16");
+                assert!(text.get(image).is_none());
+                assert!(
+                    g.cost(s) + 1e-9 >= s * rate && g.cost(s) < s * rate + 0.03,
+                    "{name}"
+                );
+                if limit > 0 {
+                    let bill = s * if limit == 8 { 0.11 } else { rate };
+                    assert!(
+                        g.cost_for(s, 0., limit) + 1e-9 >= bill
+                            && g.cost_for(s, 0., limit) < bill + 0.01,
+                        "{name}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fal_dec_image_and_audio_requests() {
+        let rows = parse(REGISTRY).unwrap();
+        let row = |name: &str| rows.iter().find(|g| g.name == name).unwrap();
+        assert_eq!(row("sonilo-video-to-music-fal").ext(), "m4a");
+        assert_eq!(row("lyria-3.5-fal").ext(), "mp3");
+        for name in [
+            "nano-banana-3-fal",
+            "nano-banana-3-edit-fal",
+            "flux-3.1-fal",
+        ] {
+            let g = row(name);
+            let v = g.request(&GenInput {
+                prompt: "tree".into(),
+                aspect: "1:1".into(),
+                image: name.contains("edit").then(|| "pic".into()),
+                ..Default::default()
+            });
+            assert_eq!(
+                v["resolution"],
+                if name.starts_with("flux") { "1k" } else { "1K" }
+            );
+            assert_eq!(v["output_format"], "png");
+            assert_eq!(v["image_urls"][0] == "pic", name.contains("edit"));
+            if name.starts_with("flux") {
+                assert_eq!(g.cost(1.), 0.03)
+            } else {
+                assert!(g.unknown_price() && g.paid())
+            }
+        }
+        for (name, key, seconds, video, bill) in [
+            ("mirelo-sfx-2.1-text-fal", "prompt", "duration", false, 0.20),
+            (
+                "mirelo-sfx-2.1-video-fal",
+                "text_prompt",
+                "duration",
+                true,
+                0.20,
+            ),
+            (
+                "elevenlabs-sfx-v3-fal",
+                "text",
+                "duration_seconds",
+                false,
+                0.02,
+            ),
+            ("lyria-3.5-fal", "prompt", "", false, 0.10),
+            (
+                "sonilo-video-to-music-fal",
+                "prompt",
+                "duration",
+                true,
+                0.09,
+            ),
+        ] {
+            let g = row(name);
+            let v = g.request(&GenInput {
+                prompt: "waves".into(),
+                seconds: 10.,
+                video: video.then(|| "clip".into()),
+                ..Default::default()
+            });
+            assert_eq!(v[key], "waves", "{name}");
+            assert_eq!(v["video_url"] == "clip", video);
+            if seconds.is_empty() {
+                assert!(v.get("duration").is_none())
+            } else {
+                assert_eq!(v[seconds].as_f64(), Some(10.))
+            }
+            assert_eq!(g.cost(10.), bill);
+            if name.starts_with("sonilo") || name.starts_with("mirelo") {
+                assert_eq!(v["num_samples"], 1);
+                assert_eq!(g.cost_for(10., 60., 0), bill);
+            }
+        }
+    }
     /// Every speech row carries the languages it reads well; the large rows carry the same list.
     #[test]
     fn speech_rows_know_the_languages_they_read_well() {
@@ -1663,8 +1906,11 @@ mod tests {
     }
 
     #[test]
-    fn built_in_rows_never_have_an_unknown_price() {
-        assert!(parse(REGISTRY).unwrap().iter().all(|g| !g.unknown_price()));
+    fn only_variable_token_images_require_an_explicit_budget() {
+        assert!(parse(REGISTRY)
+            .unwrap()
+            .iter()
+            .all(|g| !g.unknown_price() || (g.name.starts_with("nano-banana-3") && g.paid())));
     }
 
     #[test]

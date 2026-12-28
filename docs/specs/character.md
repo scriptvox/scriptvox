@@ -5,7 +5,7 @@ Gap: MoneyPrinterTurbo #21 and users of every text-to-video tool: a person chang
 - Brief `character`: `{"prompt": "..."}`, `{"file": "hero.png"}`, or both (the file is the picture, the words are for clip rows). Scene `generate.character: false` leaves it out.
 - A prompt: one picture from an image row with `takes_reference` (`flux2-klein-4b-self`), framed full body on a plain background, kept in the content store (same prompt, aspect and `style`: the same person, also in another run). `style` applies.
 - Each still and first frame sends the picture as `image_urls` to the row. A clip with no first frame gets one from its own prompt, then image to video.
-- A clip row never sees the picture, so a clip prompt starts with the character's words.
+- The clip prompt also includes the character description. See G052 below for direct video references.
 - Content keys hold the character, so a new one makes new pictures, and a change of look makes none. A scene with its own `image` is not touched.
 - Service: `FluxKlein` takes up to 4 data URIs (`image_urls`). Image `rawivox-gen:20261105a`. Only free rows take a reference today, so the plan shows no cost for the picture. A paid row needs that line first.
 
@@ -17,7 +17,7 @@ Fault found by eye: clip scene on FastWan, frame 0 exact, by frame 15 the abaya 
 
 ## Two or more people (5 Nov 2026)
 
-Brief `characters`: a list, each with a `name`. Scene `generate.who` names who is in it, at most 4 (the row's limit); default all. Each picture is made once, `character.png`, `character2.png`. A clip prompt starts with the words of those in the scene. `character` and `characters` together stop at `plan`.
+Brief `characters`: a list, each with a `name`. Scene `generate.who` names who is in it, at most 4 pictures for stills and first frames; default all. Each picture is made once, `character.png`, `character2.png`. A clip prompt starts with the words of those in the scene. `character` and `characters` together stop at `plan`.
 
 Real run r_82d767, 4 scenes: a woman and a man each hold their clothes and face, alone and together on one shore, and the sea wall with `character: false` has no person. All gates pass. Small drift: her trousers went from black to brown in one still. Stills from the reference, 1.9 s each.
 
@@ -250,3 +250,11 @@ order; a `prompt` only character with the new order; a second seed.
 - Not run: a real picture of a place or an object (the image row is the GPU service, which needs the owner's yes). The views' words have a unit test; the reference picture's words have none.
 - From reading ArcReel's asset sheet templates (`lib/prompts/prompt_templates/templates/partials/asset/sheet/`, commit `548133f2`, AGPL-3.0): a scene is one wide establishing picture with nobody in it, a prop one picture on plain light grey, a character three views. Our words are our own.
 
+
+## G052, pictures sent to video rows (28 Dec 2026)
+
+In a CLI or MCP brief set `generate.model` to a row with `r2v`, select the cast with `who` and omit `image` and `first_frame`.
+The first segment gets each selected picture and its views in brief order. Later segments use the preceding last frame.
+`plan` checks `max_references` before submission and shows the count and extra fee. The cache key includes the route.
+Kling 4.5 takes 9, both Seedance 2.6 rows use a limit of 10 and FLUX Fast takes 8 via `image_urls`.
+Muse Video 2 takes 20 and Happy Wan takes 50 via `reference_image_urls`. Other rows keep the first-frame path.

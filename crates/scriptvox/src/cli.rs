@@ -756,9 +756,9 @@ pub enum Cmd {
         #[arg(long, value_name = "TEXT")]
         chapters: Option<String>,
     },
-    /// Read a video like an editor: shots, pace, loudness, one frame per shot; `--transcript` adds the words, `--shots` each shot apart.
+    /// Read a folder of clips in shot order or one video with shots, pace and loudness.
     Analyze {
-        /// The video to read.
+        /// A video or a folder of up to 200 clips and 7200 seconds. Folders report shots and faults locally.
         input: PathBuf,
         /// Scene change level that counts as a cut, measured at 4 frames a second (0 to 1; lower finds more cuts).
         #[arg(long, default_value_t = 0.25)]

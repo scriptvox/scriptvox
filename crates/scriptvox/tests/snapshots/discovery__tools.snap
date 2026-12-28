@@ -208,7 +208,7 @@ expression: "run(&[\"tools\"])[\"tools\"]"
       "redistribution": false
     },
     "process": "native http row",
-    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.2/s"
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.06/s"
   },
   {
     "cost": "paid",
@@ -221,6 +221,201 @@ expression: "run(&[\"tools\"])[\"tools\"]"
       "redistribution": false
     },
     "process": "native http row",
-    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.0819/s"
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.083/s"
+  },
+  {
+    "cost": "paid",
+    "name": "video.gen.kling-4.5-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "kling-4.5 through fal. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.246/s"
+  },
+  {
+    "cost": "paid",
+    "name": "video.gen.seedance-2.6-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "seedance-2.6 through fal. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.50544/s"
+  },
+  {
+    "cost": "paid",
+    "name": "video.gen.seedance-2.6-flash-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "seedance-2.6-flash through fal. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.20304/s"
+  },
+  {
+    "cost": "paid",
+    "name": "video.gen.flux-3.1-video-fast-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "flux-3.1-video-fast through fal. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.1/s"
+  },
+  {
+    "cost": "paid",
+    "name": "video.gen.muse-video-2-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "muse-video-2 through fal. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.08/s"
+  },
+  {
+    "cost": "paid",
+    "name": "video.gen.mischief-2",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "Mischief 2 through fal. 768p with or without audio.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, your own key FAL_KEY, $0.02/s"
+  },
+  {
+    "cost": "paid",
+    "name": "video.gen.happy-wan-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "happy-wan through fal. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.1/s"
+  },
+  {
+    "cost": "paid",
+    "name": "image.gen.nano-banana-3-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "nano-banana-3 through fal. Variable tokens at $1.764/M input, $8.823/M reasoning and text, $35.294/M image output. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, price not known"
+  },
+  {
+    "cost": "paid",
+    "name": "image.gen.nano-banana-3-edit-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "nano-banana-3-edit through fal. Variable tokens at $1.764/M input, $8.823/M reasoning and text, $35.294/M image output. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, price not known"
+  },
+  {
+    "cost": "paid",
+    "name": "image.gen.flux-3.1-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "flux-3.1 through fal. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.03 an image"
+  },
+  {
+    "cost": "paid",
+    "name": "sfx.gen.mirelo-sfx-2.1-text-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "mirelo-sfx-2.1-text through fal. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.02/s"
+  },
+  {
+    "cost": "paid",
+    "name": "sfx.gen.mirelo-sfx-2.1-video-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "mirelo-sfx-2.1-video through fal. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.02/s"
+  },
+  {
+    "cost": "paid",
+    "name": "sfx.gen.elevenlabs-sfx-v3-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "elevenlabs-sfx-v3 through fal. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.002/s"
+  },
+  {
+    "cost": "paid",
+    "name": "music.gen.lyria-3.5-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "lyria-3.5 through fal. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.1 per generation"
+  },
+  {
+    "cost": "paid",
+    "name": "music.gen.sonilo-video-to-music-fal",
+    "network": true,
+    "output_terms": {
+      "attribution_required": false,
+      "commercial": null,
+      "note": "sonilo-video-to-music through fal. Output terms unconfirmed.",
+      "redistribution": false
+    },
+    "process": "native http row",
+    "service": "paid external API through fal, not run live yet, your own key FAL_KEY, $0.009/s"
   }
 ]

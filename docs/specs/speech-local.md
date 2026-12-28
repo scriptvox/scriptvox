@@ -47,3 +47,11 @@ Measured on 2 cores, int8, Edge voice, the same model pair on the same audio:
 Peak memory 2.05 GB (one Arabic run). The script here is one voice, one script per language, and a synthetic voice: this shows the direction, and no real speaker was tried. Both rows wrote "أنطار" for "أمطار". `analyze --transcript --lang ar` ran through scriptvox on the large row. No GPU.
 
 The download failed 2 times on DNS and network faults: a rerun resumed it, as for the other pins.
+
+## Local fallback after an upgrade (28 Dec 2026, F005)
+
+If the free self-hosted service fails, including during certificate verification,
+the words check uses installed local speech and names both rows in the finding.
+An earlier installation is eligible when the plugin sources and dependency lock
+match this build, setup finished, the model is present and its pins are installed.
+Setup still writes to the current version. Speaker separation still needs a service.

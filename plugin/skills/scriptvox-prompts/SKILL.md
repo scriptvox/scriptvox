@@ -5,6 +5,11 @@ description: Write the prompt for an AI-generated clip in a scriptvox video - on
 
 # scriptvox-prompts
 
+## Mischief 2 for motion from a still
+
+Of 15 clips tested on 28 Dec 2026, `mischief-2` gave the best value. At 768p it costs $0.02/s with or without sound. Use 5, 10 or 15 seconds and 9:16 or 16:9. Give one action in order. A locked camera can still move a little, light can drift in dark scenes and hair can change on a head turn. Check those details before the next shot. The plan discloses the upload of start and end pictures to fal.
+Use scene `sound: under` to mix generated audio below narration. The default is silent. Check the plan for sound charges on Kling.
+
 A generated clip in scriptvox is B-roll under narration. ScriptVox adds the voice, the captions and the music, so the clip
 only has to show one thing well for about 5 seconds. Most bad clips come from asking for too much.
 
@@ -90,9 +95,13 @@ Check rows and prices with `scriptvox providers --json`. As of 11 Nov 2026:
 | `grok-imagine` | about $0.43 for 6 s | weak when a prompt stacks style labels or scene changes; give one beat and real scene detail. |
 | `kling-2.6-pro` | $0.35 for 5 s | clear action order and plain camera verbs. Image to video available. Audio is turned off by the row. |
 
-`kling-3.0-pro`, `kling-4.0-fal`, `seedance-2-fal`, `luma-ray-3.2-fal` and `gemini-omni-flash-fal` (added 7 Nov, paid,
-text to video) have no prompt notes yet: nobody here has judged their clips. Read `scriptvox providers --json` for
-their lengths and prices, and see `scriptvox-providers`, section 3.
+The following fal routes are **not run live yet**. Choose by inputs, length and cost. See `scriptvox-providers` for prices.
+
+- For a five-second shot from a drawing try `luma-ray-3.2-fal`. For longer moves from a start frame use `kling-3.0-pro`, `kling-4.0-fal`, `seedance-2-fal` or `gemini-omni-flash-fal`.
+- To show a machine in a known place, list both as `characters` with files. Set `generate.model` to a reference row, omit `image` and `first_frame`, and check the picture count and fee in `plan`. Count pictures from 1 in brief order, including views after each subject. These rows also take plain text or a start frame.
+- For 1080p use `kling-4.5-fal` (9 pictures). Write “@Image1 rolls into @Image2, slow pan right”. Use the same numbering on `seedance-2.6-fal` or `seedance-2.6-flash-fal` (10 pictures, Flash costs less) and `muse-video-2-fal` (20). For `flux-3.1-video-fast-fal` (8) write “image 1”. For `happy-wan-fal` (50) write “Image 1”.
+- Use `flux-3.1-fal` for a fixed-price still. For `nano-banana-3-fal` and `nano-banana-3-edit-fal`, set a spend limit. For an edit, give `--image` and say what changes and what stays.
+- Describe one sound and its timing for `elevenlabs-sfx-v3-fal` or `mirelo-sfx-2.1-text-fal`. With `--video`, use `mirelo-sfx-2.1-video-fal` for effects or `sonilo-video-to-music-fal` for a score. For `lyria-3.5-fal`, put length, instruments and tempo in the prompt.
 
 For image to video (`--image`, or `image` in a brief scene): the image is the first frame. Describe only the motion
 and the camera, never what the image already shows.
@@ -148,14 +157,14 @@ Each link adds some drift in faces and colours, so do not chain more than 2 or 3
 
 ## The same person in every scene
 
-Text alone changes the clothes and the face from shot to shot, however exact the words. Add `"character": {"prompt": "a young woman engineer with short curly red hair, round glasses, green jacket"}` to the brief, or `{"file": "hero.png"}` for a picture of a real subject you have the right to use. The image row makes one reference picture once, and every still and first frame starts from it. A clip with no first frame gets one from its own prompt.
+Text alone changes the clothes and the face from shot to shot, however exact the words. Add `"character": {"prompt": "a young woman engineer with short curly red hair, round glasses, green jacket"}` to the brief, or `{"file": "hero.png"}` for a picture of a real subject you have the right to use. The image row makes one reference picture once, and every still and first frame starts from it. A named reference video row can take the pictures directly. Other clips get a first frame from the prompt.
 
 - Two people: `"characters": [{"name": "Sara", "prompt": "..."}, {"name": "Omar", "prompt": "..."}]`, and `"who": ["Sara"]` in a scene's `generate` (default: all of them). Write "the woman and the man" in the prompt. Measured 5 Nov: both hold alone and together.
 - In each scene prompt, write "the same woman" and say only what changes: place, action, framing, light. Do not repeat the clothes.
 - A scene without the person (a skyline, an empty room) needs `"character": false` in its `generate`, or the person can walk in.
 - Read `.scriptvox/runs/<run>/character.png` first: the model can miss a colour you asked for (a yellow coat came out khaki), and that miss then carries through every scene. Name the colour again in the words, or give your own picture. A small colour drift between stills still happens (a cap went from blue-grey to brown-grey, 5 Nov).
 - `resume` keeps the person when the revised brief keeps `character`. A changed one makes new pictures, and one taken out is dropped.
-- A clip row reads words only: scriptvox puts the character's words in front of a clip prompt. Measured 5 Nov: the base Wan row (about 4 min) holds the person and the colours to the last frame. FastWan (35 s) holds the hat, glasses and scarf, but a navy cloth fades toward grey. For a character, use base Wan or stills. Check the last frame with `snapshot --at`.
+- For continuity, scriptvox puts the character's words in front of a clip prompt. Measured 5 Nov: the base Wan row (about 4 min) holds the person and the colours to the last frame. FastWan (35 s) holds the hat, glasses and scarf, but a navy cloth fades toward grey. For a character, use base Wan or stills. Check the last frame with `snapshot --at`.
 - With `{"file": ...}`, add `prompt` too if the video has clips.
 - A scene that must show who it is asks for the face: "medium close-up, her face turned toward the camera". Measured 4 Dec on the local image row, one scene, seed 7: "sits by a window reading a book" gave a face looking down, not clearly her; the same scene with the face words was clearly her. "Reading", "looking down", "from behind" and a wide shot hide the face, and `plan` warns on them (`character_face`).
 - A place or an object that comes back in many scenes is a character too: `{"name": "Shop", "kind": "place", "prompt": "..."}` (one wide picture, nobody in it, no `views`) or `{"kind": "object", ...}` (the object alone on plain grey, `views` 1 to 3). Not yet measured with a real picture.

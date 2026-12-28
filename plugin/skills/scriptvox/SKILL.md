@@ -83,7 +83,7 @@ Agent tools: `persona add` (one person in many videos), `rank duel` and `rank pi
 - `scriptvox voices`: List the voices, with their cost and terms, and `ready` (a local voice not set up yet names its `setup` command). `--preview <voice id>` writes one short audio file of a voice, to hear it before a video
 - `scriptvox status`: Show the runs in this project, or one run with its last events
 - `scriptvox export`: One folder to publish from: video, SRT, cover image (plus one per scene card, at most 3), credits (when stock or music needs them) and metadata.json (title, description, the terms of every part, `commercial_ok`, chapters from the scenes, and a title or caption per platform inside its limits). The video gets the chapter marks inside. Nothing is uploaded. `--timeline capcut` adds a CapCut draft
-- `scriptvox analyze`: Read a video like an editor: shots, pace, loudness, one frame per shot; `--transcript` adds the words, `--shots` each shot apart
+- `scriptvox analyze`: Read a folder of clips in shot order or one video with shots, pace and loudness
 - `scriptvox judge`: Score frames against the brief with a vision model (your own service, `SCRIPTVOX_VISION_URL`); exit 3 on a weak frame
 - `scriptvox edit`: Edit an existing video: cut pauses, crop, captions (local and free); a new background, a cut-out or an upscale go to a row and show a plan
 - `scriptvox dub`: Dub a video on its own times. `--plan` alone prints a sheet of timed lines. The agent writes the new text, then `--lines` runs voice, fit, captions and gates as one `make`, at one plan and one cost

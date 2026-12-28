@@ -303,18 +303,19 @@ pub fn provider_test(
         return say(Exit::Error, e.to_string(), "Check the folder is writable.");
     }
     let needs_audio = matches!(g.kind.as_str(), "stt" | "stems" | "master" | "lipsync");
-    let needs_video = matches!(
-        g.kind.as_str(),
-        "lipsync" | "upscale" | "interpolate" | "matte" | "swap" | "motion"
-    ) || (g.kind == "sfx.gen"
-        && g.t2v.as_deref().is_some_and(|t| t.ends_with("/v2a")));
+    let needs_video = g.requires_video
+        || matches!(
+            g.kind.as_str(),
+            "lipsync" | "upscale" | "interpolate" | "matte" | "swap" | "motion"
+        )
+        || (g.kind == "sfx.gen" && g.t2v.as_deref().is_some_and(|t| t.ends_with("/v2a")));
     let lavfi = |args: &[&str], to: &Path| -> Result<(), String> {
         let ff = crate::engine_ffmpeg::Ffmpeg::locate(use_system, true)?;
         let mut args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         args.push(to.display().to_string());
         ff.run(Path::new("."), &args, None)
     };
-    let needs_image = g.takes_character();
+    let needs_image = g.requires_image || g.takes_character();
     let (wav, clip, pic) = (
         dir.join("test.wav"),
         dir.join("test.mp4"),
@@ -507,6 +508,7 @@ fn cheaper_commands(
                 && o.why_not().is_none()
                 // The same request must work on it: its modes, its frame, its length, a price we can work out.
                 && (o.t2v.is_some() || a.image.is_some())
+                && (a.video.is_some() || !o.requires_video)
                 && (a.video.is_some() || !o.t2v.as_deref().is_some_and(|t| t.ends_with("/v2a")))
                 && (a.image.is_none() || o.i2v.is_some() || o.takes_reference)
                 && (a.last_image.is_none() || o.takes_last_frame.is_some())
@@ -698,6 +700,30 @@ fn run_row(a: Args) -> Envelope {
         },
         None => (None, None),
     };
+    if g.requires_image && image.is_none() {
+        return fail(
+            Exit::Usage,
+            "this edit needs --image",
+            "Give a local picture with --image.",
+        );
+    }
+    if g.requires_video && video.is_none() {
+        return fail(
+            Exit::Usage,
+            "this row needs --video",
+            "Give a local clip with --video.",
+        );
+    }
+    if g.gateway == "fal"
+        && matches!(g.kind.as_str(), "sfx.gen" | "music.gen")
+        && ((!g.requires_video && video.is_some()) || a.song.is_some())
+    {
+        return fail(
+            Exit::Usage,
+            "unsupported sound inputs",
+            "Use --prompt and only add --video for a video row.",
+        );
+    }
     if image.is_some() && g.i2v.is_none() && !g.takes_reference && !g.takes_character() {
         return fail(
             Exit::Usage,
@@ -721,9 +747,18 @@ fn run_row(a: Args) -> Envelope {
     }
     // Sound for a clip (sfx row with --video) defaults to the clip's own length.
     let clip_len = || {
-        let v = a.video.as_ref().filter(|_| g.kind == "sfx.gen")?;
+        let v = a
+            .video
+            .as_ref()
+            .filter(|_| g.kind == "sfx.gen" || g.requires_video)?;
         let ff = crate::engine_ffmpeg::Ffmpeg::locate(false, false).ok()?;
-        ff.duration(v).ok().map(f64::round)
+        ff.duration(v).ok().map(|s| {
+            if g.requires_video {
+                s.floor()
+            } else {
+                s.round()
+            }
+        })
     };
     // A paid transcript costs by the length of its audio, so that length must be known before a plan.
     let audio_len = if g.kind == "stt" && g.paid() {
@@ -818,7 +853,8 @@ fn run_row(a: Args) -> Envelope {
         } else {
             0.0
         };
-    let references = usize::from(a.image.is_some() && g.takes_reference);
+    let references =
+        usize::from(a.image.is_some() && (g.takes_reference || g.usd_per_reference > 0.0));
     // A user's row with no known price costs at most what the user allows: no cap, no call.
     let one = if g.unknown_price() {
         a.max_spend.unwrap_or_default()
@@ -826,13 +862,19 @@ fn run_row(a: Args) -> Envelope {
         g.cost_for(seconds, input_s, references)
     };
     let segments = chain.as_ref().map_or(1, |c| c.segments);
-    let cost = one * segments as f64;
+    let later = if g.usd_per_reference > 0.0 {
+        g.cost_for(seconds, 0.0, 1)
+    } else {
+        one
+    };
+    let cost = one + later * (segments - 1) as f64;
     // The plan id covers everything that decides the cost and the clip; the image by its hash, not its bytes.
     let mut id_input = input.clone();
     // Files count by their hash in the plan id, never by their bytes.
     let last_field = g.takes_last_frame.clone().unwrap_or_default();
     for (k, h) in [
         (g.image_key(), &image_hash),
+        ("image_urls", &image_hash),
         (last_field.as_str(), &last_hash),
         ("audio_url", &audio_hash),
         ("reference_audio_url", &audio_hash),
@@ -884,7 +926,7 @@ fn run_row(a: Args) -> Envelope {
         stages.push(Stage {
             stage: "chain",
             tool: format!("video.gen.{}", g.name),
-            cost_usd: one,
+            cost_usd: later,
             network: g.gateway != "local",
             explain: format!(
                 "segment {k} of {segments}: {seconds} s by image to video from the last frame of segment {}, after it, not at once; {}",
@@ -966,6 +1008,7 @@ fn run_row(a: Args) -> Envelope {
     let cap = a.max_spend.unwrap_or(cost);
     // A reference picture on an image row stays on the row's text endpoint.
     let with_image = image.is_some() && g.i2v.is_some();
+    let mut sound_checks = Vec::new();
     let made = match &chain {
         Some(c) => match crate::engine_ffmpeg::Ffmpeg::locate(false, false) {
             // Before any call: the segments are joined by FFmpeg.
@@ -985,7 +1028,8 @@ fn run_row(a: Args) -> Envelope {
                 &run_id,
                 cap,
                 a.wait_s,
-                g.paid().then_some(one),
+                &mut sound_checks,
+                None,
             ),
         },
         None => crate::genjob::run_priced(
@@ -1022,7 +1066,10 @@ fn run_row(a: Args) -> Envelope {
                 );
             }
             // P2-006: check the clip. No FFmpeg here means no check, said in a finding, never a silent pass.
-            let findings = match crate::engine_ffmpeg::Ffmpeg::locate(false, false) {
+            let mut findings = match crate::engine_ffmpeg::Ffmpeg::locate(false, false) {
+                Ok(ff) if g.kind == "image.gen" => {
+                    crate::gates::picture_bars(&ff, &out).into_iter().collect()
+                }
                 _ if g.kind != "video.gen" => vec![],
                 Ok(ff) => {
                     let f =
@@ -1037,6 +1084,7 @@ fn run_row(a: Args) -> Envelope {
                     fix: Some("Run `scriptvox setup` to install FFmpeg.".into()),
                 }],
             };
+            findings.extend(sound_checks);
             let failed = findings.iter().find(|f| f.status == "fail").cloned();
             let mut env = match &failed {
                 Some(f) => fail(

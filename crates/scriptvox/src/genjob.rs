@@ -333,7 +333,7 @@ fn adopt(
 /// What a row charges for this request, when the caller gave no estimate: the length in the request (a row may write
 /// it "10s") and the reference pictures it carries.
 fn row_est(g: &Generator, input: &Value) -> f64 {
-    let seconds = match &input["duration"] {
+    let seconds = match &input[g.duration_field.as_deref().unwrap_or("duration")] {
         Value::String(s) => s
             .trim_end_matches(|c: char| !c.is_ascii_digit())
             .parse()
@@ -341,9 +341,19 @@ fn row_est(g: &Generator, input: &Value) -> f64 {
         v => v.as_f64(),
     }
     .unwrap_or(g.durations.first().copied().unwrap_or(0.0));
-    let refs = input["image_urls"].as_array().map_or(0, Vec::len)
-        + usize::from(input[g.image_key()].is_string());
-    g.cost_for(seconds, 0.0, if g.takes_reference { refs } else { 0 })
+    let refs = input[g.reference_key()].as_array().map_or(0, Vec::len)
+        + usize::from(
+            input[g.image_key()].is_string() && (g.takes_reference || g.usd_per_reference > 0.0),
+        );
+    g.cost_for(
+        seconds,
+        0.0,
+        if g.takes_reference || g.r2v.is_some() || g.usd_per_reference > 0.0 {
+            refs
+        } else {
+            0
+        },
+    )
 }
 
 fn agent(g: &Generator, timeout_s: u64) -> ureq::Agent {
@@ -909,18 +919,49 @@ pub fn run_priced(
     // Poll the returned status URL, slower over time.
     let started = Instant::now();
     let mut delay = 2u64;
+    let budget = Duration::from_secs(wait_s);
+    let pending = || {
+        err(
+            Exit::StillRunning,
+            format!("{shot} is still waiting for provider status"),
+            "Run the same command again to poll the same job.",
+        )
+    };
+    let mut first = true;
     let status = loop {
-        let mut resp = agent(g, 30)
+        let left = budget.saturating_sub(started.elapsed());
+        if !first && left.is_zero() {
+            return Err(pending());
+        }
+        first = false;
+        let call = agent(g, left.as_secs().clamp(1, 30))
             .get(&job.status_url)
+            .config()
+            .timeout_recv_response(Some(Duration::from_secs(left.as_secs().clamp(1, 30))))
+            .timeout_global(Some(if wait_s == 0 {
+                Duration::from_secs(1)
+            } else {
+                left.min(Duration::from_secs(30))
+            }))
+            .build()
             .header("Authorization", &format!("Key {key}"))
-            .call()
-            .map_err(|e| {
-                err(
+            .call();
+        let mut resp = match call {
+            Ok(resp) => resp,
+            Err(ureq::Error::Timeout(_)) => {
+                if started.elapsed() >= budget {
+                    return Err(pending());
+                }
+                continue;
+            }
+            Err(e) => {
+                return Err(err(
                     Exit::ProviderRetryable,
                     format!("status check failed: {e}"),
-                    "Run the same command again: it polls the same job, it does not submit again.",
-                )
-            })?;
+                    "Run the same command again to poll the same job.",
+                ))
+            }
+        };
         let code = resp.status().as_u16();
         let body: Value = json_body(&mut resp).unwrap_or(Value::Null);
         if code >= 400 && code != 202 {
@@ -951,10 +992,15 @@ pub fn run_priced(
                 "Run the same command again later: it polls the same job and never submits twice.",
             ));
         }
-        std::thread::sleep(Duration::from_secs(delay));
+        std::thread::sleep(
+            Duration::from_secs(delay).min(budget.saturating_sub(started.elapsed())),
+        );
         delay = (delay * 3 / 2).min(10);
     };
     if let Some(e) = status["error"].as_str().filter(|e| !e.is_empty()) {
+        if g.gateway == "fal" {
+            return Err(account_failure(project, dir, &f, &job, e, &status));
+        }
         // Our own GPU queue charges nothing: a failed job may simply run again, so the record goes.
         if g.gateway == "selfhost" && g.usd_per_s == 0.0 {
             let _ = std::fs::remove_file(&f.job);
@@ -989,6 +1035,20 @@ pub fn run_priced(
             )
         })?;
     let code = resp.status().as_u16();
+    if code == 403 && g.gateway == "fal" {
+        let body = resp
+            .body_mut()
+            .with_config()
+            .limit(16384)
+            .read_to_string()
+            .unwrap_or_default();
+        let result: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        let message = ["detail", "message", "error", "reason"]
+            .iter()
+            .find_map(|k| result[*k].as_str())
+            .unwrap_or("");
+        return Err(account_failure(project, dir, &f, &job, message, &result));
+    }
     if code >= 400 {
         return Err(err(
             Exit::ProviderRetryable,
@@ -1015,9 +1075,7 @@ pub fn run_priced(
             .map_err(|e| err(Exit::Error, e.to_string(), "Check the folder."))?;
         return finish(project, job, &f);
     }
-    let url = crate::http_rows::get(&result, &g.output)
-        .first()
-        .and_then(|v| v.as_str())
+    let url = result_url(&result, &g.gateway, &g.output)
         .map(str::to_string)
         .ok_or_else(|| {
             err(
@@ -1288,6 +1346,60 @@ pub(crate) fn out_of_memory(status: &std::process::ExitStatus, stderr: &str) -> 
             .any(|w| text.contains(w)))
 }
 
+// Return only known reasons. A provider body can echo private inputs.
+fn account_reason(body: &str) -> Option<&'static str> {
+    let lower = body.to_ascii_lowercase();
+    if lower.contains("user is locked") || lower.contains("account locked") {
+        Some(if lower.contains("exhausted balance") {
+            "account locked (Exhausted balance)"
+        } else {
+            "account locked"
+        })
+    } else {
+        None
+    }
+}
+
+fn account_failure(
+    project: &Path,
+    dir: &Path,
+    f: &ShotFiles,
+    job: &Job,
+    body: &str,
+    answer: &Value,
+) -> JobErr {
+    // A locked account can also hide a successful result. Release only a confirmed refusal.
+    let refused = answer["charged"] == false || answer["billed"] == false;
+    let delivered = ["video", "images", "audio", "response", "output"]
+        .iter()
+        .any(|k| !answer[*k].is_null());
+    let reason = account_reason(body).unwrap_or("job result unavailable");
+    if refused
+        && !delivered
+        && answer["charged"] != true
+        && answer["billed"] != true
+        && job.done.is_none()
+        && !f.video.exists()
+    {
+        if let Ok((c, _)) = crate::run::open_state(project) {
+            if c.execute(
+                "UPDATE ledger SET status = 'released' WHERE id = ?1 AND status = 'reserved'",
+                [job.reservation],
+            ) == Ok(1)
+            {
+                forget_copies(dir, &job.request_id);
+                let _ = std::fs::remove_file(&f.job);
+                return err(
+                    Exit::NeedsInput,
+                    format!("fal refused the job: {reason}"),
+                    "Restore the fal account and repeat the approved command.",
+                );
+            }
+        }
+    }
+    err(Exit::UnconfirmedCharge, format!("fal: {reason}, charge unconfirmed"), "Check fal billing. Retry unchanged to fetch this job. To abandon it and risk another charge, change --prompt (or the scene prompt), run --plan and approve the new plan.")
+}
+
 /// The file is here: the charge goes in the ledger and the job is marked done.
 fn finish(project: &Path, mut job: Job, f: &ShotFiles) -> Result<(PathBuf, f64), JobErr> {
     let (c, _) = crate::run::open_state(project)
@@ -1300,6 +1412,81 @@ fn finish(project: &Path, mut job: Job, f: &ShotFiles) -> Result<(PathBuf, f64),
         &serde_json::to_string_pretty(&job).unwrap_or_default(),
     );
     Ok((f.video.clone(), job.est_usd))
+}
+
+// Keep the inline bytes in the job identity. Signed storage URLs expire and must never
+// enter the plan, diagnostic messages or retry markers.
+fn upload_frames(g: &Generator, input: &Value, base: &str, key: &str) -> Result<Value, String> {
+    use base64::Engine;
+    let mut body = input.clone();
+    let local = crate::generators::loopback_base_ok(base);
+    let storage = if local { base } else { "https://rest.fal.ai" };
+    for field in [Some(g.image_key()), g.takes_last_frame.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        let Some(data) = body[field].as_str() else {
+            continue;
+        };
+        let (mime, encoded) = data
+            .strip_prefix("data:")
+            .and_then(|s| s.split_once(";base64,"))
+            .ok_or("invalid frame")?;
+        let ext = match mime {
+            "image/jpeg" => "jpg",
+            "image/png" => "png",
+            "image/webp" => "webp",
+            _ => return Err("invalid frame type".into()),
+        };
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|_| "invalid frame data")?;
+        let init = serde_json::json!({"content_type":mime,"file_name":format!("frame.{ext}")});
+        let mut response = agent(g, 40)
+            .post(&format!("{storage}/storage/upload/initiate"))
+            .config()
+            .max_redirects(0)
+            .build()
+            .header("Authorization", &format!("Key {key}"))
+            .header("Content-Type", "application/json")
+            .send(init.to_string().as_bytes())
+            .map_err(|_| "initiation failed")?;
+        if !response.status().is_success() {
+            return Err(format!("initiation HTTP {}", response.status().as_u16()));
+        }
+        let info = json_body(&mut response).map_err(|_| "invalid reply")?;
+        let url = info["upload_url"].as_str().ok_or("missing address")?;
+        let file = info["file_url"].as_str().ok_or("missing address")?;
+        for address in [url, file] {
+            if local {
+                if !address.starts_with(&format!("{base}/")) {
+                    return Err("unsafe address".into());
+                }
+            } else if !address.starts_with("https://") || crate::http_rows::local_host(address) {
+                return Err("unsafe address".into());
+            }
+        }
+        // Only the exact loopback queue above can serve test PUTs.
+        let put = if local {
+            agent(g, 90)
+        } else {
+            crate::http_rows::agent_public(90, g.ca.as_deref())
+                .map_err(|_| "cannot configure PUT")?
+        };
+        let response = put
+            .put(url)
+            .config()
+            .max_redirects(0)
+            .build()
+            .header("Content-Type", mime)
+            .send(bytes.as_slice())
+            .map_err(|_| "PUT failed")?;
+        if !response.status().is_success() {
+            return Err(format!("PUT HTTP {}", response.status().as_u16()));
+        }
+        body[field] = file.into();
+    }
+    Ok(body)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1316,7 +1503,20 @@ fn submit(
     cap: f64,
     est: Option<f64>,
 ) -> Result<Job, JobErr> {
-    let endpoint = g.endpoint(image).ok_or_else(|| {
+    let references = input[g.reference_key()].as_array().map_or(0, Vec::len);
+    let endpoint = if g.r2v.is_some() && references > 0 {
+        if references > g.max_references || image {
+            return Err(err(
+                Exit::Usage,
+                "invalid video references",
+                "Check max_references and omit the start frame.",
+            ));
+        }
+        g.r2v.as_deref()
+    } else {
+        g.endpoint(image)
+    }
+    .ok_or_else(|| {
         err(
             Exit::Usage,
             format!(
@@ -1331,6 +1531,23 @@ fn submit(
             "Pick another row (scriptvox providers).",
         )
     })?;
+    let mut uploaded = if g.gateway == "fal" && g.fal_upload && image {
+        Some(upload_frames(g, input, base, key).map_err(|why| {
+            err(
+                Exit::ProviderRetryable,
+                format!("fal picture upload failed ({why}). No generation submitted."),
+                "Check the connection and try again.",
+            )
+        })?)
+    } else {
+        None
+    };
+    // Preserve the original float in plan, marker and job hashes. Only fal's video API needs an integer.
+    if g.gateway == "fal" && g.kind == "video.gen" {
+        if let Some(d) = input["duration"].as_f64().filter(|d| d.fract() == 0.0) {
+            uploaded.get_or_insert_with(|| input.clone())["duration"] = (d as u64).into();
+        }
+    }
     let est = est.unwrap_or_else(|| row_est(g, input));
     let (mut c, _) = crate::run::open_state(project)
         .map_err(|e| err(Exit::Error, e.to_string(), "Check state.db."))?;
@@ -1356,7 +1573,7 @@ fn submit(
         .post(&format!("{base}/{endpoint}"))
         .header("Authorization", &format!("Key {key}"))
         .header("Content-Type", "application/json")
-        .send(input.to_string().as_bytes());
+        .send(uploaded.as_ref().unwrap_or(input).to_string().as_bytes());
     let mut resp = match sent {
         Ok(r) => r,
         // No address or no connection: nothing was sent, so nothing can be charged (eval 7 Dec 2026: a DNS failure was
@@ -1553,11 +1770,20 @@ pub fn chain_for(
     }))
 }
 
+pub fn missing_sound(shot: &str) -> crate::gates::Finding {
+    crate::gates::Finding {
+        gate: "generated_sound",
+        status: "warn",
+        detail: format!("{shot}: the provider returned no audio track. Used silence."),
+        fix: None,
+    }
+}
+
 /// Runs (or resumes) a chain: one job per segment, one after another, then the join. `first` is the request of
 /// segment 1 (with its own first picture when `image`). `est` is the price of one segment. Returns the joined clip at
 /// `<dir>/<shot>.mp4` and the cost committed.
 // ponytail: segments must share size and frame rate (same row, same aspect); a row that changes size on image to
-// video fails the join. Upgrade: scale each part to segment 1 first. The sound of the parts is dropped (`-an`).
+// video fails the join. Upgrade: scale each part to segment 1 first. Missing sound is replaced with silence.
 #[allow(clippy::too_many_arguments)]
 pub fn run_chain(
     g: &Generator,
@@ -1574,6 +1800,7 @@ pub fn run_chain(
     run: &str,
     cap: f64,
     wait_s: u64,
+    findings: &mut Vec<crate::gates::Finding>,
     est: Option<f64>,
 ) -> Result<(PathBuf, f64), JobErr> {
     let ffail = |e: String| {
@@ -1611,6 +1838,7 @@ pub fn run_chain(
     }
     // A cut on the shared frame: each later segment drops its first frame, which is the last of the one before.
     // Each later segment is held to the light, contrast and colour of segment 1 (drift grows with each segment).
+    let audio = g.sound_on();
     let first_look = look(ff, &parts[0]);
     let mut args = Vec::new();
     let mut graph = String::new();
@@ -1622,23 +1850,46 @@ pub fn run_chain(
             _ => String::new(),
         };
         graph += &format!("[{k}:v]{drop}format=yuv420p,{hold}setpts=PTS-STARTPTS[v{k}];");
+        if audio {
+            let start = if k == 0 {
+                0.0
+            } else {
+                1.0 / ff.frame_rate(Path::new(p)).map_err(ffail)?
+            };
+            let source = if ff.has_stream(Path::new(p), "audio") {
+                format!("[{k}:a]aresample=48000")
+            } else {
+                findings.push(missing_sound(&format!("{shot} segment {}", k + 1)));
+                "anullsrc=r=48000:cl=stereo".into()
+            };
+            graph += &format!(
+                "{source},atrim=start={start}:end={},asetpts=PTS-STARTPTS[a{k}];",
+                c.seg_s
+            );
+        }
     }
     for k in 0..parts.len() {
         graph += &format!("[v{k}]");
+        if audio {
+            graph += &format!("[a{k}]");
+        }
     }
-    graph += &format!(
-        "concat=n={}:v=1:a=0,trim=duration={},setpts=PTS-STARTPTS[v]",
-        parts.len(),
-        c.total
-    );
+    if audio {
+        graph += &format!("concat=n={}:v=1:a=1[pic][snd];[pic]trim=duration={},setpts=PTS-STARTPTS[v];[snd]atrim=duration={},asetpts=PTS-STARTPTS[a]",parts.len(),c.total,c.total);
+    } else {
+        graph += &format!(
+            "concat=n={}:v=1:a=0,trim=duration={},setpts=PTS-STARTPTS[v]",
+            parts.len(),
+            c.total
+        );
+    }
     let out = dir.join(format!("{shot}.mp4"));
-    args.extend([
-        "-filter_complex".into(),
-        graph,
-        "-map".into(),
-        "[v]".into(),
-        "-an".into(),
-    ]);
+    args.extend(["-filter_complex".into(), graph, "-map".into(), "[v]".into()]);
+    if audio {
+        args.extend(["-map".into(), "[a]".into(), "-c:a".into(), "aac".into()]);
+    } else {
+        args.push("-an".into());
+    }
     args.extend(enc.args());
     args.push(out.display().to_string());
     ff.run(Path::new("."), &args, None).map_err(ffail)?;
@@ -1701,6 +1952,27 @@ fn hold_filter(r: [f64; 4], l: [f64; 4]) -> String {
         "lutyuv=y='clip((val-{:.2})*{gain:.4}+{:.2},0,255)':u='clip(val+{du:.2},0,255)':v='clip(val+{dv:.2},0,255)',",
         l[0], r[0]
     )
+}
+
+// Some fal File outputs (Lyria) are bare URLs. Both forms still pass the host check.
+fn result_url<'a>(result: &'a Value, gateway: &str, output: &str) -> Option<&'a str> {
+    if gateway == "fal" && output == "audio.url" && result["audio"].is_string() {
+        return result["audio"].as_str();
+    }
+    crate::http_rows::get(result, output)
+        .first()
+        .and_then(|v| v.as_str())
+}
+
+#[test]
+fn fal_dec_audio_file_forms() {
+    let url = "https://v3b.fal.media/music.mp3";
+    for audio in [serde_json::json!(url), serde_json::json!({"url":url})] {
+        assert_eq!(
+            result_url(&serde_json::json!({"audio":audio}), "fal", "audio.url"),
+            Some(url)
+        );
+    }
 }
 
 #[cfg(test)]

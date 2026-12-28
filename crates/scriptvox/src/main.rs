@@ -340,6 +340,9 @@ fn default_next(env: &mut Envelope) {
             vec![format!("Read the PNG at artifacts.image{after}.")]
         }
         ("check", Some(id), _) => vec![format!("scriptvox snapshot {id} --sheet 9 --json")],
+        ("analyze", _, _) if env.extra.contains_key("clips") => vec![
+            "Review clips and unusable spans. Trim with `scriptvox edit <clip> --keep <start-end> --json`, then join the results with `scriptvox join`.".into(),
+        ],
         // A sound file has no shots: its next step is a video on it (eval 7 Dec, sentence 6: own narration).
         ("analyze", _, _) if !env.artifacts.contains_key("shots_image") && env.extra.contains_key("transcript") => vec![
             "A sound file: for a video on it, write a brief with `\"narration\": \"<this file>\"` and its words as `script` (or `scenes`, the transcript's sentences in order), no `duration`; then `scriptvox plan --brief <file> --json`.".into(),
@@ -1249,7 +1252,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             json!(ranked.into_iter().map(|(g, score)| { let mut row = json!({
             "name": g.name, "kind": g.kind, "gateway": g.gateway, "service": g.service(), "key": scriptvox::keys::env_var(&g.key),
             "key_set": g.ready(), "business_use": scriptvox::http_rows::business_use(g.terms.commercial), "runnable": g.why_not().is_none(), "why_not": g.why_not().map(|b| format!("{}. {}", b.why, b.fix)), "modes": g.modes(), "takes_start_picture": (g.kind == "video.gen").then(|| g.i2v.is_some()), "takes_seed": g.takes_seed, "takes_last_frame": g.takes_last_frame, "retired": g.retired, "instead": g.instead,
-            "durations_s": g.durations, "aspects": g.aspects, "usd_per_s": g.usd_per_s, "usd_each": g.usd_each, "price_also": g.shape_words(), "price": g.price,
+            "usd_min": g.usd_min, "provider_duration": g.provider_duration, "max_references": g.max_references, "reference_usd_per_s": g.reference_usd_per_s, "token_price": g.token_price, "requires_video":g.requires_video, "requires_image":g.requires_image, "durations_s": g.durations, "aspects": g.aspects, "usd_per_s": g.usd_per_s, "usd_each": g.usd_each, "price_also": g.shape_words(), "price": g.price,
             "price_source": g.price_source, "price_checked": g.price_checked, "output_terms": g.terms,
             "price_age_days": g.price_age_days(),
             "price_stale": g.price_age_days().is_some_and(|a| a > scriptvox::generators::PRICE_STALE_DAYS),
