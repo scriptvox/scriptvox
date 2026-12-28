@@ -1874,7 +1874,15 @@ fn detach_generate(approve: Option<&str>, key: Option<&str>) -> Option<Envelope>
     let plan_id = v["plan_id"].as_str()?;
     let cost = v["metrics"]["cost_usd"].as_f64().unwrap_or(0.0);
     if !plan.status.success()
-        || v["needs_input"].as_array().is_some_and(|n| !n.is_empty())
+        // The planning child cannot spend and therefore asks for approval even
+        // when the parent has it. Only that exact request is already answered.
+        || v["needs_input"].as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item["kind"] != "approval"
+                    || item["plan_id"].as_str() != Some(plan_id)
+                    || approve != Some(plan_id)
+            })
+        })
         || scriptvox::plan::needs_approval(plan_id, cost, approve).is_some()
     {
         return None;
@@ -2898,7 +2906,17 @@ fn timeline(
                 .as_f64()
                 .or(req["pace"]["duration"].as_f64());
         }
-        Some(std::path::PathBuf::from(b.to_string()))
+        match scriptvox::timeline_edit::save_brief(here, &b) {
+            Ok(path) => Some(path),
+            Err(err) => {
+                return Envelope::fail(
+                    "timeline",
+                    Exit::Error,
+                    format!("Cannot save the edited brief: {err}"),
+                    Some("Check write access to the project folder.".into()),
+                )
+            }
+        }
     };
     let mut env = resume(
         run, brief, None, fit_to, false, wait, None, take, use_system, approve, max_spend,

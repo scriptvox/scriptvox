@@ -921,8 +921,16 @@ fn a_timeline_text_edit_with_more_words_fits_the_duration_again() {
         .unwrap_or_else(|| panic!("no fit warn: {plan}"));
     assert!(fit["fix"].as_str().unwrap().contains(&fix), "{plan}");
     assert_eq!(plan["next"][0], fix.as_str(), "{plan}");
+    let saved = p.join("scriptvox-edit.json");
+    let brief: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+    assert_eq!(
+        brief["scenes"][1]["script"],
+        "Many more new words for the scene in the middle of this video."
+    );
+    std::fs::write(&saved, "keep my changes").unwrap();
     // Default: the child's request asks for 9 s again, with no kept pace, and the video is 9 s.
     let fit = edit(&[]);
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "keep my changes");
     assert_eq!(fit["status"], "ok", "{fit}");
     assert_eq!(req(&fit)["duration"], 9.0, "{fit}");
     assert!(req(&fit)["pace"].is_null(), "{fit}");

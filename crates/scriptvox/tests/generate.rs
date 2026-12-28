@@ -1372,6 +1372,7 @@ fn a_cancel_that_is_only_requested_keeps_the_job_and_its_reservation() {
     let id = plan["plan_id"].as_str().unwrap().to_string();
     let (code, v) = e.run(&["--approve", &id, "--detach"]);
     assert_eq!(code, 0, "{v}");
+    assert_eq!(v["status"], "running", "cancel needs a live run: {v}");
     let run = v["run_id"].as_str().unwrap().to_string();
     let job = e
         .dir
@@ -2951,6 +2952,10 @@ fn generate_detach_returns_the_run_id_and_approval_still_stops_it() {
     );
     let (_, plan) = e.run(&["--plan"]);
     let id = plan["plan_id"].as_str().unwrap().to_string();
+    let (code, stale) = e.run(&["--detach", "--approve", "wrong-plan"]);
+    assert_eq!(code, 4, "{stale}");
+    assert_eq!(stale["plan_id"], id, "{stale}");
+    assert_eq!(e.submits(), 0, "{stale}");
     let (code, v) = e.run(&["--detach", "--approve", &id]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["status"], "running", "{v}");
@@ -3330,6 +3335,7 @@ fn a_confirmed_cancel_releases_the_reservation() {
     let id = plan["plan_id"].as_str().unwrap().to_string();
     let (code, v) = e.run(&["--approve", &id, "--detach"]);
     assert_eq!(code, 0, "{v}");
+    assert_eq!(v["status"], "running", "cancel needs a live run: {v}");
     let run = v["run_id"].as_str().unwrap().to_string();
     let dir = e.dir.path().join(".scriptvox/runs").join(&run);
     let t0 = std::time::Instant::now();

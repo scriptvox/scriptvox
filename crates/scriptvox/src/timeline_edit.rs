@@ -309,6 +309,33 @@ pub fn brief_path(project: &Path) -> PathBuf {
     project.join("scriptvox-edit.json")
 }
 
+/// Keep the documented retry path when free. Another edit or a user's file
+/// at that path must survive, and relative media still resolve in the project.
+pub fn save_brief(project: &Path, brief: &Value) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let body = serde_json::to_vec_pretty(brief)?;
+    let mut path = brief_path(project);
+    for n in 0.. {
+        match std::fs::File::create_new(&path) {
+            Ok(mut file) => {
+                file.write_all(&body)?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !path.is_symlink()
+                    && path.is_file()
+                    && std::fs::read(&path).is_ok_and(|old| old == body)
+                {
+                    return Ok(path);
+                }
+                path = project.join(format!("scriptvox-edit-{}.json", n + 1));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
