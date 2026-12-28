@@ -3673,8 +3673,17 @@ pub fn run(mut a: Args) -> Envelope {
             };
             made.map_err(|e| {
                 Box::new(match e.code {
-                    CACHE_MISS => Envelope::fail_code("make", Exit::Error, "SVX_CACHE_MISS", e.message, Some("Use `scriptvox remake <video>` to make it again with provider calls.".into())),
-            plan::RESERVE_REFUSED => Envelope::fail_code(
+                    CACHE_MISS => Envelope::fail_code(
+                        "make",
+                        Exit::Error,
+                        "SVX_CACHE_MISS",
+                        e.message,
+                        Some(
+                            "Use `scriptvox remake <video>` to make it again with provider calls."
+                                .into(),
+                        ),
+                    ),
+                    plan::RESERVE_REFUSED => Envelope::fail_code(
                         "make",
                         Exit::ApprovalNeeded,
                         "SVX_SPEND_CAP",
