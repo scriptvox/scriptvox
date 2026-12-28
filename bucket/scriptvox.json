@@ -1,13 +1,13 @@
 {
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "An agent-first video tool: your AI agent makes and edits the whole video, you only say what you need.",
   "homepage": "https://github.com/scriptvox/scriptvox",
   "license": "Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/scriptvox/scriptvox/releases/download/v0.2.0/scriptvox-0.2.0-x86_64-pc-windows-gnullvm.zip",
-      "hash": "6fa76703b70239cf2ce29b6332eb65493086f016225b2c79cb34b689780bc2d3",
-      "extract_dir": "scriptvox-0.2.0-x86_64-pc-windows-gnullvm"
+      "url": "https://github.com/scriptvox/scriptvox/releases/download/v0.2.1/scriptvox-0.2.1-x86_64-pc-windows-gnullvm.zip",
+      "hash": "c58fe283e9253e7a90a381f7e5565499cc3a0f47b1abe6e0538d3bcb21248d23",
+      "extract_dir": "scriptvox-0.2.1-x86_64-pc-windows-gnullvm"
     }
   },
   "bin": "scriptvox.exe"
