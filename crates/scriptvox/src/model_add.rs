@@ -215,7 +215,7 @@ fn runnable_family(
         (None, None) => {
             return Err(usage(
                 format!("scriptvox cannot read the model family from a {format} file"),
-                "Say which one: `--family sd1`, `--family sd2` or `--family sdxl`.",
+                "Use --family only for supported image models. For voices, run `scriptvox setup voice-rust` or `scriptvox voices --help`.",
             ));
         }
     };
@@ -378,6 +378,9 @@ fn pick_file(all: Vec<Sib>, want: Option<&str>, id: &str) -> Result<Sib, Refusal
 
 /// (the row's source, the file's first bytes)
 fn from_hf(id: &str, a: &Args) -> Result<(Source, Vec<u8>), Refusal> {
+    if crate::plan::local_only() {
+        return Err(usage(crate::plan::LOCAL_ONLY_STOP, "Give a local file."));
+    }
     let base = hf_base();
     let page = format!("https://huggingface.co/{id}");
     let mut resp =
@@ -860,7 +863,7 @@ mod tests {
         assert!(runnable_family(None, None, "pickle")
             .unwrap_err()
             .2
-            .contains("--family"));
+            .contains("voices"));
         assert_eq!(
             runnable_family(None, Some("sdxl"), "pickle").unwrap(),
             "sdxl"

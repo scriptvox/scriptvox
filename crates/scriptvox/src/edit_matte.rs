@@ -304,7 +304,12 @@ fn frames_differ(ff: &Ffmpeg, sent: &Path, back: Option<u64>) -> Option<(u64, u6
 }
 
 /// FFmpeg with the sound copied; when the container cannot hold that codec, once more with `codec`.
-fn run_keeping_sound(ff: &Ffmpeg, args: &[String], codec: &[&str]) -> Result<(), String> {
+fn run_keeping_sound(
+    ff: &Ffmpeg,
+    args: &[String],
+    pad_to: Option<f64>,
+    codec: &[&str],
+) -> Result<(), String> {
     let with = |sound: &[&str]| {
         let mut a = args.to_vec();
         let out = a.pop().unwrap_or_default();
@@ -312,7 +317,12 @@ fn run_keeping_sound(ff: &Ffmpeg, args: &[String], codec: &[&str]) -> Result<(),
         a.push(out);
         ff.run(Path::new("."), &a, None)
     };
-    with(&["-c:a", "copy"]).or_else(|_| with(codec))
+    if let Some(end) = pad_to {
+        let filter = format!("apad=whole_dur={end}");
+        with(&[codec, &["-af", &filter]].concat())
+    } else {
+        with(&["-c:a", "copy"]).or_else(|_| with(codec))
+    }
 }
 
 /// The `edit` checks on a file this step wrote by itself: a picture stream, `av_drift`, and the length.
@@ -384,6 +394,11 @@ fn checked(ff: &Ffmpeg, out: &Path, total: f64, size: (u32, u32), cost: f64) -> 
 /// The other options of the same call, which run after this step on the new picture.
 fn more_to_do(a: &Args) -> bool {
     a.captions.is_some()
+        || a.lower_third.is_some()
+        || a.look.is_some()
+        || a.fade.is_some()
+        || a.loudness
+        || a.progress
         || a.hook.is_some()
         || a.label.is_some()
         || a.logo.is_some()
@@ -420,12 +435,14 @@ fn cuts_or_shapes(a: &Args) -> bool {
         || a.keep_words.is_some()
         || a.from.is_some()
         || a.to.is_some()
+        || a.speed_ranges.is_some()
+        || a.duration.is_some()
         || a.speed.is_some()
         || a.lipsync.is_some()
 }
 
 /// `--enhance`: the picture through the upscale row, then the source's sound beside it again.
-fn enhance(a: &Args) -> Step {
+fn enhance(a: &Args, pad_to: Option<f64>) -> Step {
     if a.background.is_some() || a.alpha || more_to_do(a) || cuts_or_shapes(a) {
         return done(
             Exit::Usage,
@@ -576,14 +593,14 @@ fn enhance(a: &Args) -> Step {
     if let Some(p) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
         let _ = std::fs::create_dir_all(p);
     }
-    // The row's picture and the source's sound, both copied: no encode here.
+    // Copy the provider picture and keep source audio unless padding is needed.
     let mut args = plain_input(false, demuxer);
     args.extend(["-i".into(), big.display().to_string()]);
     args.extend(["-i".into(), a.input.display().to_string()]);
     args.extend(["-map", "0:v:0", "-map", "1:a?", "-c:v", "copy"].map(String::from));
     args.extend(["-movflags".into(), "+faststart".into()]);
     args.push(out.display().to_string());
-    if let Err(e) = run_keeping_sound(&ff, &args, &["-c:a", "aac", "-b:a", "192k"]) {
+    if let Err(e) = run_keeping_sound(&ff, &args, pad_to, &["-c:a", "aac", "-b:a", "192k"]) {
         let _ = std::fs::remove_file(&out);
         return done(Exit::Error, e, "Check the input video plays.");
     }
@@ -595,9 +612,9 @@ fn enhance(a: &Args) -> Step {
     Step::Done(Box::new(env))
 }
 
-pub fn step(a: &mut Args) -> Step {
+pub fn step(a: &mut Args, pad_to: Option<f64>) -> Step {
     if a.enhance {
-        return enhance(a);
+        return enhance(a, pad_to);
     }
     if a.background.is_none() && !a.alpha {
         return Step::Next(None);
@@ -815,7 +832,7 @@ pub fn step(a: &mut Args) -> Step {
             args.extend(codec.iter().map(|s| s.to_string()));
             args.push(abs(file));
             let ran = if sound {
-                run_keeping_sound(&ff, &args, &["-c:a", "pcm_s16le"])
+                run_keeping_sound(&ff, &args, pad_to, &["-c:a", "pcm_s16le"])
             } else {
                 ff.run(Path::new("."), &args, None)
             };
@@ -889,7 +906,7 @@ pub fn step(a: &mut Args) -> Step {
     args.extend(["-map", "[v]", "-map", "0:a?"].map(String::from));
     args.extend(enc.iter().cloned());
     args.extend(["-movflags".into(), "+faststart".into(), abs(&made)]);
-    if let Err(e) = run_keeping_sound(&ff, &args, &["-c:a", "aac", "-b:a", "192k"]) {
+    if let Err(e) = run_keeping_sound(&ff, &args, pad_to, &["-c:a", "aac", "-b:a", "192k"]) {
         let _ = std::fs::remove_file(&made);
         return done(Exit::Error, e, "Check the input video plays.");
     }

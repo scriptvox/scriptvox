@@ -85,3 +85,17 @@ A review asked whether the encode passes give FFmpeg an input that is not checke
 8 Dec 2026 (eval sentence 57): `--tilt 90`, `-90` (or 270) and `180` turn a video filmed sideways or upside down whole (`transpose` or two flips), with no zoom; a quarter turn swaps the width and height. Other angles stay -15 to 15. Tests: `a_whole_turn_is_a_transpose_or_flips` (`edit_small.rs`), and 640x360 to 360x640 in `tests/edit.rs`. Real run: a 180 turn puts the source corner colours in the opposite corners.
 
 8 Dec 2026 (eval sentence 66): "Freeze the last frame for 3 seconds at the end." `--hold` took seconds only, so an agent had to read the length first. Now the time is seconds, M:SS, or `end` (the last frame): `--hold end@3`. Real run on a 4 s clip: 7.0 s, the frames at 4.5, 5.5 and 6.5 s all show the source's 3.96 s frame. Test: `holds_are_parsed_sorted_and_checked` (`edit_small.rs`).
+
+## Pair rules
+
+The CLI, MCP and HTTP use the same command parser. Input, output and global controls apply to all rows.
+
+| Option | Allowed with |
+|---|---|
+| stabilize | No other edit option |
+| remove-bars, hold, tilt, deinterlace, loop, loop-to | Each other except loop with loop-to |
+| Other edit options | Outside these two groups, subject to each operation's own checks |
+
+Local plans write no result. Default outputs take the first free name in order, starting with NAME-edit.mp4, then NAME-edit-1.mp4. Explicit output paths keep their usual rules.
+
+An edit preview lists requested steps in `plan.stages`. A timed hook that starts before the end of the result can stay on screen until that end. If its requested end is later, report a `hook_end` warning. A start at or beyond the end is a usage error.

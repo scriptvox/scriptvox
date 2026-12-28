@@ -974,7 +974,7 @@ pub const BLACK_FAIL_S: f64 = 2.0;
 pub const FROZEN_FAIL: f64 = 0.5;
 pub const FROZEN_WARN: f64 = 0.3;
 
-fn probe_durations(ff: &Ffmpeg, file: &Path) -> (Option<f64>, Option<f64>, f64) {
+pub(crate) fn probe_durations(ff: &Ffmpeg, file: &Path) -> (Option<f64>, Option<f64>, f64) {
     let o = Command::new(&ff.ffprobe)
         .args([
             "-v",

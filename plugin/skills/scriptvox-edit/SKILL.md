@@ -45,7 +45,7 @@ scriptvox analyze clip.mp4 --transcript --json    # plus sentences with times, w
 - To copy a reference video's pace, read `mean_shot_s`, `cuts_per_min` and `words_per_min`. Plan the new brief to
   match: one scene per shot length, and a script written to the same speaking rate.
 - `analyze clip.mp4 --beats --json` adds the beat grid of the sound (see `scriptvox-sound`). `--transcript --speakers`
-  marks who speaks (`S1`, `S2`): only a paid row does that today, so it stops at exit 4 with a plan. Ask first.
+  marks who speaks (`S1`, `S2`). Run `scriptvox setup speakers` once to do this locally for free. Ask before a paid call.
 - The video and every `--music`, `--logo` and `--broll` file follow the media input rule in `scriptvox-brief`
   (section 5). A GIF, a TIFF or a playlist stops at exit 2, whatever its name ends in.
 
@@ -72,7 +72,7 @@ scriptvox edit talk.mp4 --cut-silence --json
 - Hide a word: `scriptvox edit talk.mp4 --bleep "word,two words" --json` puts a tone over each place the speech says it (`--bleep-with silence` for none); the length stays, and with `--captions` the word is `****`. Read `bleep.matches` and each `bleep_not_heard` warning: only the exact heard word is hidden, so give each form ("word,words"). Exit 3 with no file means no entry was heard. Not with a cut or `--speed`: bleep first, then cut. Then `analyze --transcript` on the result, and ask the user to listen. `--bleep-pad 0.3` when a piece of the word stays. `--words t.json` (the `transcript.file` of `analyze --transcript`) gives the heard words, so no speech row is called again.
 - A screen recording that stands still: `scriptvox edit demo.mp4 --cut-still --json` cuts the parts where the picture does not change for `--min-silence` or more (with sound, only where it is silent too).
 - A face, a plate or a screen: `--blur "x,y,w,h@12-15"` (pixels and seconds of the source) blurs a fixed box. Read `blur_check`, a frame from each box. A blur is not proof of redaction: say so.
-- Cut retakes: `scriptvox edit talk.mp4 --cut-retakes --plan --json` lists each sentence that a later take replaces. Read it, and ask about each `retake_differs`, because two meant sentences can look alike. Then run it without `--plan`.
+- Run `scriptvox edit talk.mp4 --cut-retakes --plan --json` to hear the speech and list proposed removals. Ask about each `retake_differs` before running without `--plan`.
 - Pictures over a talk: `scriptvox edit talk.mp4 --broll road.mp4@12.0:4 --broll map.png@20:3 --captions --json`. The talk's sound stays, and captions stay on top. Cut first. A generated clip comes from `scriptvox generate` first, with its own plan.
 - A slow push in: `scriptvox edit talk.mp4 --zoom 12-15@1.2 --json` (seconds of the result, zoom up to 2, or `12-15@1.2,0.3,0.4` with a centre). Cut first, then zoom. On spoken words: `--captions --emphasis "water" --zoom-on-emphasis`. New captions stay still. Burned text in the source moves with the picture, and `base_text` warns.
 - Noise under a voice: `scriptvox edit talk.mp4 --clean-voice light --json`, then `medium` or `strong` only if it stays noisy. Read `clean_voice` for the floor before and after. A strong level can thin a voice and no gate hears that, so ask the user to listen. Every level also looks for mains hum (50 or 60 Hz and harmonics) and low rumble, and removes only what it finds: read `clean_voice.hum` (`removed_hz`, `db_before`, `db_after`) and `clean_voice.rumble`. A harmonic under the voice's own pitch can stay.
@@ -82,7 +82,7 @@ scriptvox edit talk.mp4 --cut-silence --json
   pause before it. Read `fillers.cut`, `fillers.words` (the times of the cut sounds) and `fillers.skipped` (a
   filler with no short sound of its own stays: it is said quickly between words and a cut would clip a word).
   Measured 4 Nov: English talk 5 of 5 cut, 14.0 s to 10.15 s, all 25 words remain, a second run finds none.
-  Arabic 2 of 2 cut, all words remain. Not with `--keep` or `--cut-silence`; `--captions` and `--reframe` work with it.
+  Arabic 2 of 2 cut, all words remain. Combine `--cut-fillers --cut-silence` to remove long pauses too. Captions and reframe work with it. Use `--keep` separately.
 
 ## 3. Make it vertical
 
@@ -111,13 +111,7 @@ scriptvox edit wide.mp4 --reframe 9:16 --track --subject "the camel" --json
 
 ## 3a. A video from a link, and which clean-up to use
 
-scriptvox does not download from a site. The user runs this once, and only for a video they may use:
-
-```
-yt-dlp -f "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]" -o source.mp4 "<link>"
-```
-
-yt-dlp is a separate tool that the user installs. Its result is an ordinary file for every command here. Do not run it for the user on a video whose rights are not clear, and do not pass a site's terms off as cleared.
+For a link the user may download, run `scriptvox fetch "<link>" --json`. Use the local file from the result as the edit input.
 
 Pick one clean-up by what is wrong, and start with the smallest:
 
@@ -125,7 +119,7 @@ Pick one clean-up by what is wrong, and start with the smallest:
 |---|---|---|
 | Long gaps, the talk is good | `--cut-silence` | `--cut-fillers`: it needs a speech row |
 | "um" and "uh" | `--cut-fillers` | `--keep-words`: more work for the same cut |
-| A sentence said twice | `--cut-retakes --plan` first | `--cut-silence`: it keeps both takes |
+| A sentence said twice | `--cut-retakes` and review the cuts | `--cut-silence`: it keeps both takes |
 | Wrong or spare sentences | `--keep-words` | time arithmetic with `--keep` |
 | A hiss or a hum under the voice | `--clean-voice light` | any level on clean sound |
 

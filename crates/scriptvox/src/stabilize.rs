@@ -118,7 +118,13 @@ pub fn measure(ff: &Ffmpeg, video: &Path) -> Result<f64, String> {
 }
 
 /// The two vidstab passes into `out`, the sound copied, and the shake before and after.
-pub fn run(ff: &Ffmpeg, input: &Path, out: &Path, work: &Path) -> Result<Value, String> {
+pub fn run(
+    ff: &Ffmpeg,
+    input: &Path,
+    out: &Path,
+    work: &Path,
+    pad_to: Option<f64>,
+) -> Result<Value, String> {
     std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
     let work = std::path::absolute(work).map_err(|e| e.to_string())?;
     let input = std::path::absolute(input).map_err(|e| e.to_string())?;
@@ -145,8 +151,13 @@ pub fn run(ff: &Ffmpeg, input: &Path, out: &Path, work: &Path) -> Result<Value, 
     fix.extend(s(&[
         "-map", "0:v:0", "-map", "0:a?", "-vf",
         "vidstabtransform=input=motion.trf:smoothing=15:optzoom=1:interpol=bicubic,unsharp=5:5:0.6:3:3:0.3,format=yuv420p",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-c:a", "copy", "-movflags", "+faststart",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-movflags", "+faststart",
     ]));
+    if let Some(end) = pad_to {
+        fix.extend(s(&["-af", &format!("apad=whole_dur={end}"), "-c:a", "aac"]));
+    } else {
+        fix.extend(s(&["-c:a", "copy"]));
+    }
     fix.push(out.display().to_string());
     ff.run(&work, &fix, None)?;
     let after = measure(ff, &out)?;

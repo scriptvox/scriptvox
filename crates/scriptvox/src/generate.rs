@@ -386,6 +386,11 @@ pub fn provider_test(
         seed: None,
     });
     env.command = "providers".into();
+    for step in &mut env.next {
+        if let Some(id) = step.strip_prefix("scriptvox generate ... --approve ") {
+            *step = format!("scriptvox providers test {row} --approve {id}");
+        }
+    }
     if env.ok && g.kind == "tts" {
         let f = listen(&env, prompt, use_system);
         env.findings.push(json!(f));
@@ -582,6 +587,9 @@ fn run_row(a: Args) -> Envelope {
             format!("Nearest: {}. `scriptvox providers` lists them all, or use `--model free`, `cheapest` or `best`. To add one: `scriptvox models add <hf id, local file or fal endpoint>`.", near.join(", ")),
         );
     };
+    if plan::local_only() && g.gateway != "local" {
+        return plan::offline_stop("generate");
+    }
     if let Some(b) = g
         .admission(a.max_spend)
         .filter(|b| b.kind == "retired" || b.kind == "price")
@@ -956,7 +964,7 @@ fn run_row(a: Args) -> Envelope {
     // A stale approval is no approval: only the plan's own id goes on to the reserve.
     if a.approve.as_deref() != Some(plan.plan_id.as_str()) {
         let cheaper = cheaper_commands(&a, g, &rows, want, input_s);
-        if let Some(env) = plan::over_cap("plan", &plan.plan_id, cost, a.max_spend, cheaper) {
+        if let Some(env) = plan::over_cap("generate", &plan.plan_id, cost, a.max_spend, cheaper) {
             return env.with("stages", json!(plan.stages));
         }
     }

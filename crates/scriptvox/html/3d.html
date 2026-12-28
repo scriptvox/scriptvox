@@ -1,5 +1,5 @@
 canvas{position:absolute;inset:0}
-.ttl{position:absolute;top:8vh;inset-inline:6vw;font-weight:800;font-size:7vmin;text-align:center}
+.ttl{position:absolute;z-index:1;top:8vh;inset-inline:6vw;font-weight:800;font-size:7vmin;text-align:center}
 </style><script type="importmap">{"imports":{"three":"./three.module.js"}}</script></head><body><div class="ttl sh" id="t"></div><script>
 /*BOOT*/
 document.getElementById("t").textContent = D.title || "";
@@ -9,7 +9,8 @@ const W = innerWidth, H = innerHeight;
 const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
 r.setSize(W, H); r.setClearColor(0x000000, 0); document.body.append(r.domElement);
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(38, W / H, 0.1, 100);
-cam.position.z = W > H ? 6 : 10.5;
+cam.position.z = W > H ? (D.title ? 8.5 : 6) : 10.5;
+if (D.title) cam.position.y = 0.55;
 const color = /^#[0-9a-fA-F]{6}$/.test(D.color || "") ? D.color : getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#ffd23f";
 const shapes = { knot: () => new THREE.TorusKnotGeometry(1, 0.32, 200, 32), torus: () => new THREE.TorusGeometry(1.2, 0.42, 48, 120),
   box: () => new THREE.BoxGeometry(2, 2, 2), sphere: () => new THREE.SphereGeometry(1.5, 64, 48), card: () => new THREE.BoxGeometry(2.6, 1.6, 0.08) };

@@ -80,7 +80,7 @@ pub fn run(a: Args) -> Envelope {
             Ok(ip) => {
                 hosts.insert(n, json!(ip));
             }
-            Err(e) => return usage(e, "browse reads public pages only."),
+            Err(e) => return e.failure("browse"),
         }
     }
     let shot = a.shot.then(|| {

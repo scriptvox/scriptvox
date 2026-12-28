@@ -5,8 +5,8 @@ A speaker often says a sentence again to get it right. Editors with text cutting
 - A sentence is a retake when one of the next 2 sentences, starting within 10 s of its end, starts with all its words (a false start), or shares 75 percent of the words of the longer of the two. All these limits are constants in `edit.rs`.
 - Words pass through `gates::norm_word`, so Arabic spellings and vowel marks do not count, and "four" is "4".
 - In a chain of takes, only the last stays. Cuts go through `word_parts` with `--pad`, as in `--keep-words`.
-- `--plan` lists `retakes` (`start`, `end`, `text`, `kept`, `differs`) and `parts`, and renders nothing.
-- Warning `retake_differs` names the words where two takes differ. The tool does not judge meaning: two meant sentences that look alike get cut, so an agent runs `--plan` first and asks.
+- `--plan` reads the speech and lists the retakes and kept parts without rendering a video.
+- Warning `retake_differs` names the words where two takes differ. The tool does not judge meaning: two meant sentences that look alike get cut, so review the reported cuts before using the edit.
 - It does not mix with `--keep`, `--keep-words`, `--from/--to`, `--cut-silence` or `--cut-fillers`.
 
 ## Measured, 7 Nov 2026, clips made on Edge with heard retakes, 2 cores

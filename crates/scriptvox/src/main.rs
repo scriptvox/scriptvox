@@ -46,26 +46,51 @@ fn main() -> ExitCode {
     } else {
         ColorChoice::Auto
     };
+    let mut edit_stages = Vec::new();
     let parsed = scriptvox::cli::command()
         .color(color)
         .try_get_matches_from(&args)
-        .and_then(|m| Cli::from_arg_matches(&m))
+        .and_then(|m| {
+            edit_stages = scriptvox::cli::edit_options(&m)?;
+            Cli::from_arg_matches(&m)
+        })
         // ponytail: `plan` is an alias of `make`; clap does not say which name was typed, so read the first word.
         .map(|mut cli| {
             cli.plan |= args
                 .iter()
                 .skip(1)
+                .scan(false, |value, a| {
+                    let skip = *value;
+                    *value = !skip
+                        && matches!(
+                            a.as_str(),
+                            "--approve" | "--max-spend" | "--idempotency-key" | "--brief-base"
+                        );
+                    Some((!skip).then_some(a))
+                })
+                .flatten()
                 .find(|a| !a.starts_with('-'))
                 .is_some_and(|a| a == "plan");
             cli
         });
 
     let env = match parsed {
-        Ok(cli) => {
+        Ok(mut cli) => {
+            cli.local_only |= std::env::var_os("SCRIPTVOX_INHERIT_LOCAL_ONLY").is_some();
+            // A plan can listen to free speech, but cannot authorize a nested paid call.
+            if cli.plan || matches!(cli.command.as_ref(), Some(Cmd::Clips { plan: true, .. })) {
+                cli.approve = None;
+            }
             scriptvox::plan::set_approve(cli.approve.clone());
             scriptvox::plan::set_local_only(cli.local_only);
             scriptvox::brief::set_base(cli.brief_base.clone());
-            run(cli, agent)
+            let mut env = run(cli, agent);
+            if !edit_stages.is_empty() {
+                if let Some(plan) = env.extra.get_mut("plan").and_then(|v| v.as_object_mut()) {
+                    plan.insert("stages".into(), serde_json::json!(edit_stages));
+                }
+            }
+            env
         }
         // Explicit --help always prints help. A missing subcommand prints help
         // only for a human; an agent or a pipe gets a usage envelope.
@@ -535,9 +560,93 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 json!(scriptvox::provision::pin("ffmpeg").map(|p| p.version)),
             );
     }
+    if cli.local_only {
+        use scriptvox::cli::ProvidersCmd;
+        let blocked = match cli.command.as_ref() {
+            Some(Cmd::Fetch { .. }) => Some("fetch"),
+            Some(Cmd::Browse { .. }) => Some("browse"),
+            Some(Cmd::Capture { .. }) => Some("capture"),
+            Some(Cmd::Media {
+                action: MediaCmd::Search { .. },
+            }) => Some("media"),
+            Some(Cmd::Setup {
+                what,
+                dry_run: false,
+                ..
+            }) if !matches!(what.as_deref(), Some("mcp" | "fetch")) => Some("setup"),
+            Some(Cmd::Doctor { fix: true, .. }) => Some("doctor"),
+            Some(Cmd::Providers {
+                action: Some(ProvidersCmd::Test { row, .. }),
+                ..
+            }) if !scriptvox::generators::all()
+                .iter()
+                .any(|g| g.name == *row && g.gateway == "local") =>
+            {
+                Some("providers")
+            }
+            _ => None,
+        };
+        if let Some(command) = blocked {
+            return scriptvox::plan::offline_stop(command);
+        }
+    }
     if cli.plan {
         if let Some(env) = local_plan(cli.command.as_ref(), cli.use_system) {
             return env;
+        }
+        match cli.command.as_ref() {
+            Some(Cmd::Export {
+                cover_prompt: None, ..
+            }) => {
+                return Envelope::ok("export")
+                    .with("stages", json!(["export"]))
+                    .with("cost_usd", json!(0))
+            }
+            Some(
+                Cmd::Make { .. }
+                | Cmd::Batch { .. }
+                | Cmd::Generate { .. }
+                | Cmd::Remake { .. }
+                | Cmd::Replay { .. }
+                | Cmd::Resume { .. }
+                | Cmd::Dub { .. }
+                | Cmd::Export { .. }
+                | Cmd::Research { .. }
+                | Cmd::Write { .. }
+                | Cmd::Lyrics { .. }
+                | Cmd::Translate { .. }
+                | Cmd::Analyze { .. }
+                | Cmd::Clips { .. }
+                | Cmd::Edit { .. }
+                | Cmd::Timeline { .. }
+                | Cmd::Captions { .. }
+                | Cmd::Providers {
+                    action: Some(scriptvox::cli::ProvidersCmd::Test { .. }),
+                    ..
+                }
+                | Cmd::Rank {
+                    action: Some(scriptvox::cli::RankCmd::Duel { .. }),
+                    ..
+                }
+                | Cmd::Voices {
+                    preview: Some(_),
+                    action: None,
+                    ..
+                }
+                | Cmd::Publish {
+                    action:
+                        scriptvox::publish::PublishCmd::Youtube { .. }
+                        | scriptvox::publish::PublishCmd::Hf { .. },
+                },
+            ) => {}
+            _ => {
+                return Envelope::fail(
+                    "plan",
+                    Exit::Usage,
+                    "This command has no --plan mode. Nothing ran.",
+                    Some("Check the command with --help.".into()),
+                )
+            }
         }
     }
     // Take the command out, so arms can still borrow the global flags in `cli`.
@@ -611,7 +720,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             })
         }
         Some(Cmd::Batch { brief, rows, jobs, describe }) => match rows {
-            Some(rows) if !describe => scriptvox::batch::run(scriptvox::batch::Args { brief, rows, jobs, local_only: cli.local_only }),
+            Some(rows) if !describe => scriptvox::batch::run(scriptvox::batch::Args { brief, rows, jobs, plan: cli.plan, local_only: cli.local_only }),
             _ => scriptvox::batch::describe(&brief),
         },
         Some(Cmd::Mcp { read_root, write_root }) => match scriptvox::mcp::serve(&read_root, &write_root) {
@@ -679,7 +788,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             track,
             captions,
             lang,
-            plan,
+            plan: plan || cli.plan,
             vision: by == "vision",
             signals: by == "signals",
             parts,
@@ -805,7 +914,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                     return Envelope::fail("dub", Exit::NeedsInput, "no free lip sync row with a key on this install, or --local-only is on", Some("Drop --lipsync. `scriptvox providers` lists what this install has.".into()));
                 }
                 let (json_, use_system, max_spend, key, no_embed, local_only) = (cli.json, cli.use_system, cli.max_spend, cli.idempotency_key.clone(), cli.no_embed, cli.local_only);
-                let brief = |lines: &std::path::Path| dub::brief(&dub::Brief { input: &input, lines, lang: Some(&to), tts: tts.as_deref(), voice: voice.as_deref(), voices: voices.as_deref(), captions_second: captions_second.as_deref(), caption_style: &caption_style, base_sound: base_sound.as_deref(), voice_sample: voice_sample.as_deref(), local_only, use_system });
+                let brief = |lines: &std::path::Path| dub::build_brief(&dub::Brief { input: &input, lines, lang: Some(&to), tts: tts.as_deref(), voice: voice.as_deref(), voices: voices.as_deref(), captions_second: captions_second.as_deref(), caption_style: &caption_style, base_sound: base_sound.as_deref(), voice_sample: voice_sample.as_deref(), local_only, use_system }, cli.plan);
                 let make = |brief: std::path::PathBuf, plan: bool, approve: Option<String>| run(Cli { json: json_, use_system, approve, max_spend, idempotency_key: key.clone(), no_embed, plan, local_only, brief_base: None, version: false,
                     command: Some(Cmd::Make { topic: None, from_topic: None, script: None, brief: Some(brief), lang: None, tts: None, voice: None, out: out.clone(), duration: None, aspect: None, media: None, stock: None, music: None, music_from: None, music_to: None, hook: None, draft: false, until: None, storyboard: false, detach: false, strict: false, run_id: None }) }, agent);
                 return scriptvox::dub_to::run(&scriptvox::dub_to::Args { input: &input, to: &to, from: from.as_deref(), terms: terms.as_ref(), text_row: text_row.as_deref(), speakers, lipsync, plan_only: cli.plan, max_spend, local_only, use_system }, &brief, &make);
@@ -823,7 +932,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 return Envelope::fail("dub", Exit::NeedsInput, "no free lip sync row with a key on this install, or --local-only is on", Some("Drop --lipsync. `scriptvox providers` lists what this install has.".into()));
             }
             let (plan_only, use_system) = (cli.plan, cli.use_system);
-            let brief = dub::brief(&dub::Brief { input: &input, lines: &lines, lang: lang.as_deref(), tts: tts.as_deref(), voice: voice.as_deref(), voices: voices.as_deref(), captions_second: captions_second.as_deref(), caption_style: &caption_style, base_sound: base_sound.as_deref(), voice_sample: voice_sample.as_deref(), local_only: cli.local_only, use_system });
+            let brief = dub::build_brief(&dub::Brief { input: &input, lines: &lines, lang: lang.as_deref(), tts: tts.as_deref(), voice: voice.as_deref(), voices: voices.as_deref(), captions_second: captions_second.as_deref(), caption_style: &caption_style, base_sound: base_sound.as_deref(), voice_sample: voice_sample.as_deref(), local_only: cli.local_only, use_system }, cli.plan);
             let brief = match brief {
                 Ok(b) => b,
                 Err(e) => return *e,
@@ -927,8 +1036,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 });
             }
             if script.is_none() && brief.is_none() {
-                // v0.1: the calling agent writes the script (PLAN-R1 D3). A topic alone asks for it.
-                let mut env = Envelope::fail("make", Exit::NeedsInput, "a script is needed: scriptvox does not write scripts in v0.1", None);
+                let mut env = Envelope::fail("make", Exit::NeedsInput, "A script or brief is needed.", Some("Give --script script.txt or use scriptvox write to make a brief.".into()));
                 let about = topic.unwrap_or_default();
                 env.needs_input = vec![json!({
                     "field": "script", "kind": "script",
@@ -947,7 +1055,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 // A brief with `duration` alone: a video with no words (docs/specs/no-words.md).
                 Ok(None) if b.duration.is_some() => String::new(),
                 Ok(None) => return Envelope::fail("make", Exit::Usage, "no script", Some("Pass --script f or --brief f.".into())),
-                Err(e) => return Envelope::fail("make", Exit::Usage, e, None),
+                Err(e) => return Envelope::fail("make", Exit::Usage, e, Some("Check the script path and save the file as UTF-8 text.".into())),
             };
             // Gate `claims` (docs/specs/research.md): only for a brief with `sources`. With --strict no work starts.
             let mut said = serde_json::to_value(&b).unwrap_or_default();
@@ -1159,21 +1267,10 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
         Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "speakers" => setup_speakers(dry_run),
         Some(Cmd::Setup { what: Some(w), dry_run, lang, .. }) if w == "voice-mms" => setup_voice_mms(dry_run, lang.as_deref()),
         Some(Cmd::Setup { what: Some(w), dry_run, .. }) if w == "fetch" => scriptvox::fetch::setup(dry_run, agent || cli.json || !std::io::stdout().is_terminal()),
-        Some(Cmd::Setup { what: Some(w), .. }) => Envelope::fail("setup", Exit::Usage, format!("unknown setup target {w}"), Some("Use `scriptvox setup`, `scriptvox setup voice-local`, `scriptvox setup voice-rust`, `scriptvox setup voice-mms --lang <code>`, `scriptvox setup speech-local`, `scriptvox setup speakers`, `scriptvox setup image-local`, `scriptvox setup fonts`, `scriptvox setup faces`, `scriptvox setup face-restore`, `scriptvox setup presenter`, `scriptvox setup depth`, `scriptvox setup upscale-image`, `scriptvox setup browser` or `scriptvox setup fetch`.".into())),
+        Some(Cmd::Setup { what: Some(w), .. }) => Envelope::fail("setup", Exit::Usage, format!("unknown setup target {w}"), Some("Run `scriptvox setup --help` for the full list of parts and options.".into())),
         Some(Cmd::Setup { dry_run, .. }) => setup(dry_run, cli.use_system),
-        Some(Cmd::Doctor { fix, redact, offline }) => doctor(fix, redact, offline, cli.use_system),
-        Some(Cmd::Uninstall { purge }) => {
-            let data = scriptvox::provision::data_dir();
-            if purge {
-                match std::fs::remove_dir_all(&data) {
-                    Ok(()) => Envelope::ok("uninstall").with("removed", json!(data)),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Envelope::ok("uninstall").with("removed", json!(null)),
-                    Err(e) => Envelope::fail("uninstall", Exit::Error, format!("cannot remove {}: {e}", data.display()), None),
-                }
-            } else {
-                Envelope::ok("uninstall").with("would_remove", json!(data)).with("next", json!(["scriptvox uninstall --purge"]))
-            }
-        }
+        Some(Cmd::Doctor { fix, redact, offline }) => doctor(fix, redact, offline || cli.local_only, cli.use_system),
+        Some(Cmd::Uninstall { purge }) => uninstall(purge),
         Some(Cmd::Packs { action: scriptvox::cli::PacksCmd::Add { folder } }) => scriptvox::packs::add(&folder),
         Some(Cmd::Packs { action: scriptvox::cli::PacksCmd::List }) => scriptvox::packs::list(),
         Some(Cmd::Persona { action }) => {
@@ -1209,6 +1306,10 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             }
             env
         }
+        Some(Cmd::Keys { action: KeysCmd::Remove {provider} }) => match scriptvox::keys::remove(&provider){
+            Ok(removed)=>Envelope::ok("keys").with("removed",json!(removed)).with("provider",json!(provider)).with("source",json!(scriptvox::keys::resolve(&provider).map(|(_,source)|source))),
+            Err(e)=>Envelope::fail("keys",Exit::Error,e.to_string(),Some("Check the format and permissions of keys.toml.".into()))
+        },
         Some(Cmd::Keys { action: KeysCmd::Set { provider, stdin } }) => keys_set(&provider, stdin, agent),
         Some(Cmd::Providers { action: Some(scriptvox::cli::ProvidersCmd::Test { row, wait_s }), .. }) => {
             scriptvox::generate::provider_test(&row, wait_s, cli.approve.clone(), cli.max_spend, cli.plan, cli.use_system)
@@ -1440,7 +1541,9 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                     j
                 })
                 .collect();
-            Envelope::ok("voices").with("voices", json!(list))
+            let mut env=Envelope::ok("voices").with("voices", json!(list));
+            if list.is_empty(){env.next.push("No matching voices. Run scriptvox voices to see all languages.".into());}
+            env
         }
         None => Envelope::fail(
             "",
@@ -1453,6 +1556,18 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
 
 fn demo(out: Option<std::path::PathBuf>, golden: bool, use_system: bool) -> Envelope {
     use scriptvox::demo::{render, Spec};
+    if let Some(parent) = out
+        .as_deref()
+        .and_then(std::path::Path::parent)
+        .filter(|p| !p.as_os_str().is_empty() && !p.is_dir())
+    {
+        return Envelope::fail(
+            "demo",
+            Exit::Usage,
+            format!("No output folder {}", parent.display()),
+            Some("Create the folder or give --out a file in an existing folder.".into()),
+        );
+    }
     let ff = match scriptvox::engine_ffmpeg::Ffmpeg::locate(use_system, true) {
         Ok(ff) => ff,
         Err(e) => return scriptvox::engine_ffmpeg::locate_failure("demo", e),
@@ -1463,7 +1578,14 @@ fn demo(out: Option<std::path::PathBuf>, golden: bool, use_system: bool) -> Enve
     let t0 = std::time::Instant::now();
     let rb = match render(&ff, &spec, &out) {
         Ok(rb) => rb,
-        Err(e) => return Envelope::fail("demo", Exit::Error, e, None),
+        Err(e) => {
+            return Envelope::fail(
+                "demo",
+                Exit::Error,
+                e,
+                Some("Check the output folder permissions and available disk space.".into()),
+            )
+        }
     };
     let mut env = Envelope::ok("demo");
     // Readback gate: the file must hold exactly the planned frames at the planned fps.
@@ -1564,7 +1686,7 @@ fn media_add(dir: &std::path::Path) -> Envelope {
                 Some("Copy or link the media into the project, or run scriptvox from a folder that contains it.".into()),
             )
         }
-        Err(MediaError::Missing(p)) => return Envelope::fail("media", Exit::Error, format!("{} does not exist", p.display()), None),
+        Err(MediaError::Missing(p)) => return Envelope::fail("media", Exit::Usage, format!("{} does not exist", p.display()), Some("Give an existing media folder inside the project.".into())),
         Err(MediaError::Empty(p)) => {
             return Envelope::fail("media", Exit::Error, format!("no clips or stills in {}", p.display()), Some("Add .mp4, .mov, .jpg or .png files.".into()))
         }
@@ -1874,7 +1996,10 @@ fn doctor(fix: bool, redact: bool, offline: bool, use_system: bool) -> Envelope 
     {
         for p in scriptvox::provision::pending(use_system, true) {
             if let Err(e) = scriptvox::provision::install(&p, &|m| eprintln!("scriptvox: {m}")) {
-                eprintln!("scriptvox: fix failed: {e}");
+                let mut failure =
+                    doctor::setup_failure(if redact { doctor::redact_paths(&e) } else { e });
+                failure.command = "doctor".into();
+                return failure;
             }
         }
         (checks, extra) = doctor::run(use_system, !offline);
@@ -1934,9 +2059,7 @@ fn keys_set(provider: &str, stdin: bool, agent: bool) -> Envelope {
     }
     let value = if stdin {
         let mut s = String::new();
-        std::io::stdin()
-            .read_line(&mut s)
-            .map(|_| s.trim().to_string())
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).map(|_| s.trim().to_string())
     } else if std::io::stdin().is_terminal() && !agent {
         scriptvox::keys::prompt(provider)
     } else {
@@ -1954,18 +2077,25 @@ fn keys_set(provider: &str, stdin: bool, agent: bool) -> Envelope {
         return env;
     };
     match value {
-        Ok(v) if !v.is_empty() => match scriptvox::keys::set(provider, &v) {
-            Ok(path) => {
-                Envelope::ok("keys").with("stored", json!({"provider": provider, "file": path}))
+        Ok(v) if !v.is_empty() && !v.contains(char::is_whitespace) => {
+            match scriptvox::keys::set(provider, &v) {
+                Ok(path) => {
+                    Envelope::ok("keys").with("stored", json!({"provider": provider, "file": path}))
+                }
+                Err(e) => Envelope::fail(
+                    "keys",
+                    Exit::Error,
+                    format!("cannot write keys.toml: {e}"),
+                    None,
+                ),
             }
-            Err(e) => Envelope::fail(
-                "keys",
-                Exit::Error,
-                format!("cannot write keys.toml: {e}"),
-                None,
-            ),
-        },
-        _ => Envelope::fail("keys", Exit::Usage, "no key value was given", None),
+        }
+        _ => Envelope::fail(
+            "keys",
+            Exit::Usage,
+            "Expected one key without spaces.",
+            Some("Pipe a single line to keys set with --stdin.".into()),
+        ),
     }
 }
 
@@ -2158,8 +2288,8 @@ fn check(
                     return Envelope::fail(
                         "check",
                         Exit::Usage,
-                        format!("{}: {e}", p.display()),
-                        None,
+                        format!("Cannot read --script file: {e}"),
+                        Some("Save the script as text and give --script <file>.".into()),
                     )
                 }
             },
@@ -2455,6 +2585,18 @@ fn snapshot(
         }
         times
     };
+    if !cards && !times.is_empty() {
+        if let Ok(end) = ff.video_duration(&video) {
+            if let Some(t) = times.iter().find(|&&t| t < 0.0 || t >= end) {
+                return Envelope::fail(
+                    "snapshot",
+                    Exit::Usage,
+                    format!("--at {t} is outside the video ({end:.3} s)"),
+                    Some("Choose a time from zero to just before the end.".into()),
+                );
+            }
+        }
+    }
     let sheet = if times.is_empty() && sheet.is_none() {
         Some(9)
     } else {
@@ -2756,18 +2898,7 @@ fn timeline(
                 .as_f64()
                 .or(req["pace"]["duration"].as_f64());
         }
-        let path = scriptvox::timeline_edit::brief_path(here);
-        if let Err(err) =
-            std::fs::write(&path, serde_json::to_string_pretty(&b).unwrap_or_default())
-        {
-            return Envelope::fail(
-                "timeline",
-                Exit::Error,
-                format!("{}: {err}", path.display()),
-                None,
-            );
-        }
-        Some(path)
+        Some(std::path::PathBuf::from(b.to_string()))
     };
     let mut env = resume(
         run, brief, None, fit_to, false, wait, None, take, use_system, approve, max_spend,
@@ -2831,23 +2962,39 @@ fn captions(
     .and_then(|t| serde_json::from_str(&t).ok())
     .unwrap_or_default();
     let out = std::path::Path::new("scriptvox-out");
-    let srt = out.join(format!("{run}-captions.srt"));
-    let cue_file = out.join(format!("{run}-captions.json"));
+    let body = ce::to_file(&edited, &spoken).to_string();
+    let hash = blake3::hash(body.as_bytes()).to_hex();
+    let srt = out.join(format!("{run}-captions-{hash}.srt"));
+    let cue_file = out.join(format!("{run}-captions-{hash}.json"));
     let mut brief = scriptvox::review::brief_of(&req);
-    brief["captions_file"] = json!(cue_file);
-    let brief_file = std::path::PathBuf::from("scriptvox-captions.json");
-    let written = std::fs::create_dir_all(out)
-        .and_then(|_| std::fs::write(&srt, ce::to_srt(&edited)))
-        .and_then(|_| std::fs::write(&cue_file, ce::to_file(&edited, &spoken).to_string()))
-        .and_then(|_| {
-            std::fs::write(
-                &brief_file,
-                serde_json::to_string_pretty(&brief).unwrap_or_default(),
-            )
-        });
-    if let Err(err) = written {
-        return Envelope::fail("captions", Exit::Error, err.to_string(), None);
+    if !plan_only {
+        let save = |path: &std::path::Path, text: &str| -> std::io::Result<()> {
+            use std::io::Write;
+            match std::fs::File::create_new(path) {
+                Ok(mut f) => f.write_all(text.as_bytes()),
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::AlreadyExists
+                        && std::fs::read_to_string(path).is_ok_and(|old| old == text) =>
+                {
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            }
+        };
+        if let Err(err) = std::fs::create_dir_all(out)
+            .and_then(|_| save(&cue_file, &body))
+            .and_then(|_| save(&srt, &ce::to_srt(&edited)))
+        {
+            return Envelope::fail(
+                "captions",
+                Exit::Error,
+                err.to_string(),
+                Some("Check write access to scriptvox-out.".into()),
+            );
+        }
     }
+    brief["captions_file"] = json!(cue_file);
+    let brief_file = std::path::PathBuf::from(brief.to_string());
     let mut env = resume(
         run,
         Some(brief_file),
@@ -2863,10 +3010,12 @@ fn captions(
         plan_only,
     );
     env.command = "captions".into();
-    env.extra.insert(
-        "captions_srt".into(),
-        json!(std::path::absolute(&srt).unwrap_or(srt)),
-    );
+    if !plan_only {
+        env.extra.insert(
+            "captions_srt".into(),
+            json!(std::path::absolute(&srt).unwrap_or(srt)),
+        );
+    }
     env.extra.insert("cues".into(), ce::show(&edited));
     env
 }
@@ -2909,6 +3058,7 @@ fn resume(
         brief.is_some() || patch.is_some() || duration.is_some() || final_video || !take.is_empty(),
     ) {
         return match resolve_video(parent) {
+            Some(_) if plan_only => Envelope::ok("resume").with("parent_run", json!(parent)),
             Some(video) => cut_scene(parent, &video, c, use_system),
             None => no_video("resume", parent),
         };
@@ -3809,6 +3959,108 @@ fn keep_from_timeline(
     scriptvox::timeline::keep_value(&parts)
         .map(Some)
         .map_err(fail)
+}
+
+fn uninstall(purge: bool) -> Envelope {
+    // A trailing slash would make symlink_metadata inspect the target on Unix.
+    let root: std::path::PathBuf = scriptvox::provision::data_dir().components().collect();
+    let mut owned = Vec::new();
+    let mut kept = Vec::new();
+    let mut identified = false;
+    let mut change = || -> std::io::Result<()> {
+        use std::fs;
+        match root.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+            Ok(m) if m.is_symlink() => {
+                kept.push(root.clone());
+                return Ok(());
+            }
+            _ => (),
+        }
+        for entry in fs::read_dir(&root)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let known = match entry.file_name().to_str().unwrap_or_default() {
+                "tools" | "worker" | "downloads" | "plugins" | "plugins-ext" | "uv-cache"
+                | "python" | "cache" | "state" | "packs" | "personas" | "music" | "mms"
+                | "serve-briefs" => kind.is_dir() || kind.is_symlink(),
+                "server.db" | "server.db-wal" | "server.db-shm" | "server.db-journal"
+                | "image-local.lock" | "models-found.json" | "clip-checks.json"
+                | "rows-proven.json" | "rank.json" | "fetch-sign-in.txt" => !kind.is_dir(),
+                _ => false,
+            };
+            if known {
+                if !kind.is_symlink() {
+                    identified |= match entry.file_name().to_str().unwrap_or_default() {
+                        "tools" => entry
+                            .path()
+                            .join("ffmpeg")
+                            .symlink_metadata()
+                            .is_ok_and(|m| m.is_dir()),
+                        "uv-cache" | "plugins-ext" | "serve-briefs" | "server.db"
+                        | "models-found.json" | "image-local.lock" | "clip-checks.json"
+                        | "rows-proven.json" | "fetch-sign-in.txt" => true,
+                        _ => false,
+                    };
+                }
+                owned.push(entry.path())
+            } else {
+                kept.push(entry.path())
+            }
+        }
+        owned.sort();
+        kept.sort();
+        if purge && identified && kept.is_empty() {
+            for path in &owned {
+                if path.symlink_metadata()?.is_dir() {
+                    fs::remove_dir_all(path)?
+                } else {
+                    fs::remove_file(path)?
+                }
+            }
+            fs::remove_dir(&root)?
+        }
+        Ok(())
+    };
+    if let Err(e) = change() {
+        return Envelope::fail(
+            "uninstall",
+            Exit::Error,
+            format!("Cannot clean {}: {e}", root.display()),
+            Some("Check folder permissions and run uninstall again without --purge.".into()),
+        );
+    }
+    let safe = identified && kept.is_empty();
+    let mut env = if safe || !purge {
+        Envelope::ok("uninstall")
+    } else {
+        Envelope::fail("uninstall",Exit::Usage,"Nothing deleted. The folder is shared or has no clear ScriptVox install.", Some("Check SCRIPTVOX_DATA. Move other files out of the install folder and run scriptvox uninstall again.".into()))
+    }
+        .with("can_purge",json!(safe))
+        .with("scriptvox_entries",json!(owned))
+        .with("note",json!("Packs and personas are items you added. Back them up before purge."))
+        .with("data", json!(root))
+        .with("kept", json!(kept))
+        .with("config", json!(scriptvox::keys::config_dir()))
+        .with(
+            "retained",
+            json!([
+                "keys.toml (use scriptvox keys remove <provider>)",
+                "serve-tokens.toml (use scriptvox serve token list and revoke)",
+                "generators.toml and other config files",
+                "installed agent skills including ~/.claude/skills",
+                "MCP client entries and backups",
+                "project folders"
+            ]),
+        )
+        .with(if purge { "removed" } else { "would_remove" }, if safe {json!(owned)} else {json!([])});
+    if !safe {
+        env.next.push("Nothing can be removed. Check SCRIPTVOX_DATA and move other files out before trying again. A ScriptVox install must be present.".into());
+    } else if !purge {
+        env.next.push("scriptvox uninstall --purge".into());
+    }
+    env
 }
 
 #[cfg(test)]

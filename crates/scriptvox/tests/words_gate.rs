@@ -103,4 +103,31 @@ printf '{"language":"en","text":"The city of Kalakshi is one of the most beautif
     );
     assert_eq!(f["status"], "fail", "{v}");
     assert_eq!(code, 3, "{v}");
+
+    // The retake preview reads the speech row but never renders the cut.
+    std::fs::write(&uv, r#"#!/bin/sh
+while [ "$1" != "scriptvox_whisper" ]; do shift; done
+printf '{"language":"en","text":"Fix the pipes. Fix the pipes.","segments":[{"start":0,"end":3}],"words":[{"text":"Fix","start":0,"end":0.2},{"text":"the","start":0.2,"end":0.4},{"text":"pipes.","start":0.4,"end":1.0},{"text":"Fix","start":1.5,"end":1.7},{"text":"the","start":1.7,"end":1.9},{"text":"pipes.","start":1.9,"end":2.6}]}' > "$3"
+"#).unwrap();
+    let o = common::bin()
+        .current_dir(d.path())
+        .env("SCRIPTVOX_DATA", d.path().join("data"))
+        .env("SCRIPTVOX_CONFIG", d.path().join("cfg"))
+        .env("SCRIPTVOX_FFMPEG", &ff)
+        .env("SCRIPTVOX_UV", &uv)
+        .args([
+            "edit",
+            "v.mp4",
+            "--cut-retakes",
+            "--plan",
+            "--local-only",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert!(o.status.success(), "{v}");
+    assert_eq!(v["retakes"].as_array().unwrap().len(), 1, "{v}");
+    assert!(v["parts"][0][0].as_f64().unwrap() >= 1.0, "{v}");
+    assert!(!d.path().join("scriptvox-out").exists());
 }

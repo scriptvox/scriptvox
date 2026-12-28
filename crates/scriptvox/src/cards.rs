@@ -831,6 +831,18 @@ pub fn events(
     wrap: &dyn Fn(&str, u32, f32) -> Vec<String>,
     said: &[crate::captions::Word],
 ) -> Vec<String> {
+    events_below(card, start, end, f, wrap, said, 0.0)
+}
+
+pub(crate) fn events_below(
+    card: &Card,
+    start: f64,
+    end: f64,
+    f: &Frame,
+    wrap: &dyn Fn(&str, u32, f32) -> Vec<String>,
+    said: &[crate::captions::Word],
+    clear: f32,
+) -> Vec<String> {
     // A wide frame has much more room than a tall one: text cards 1.5 times bigger, panels and charts 1.2 times.
     // Rows end above a two-line caption.
     let wide = f.w > f.h;
@@ -1856,7 +1868,7 @@ pub fn events(
         Kind::List => {
             let items = card.items.as_deref().unwrap_or(&[]);
             let n = items.len().max(1);
-            let top = rows_top;
+            let top = rows_top.max(clear);
             let step_y = (size as f32 * 1.5).min((rows_bottom - top) / n as f32);
             // Many items on a wide frame: the text shrinks with its row, so two rows never touch.
             let size = size.min((step_y / 1.25) as u32);
@@ -2609,10 +2621,12 @@ pub fn landed_in(card: &Card, events: &[String], start: f64, end: f64) -> f64 {
     else {
         return t;
     };
-    let (lo, hi) = (lo + 0.5, hi - 0.25);
-    if lo > hi {
-        return (lo + hi) / 2.0;
+    // A short final animation step may end before a normal fade would finish.
+    let hi = hi.min(end);
+    if hi - lo < 0.75 {
+        return ((lo + hi) / 2.0).min(hi - 0.1).max(start);
     }
+    let (lo, hi) = (lo + 0.5, hi - 0.25);
     t.clamp(lo, hi)
 }
 
@@ -3367,6 +3381,14 @@ mod tests {
 
     #[test]
     fn list_items_said_before_the_card_come_with_it() {
+        let list = card(Kind::List, None, Some(vec!["Plan", "People"]));
+        let frame = Frame {
+            w: 1280,
+            h: 720,
+            size: 60,
+        };
+        let events = events_below(&list, 0.0, 4.0, &frame, &no_wrap, &[], 180.0);
+        assert!(events[0].contains(",180)"), "{events:?}");
         let said = [
             word("Use", 1.0),
             word("solar", 1.2),
@@ -3883,6 +3905,7 @@ mod tests {
     fn landed_waits_for_every_part_and_leaves_before_the_first_goes() {
         let c = card(Kind::Title, Some("Trees"), None);
         let ev = |a: f64, b: f64| line(a, b, "", "x");
+        assert!(landed_in(&c, &[ev(17.36, 17.40)], 15.0, 17.4) < 17.36);
         // A title from 1.6 s to 4.1 s in a window to 9 s: 75 percent (7.15 s) is after it has gone.
         assert!((landed_in(&c, &[ev(1.6, 4.1)], 1.6, 9.0) - 3.85).abs() < 1e-9);
         // A list whose last item comes at 15.6 s: not before 16.1 s.

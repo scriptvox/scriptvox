@@ -260,8 +260,7 @@ pub enum Cmd {
     /// Starter briefs per kind of video: `recipes` lists them, `recipes show <name>` gives one whole brief and how to change it. `--motion`: every camera move, transition and look.
     ///
     /// The kinds: explainer (60 s and 30 s, English and Arabic), product demo, ad, news brief, tutorial, data story,
-    /// top 5, quote short and a dialogue of two voices. Every recipe is free to run: the local voice or no voice, no
-    /// picture, no key, no network. Not the recipe inside an MP4: that is `explain`.
+    /// top 5, quote short and a dialogue of two voices. The talking-head recipe needs a face picture and about 2.2 GB of downloads. Not the recipe inside an MP4: that is `explain`.
     ///
     /// `recipes --motion`: every motion recipe of a shot, one line each, with the brief field that takes it: camera
     /// moves, transitions, card kinds, HTML templates, looks and motion presets.
@@ -355,7 +354,7 @@ pub enum Cmd {
         #[arg(long)]
         agents: bool,
     },
-    /// Print a JSON Schema: brief, result or event; or `openapi`, the OpenAPI 3.1 document of the planned HTTP server.
+    /// Print a JSON Schema: brief, result or event; or `openapi`, the OpenAPI 3.1 document of the HTTP server (`scriptvox serve`).
     Schema { name: String },
     /// Run the quality gates on a run or an MP4 (black, slideshow, silence, loudness, A/V drift).
     Check {
@@ -365,7 +364,7 @@ pub enum Cmd {
         /// speech-local`, also with `--local-only`) or your own GPU service with its `selfhost` key.
         #[arg(long)]
         hear: bool,
-        /// The script to compare with `--hear` (default: the run's own script).
+        /// The script text file to compare with `--hear` (default: the run's own script).
         #[arg(long)]
         script: Option<PathBuf>,
         /// Language of the speech for `--hear` (default: the run's language, else detected).
@@ -492,7 +491,8 @@ pub enum Cmd {
     },
     /// Download the pinned tools (FFmpeg, uv) now, or an opt-in part (local voices of more languages, depth, upscale, browser); `--dry-run` shows the size first.
     Setup {
-        /// One of voice-rust, voice-local, voice-mms, speech-local, speech-large, image-local, upscale-image, depth, browser, fonts, faces, fetch, mcp.
+        /// One of voice-rust, voice-local, voice-mms, speech-local, speech-large, image-local, upscale-image, depth, browser, fonts, faces, face-restore, presenter, speakers, fetch, mcp.
+        /// `speakers`: identify different speakers in a recording.
         /// `voice-local`: the opt-in local English voice (Kokoro; includes GPL-3.0 parts). `voice-rust`: the same voices in pure Rust on the CPU, no GPL part (about 332 MB), used with `--tts kokoro-rust`. `speech-local`: opt-in local
         /// speech to text, free on the CPU (faster-whisper, about 490 MB to download, about 880 MB on disk), for captions, fillers and listening checks; with `--arabic` also an Arabic model with fewer word errors in Arabic. `speech-large`: the larger model (large-v3-turbo, about 1.6 GB, better Arabic), used when 3 GB of memory is free. `image-local`:
         /// opt-in local pictures, free on your own hardware (FLUX.2 klein 4B through sd.cpp, about 5 GB).
@@ -663,7 +663,7 @@ pub enum Cmd {
         /// The brief with placeholders such as {{name}}.
         #[arg(long)]
         brief: PathBuf,
-        /// A JSON list of objects, one per video, for example [{"name": "Al Ain"}], or a CSV file whose first line names
+        /// A JSON array of objects as text or a file, or a CSV file whose first line names
         /// the columns. A row whose video exists from the same filled brief is skipped.
         #[arg(long, required_unless_present = "describe")]
         rows: Option<PathBuf>,
@@ -959,8 +959,8 @@ pub enum Cmd {
         /// with dB before and after.
         #[arg(long, value_name = "LEVEL")]
         clean_voice: Option<String>,
-        /// Cut a sentence said again close by: the last whole take stays. `--plan` lists each removal and renders
-        /// nothing. A warning names the words where two takes differ. Not with --keep, --keep-words, --from/--to,
+        /// Cut a sentence said again close by: the last whole take stays. `--plan` listens and lists removals without rendering.
+        /// A warning names the words where two takes differ. Not with --keep, --keep-words, --from/--to,
         /// --cut-silence or --cut-fillers.
         #[arg(long)]
         cut_retakes: bool,
@@ -1416,7 +1416,7 @@ pub enum Cmd {
         /// Keep the sound only (copied, not encoded).
         #[arg(long)]
         audio: bool,
-        /// Start of a cut: seconds (90.5) or a clock (1:30). The cut is a copy, so it starts at the picture key frame at or before this time.
+        /// Start of a cut: seconds (90.5) or a clock (1:30). Video starts at the preceding key frame. With `--audio`, the cut follows audio packet times.
         #[arg(long, value_name = "T")]
         from: Option<String>,
         /// End of a cut: seconds or a clock.
@@ -1988,6 +1988,8 @@ pub enum KeysCmd {
         #[arg(long)]
         stdin: bool,
     },
+    /// Remove one saved key from keys.toml. Environment variables stay set.
+    Remove { provider: String },
     /// Show each provider and where its key comes from.
     List,
 }
@@ -2029,8 +2031,9 @@ pub fn tree() -> clap::Command {
 }
 
 pub fn command() -> clap::Command {
-    const SPENDS: [&str; 9] = [
+    const SPENDS: [&str; 10] = [
         "make", "generate", "remake", "resume", "batch", "dub", "export", "research", "write",
+        "edit",
     ];
     const HIDE: [&str; 6] = [
         "approve",
@@ -2079,3 +2082,73 @@ pub fn command() -> clap::Command {
 /// The commands that run a model on this machine: `--plan` runs nothing and gives the time and the setup (`local_plan`
 /// in main.rs). They take no other money flag.
 pub const LOCAL_PLAN: [&str; 5] = ["upscale", "edit-image", "depth", "presenter", "face"];
+
+// Pair rules for the operations with their own renderer. Only explicit edit
+// options count. Input, output and global controls belong to every renderer.
+const SMALL: &[&str] = &[
+    "remove-bars",
+    "hold",
+    "loop",
+    "loop-to",
+    "deinterlace",
+    "tilt",
+];
+pub fn edit_options(m: &clap::ArgMatches) -> Result<Vec<String>, clap::Error> {
+    let Some(edit) = m.subcommand_matches("edit") else {
+        return Ok(Vec::new());
+    };
+    let tree = tree();
+    let options: Vec<_> = tree
+        .find_subcommand("edit")
+        .unwrap()
+        .get_arguments()
+        .filter(|a| {
+            edit.value_source(a.get_id().as_str()) == Some(clap::parser::ValueSource::CommandLine)
+        })
+        .filter_map(|a| a.get_long())
+        .filter(|s| *s != "out")
+        .collect();
+    edit_pairs(&options)?;
+    Ok(options.into_iter().map(str::to_owned).collect())
+}
+
+fn edit_pairs(options: &[&str]) -> Result<(), clap::Error> {
+    for &first in options {
+        for &second in options {
+            if first != second
+                && (first == "stabilize"
+                    || SMALL.contains(&first)
+                        && (!SMALL.contains(&second)
+                            || matches!((first, second), ("loop", "loop-to"))))
+            {
+                return Err(clap::Error::raw(clap::error::ErrorKind::ArgumentConflict,format!("--{first} and --{second} need two calls. Run one edit on the result of the other.")));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn small_edit_pair_table() {
+    let tree = tree();
+    let flags: Vec<_> = tree
+        .find_subcommand("edit")
+        .unwrap()
+        .get_arguments()
+        .filter_map(|a| a.get_long())
+        .filter(|s| *s != "out")
+        .collect();
+    let group = |s: &str| match s {
+        "stabilize" => 0,
+        "hold" | "remove-bars" | "tilt" | "deinterlace" | "loop" | "loop-to" => 1,
+        _ => 2,
+    };
+    for (i, &a) in flags.iter().enumerate() {
+        for &b in &flags[i + 1..] {
+            let allowed = group(a) == group(b)
+                && group(a) != 0
+                && !([a, b].contains(&"loop") && [a, b].contains(&"loop-to"));
+            assert_eq!(edit_pairs(&[a, b]).is_ok(), allowed, "{a} {b}");
+        }
+    }
+}

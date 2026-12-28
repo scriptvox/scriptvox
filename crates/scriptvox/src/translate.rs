@@ -80,9 +80,16 @@ enum Doc {
     Sheet(Value),
 }
 
+pub(crate) fn read_lines(p: &Path) -> std::io::Result<String> {
+    match p.to_str().filter(|s| s.starts_with('{')) {
+        Some(s) => Ok(s.into()),
+        None => std::fs::read_to_string(p),
+    }
+}
+
 impl Doc {
     fn read(p: &Path) -> Result<Doc, String> {
-        let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let text = read_lines(p).map_err(|e| format!("{}: {e}", p.display()))?;
         if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("srt")) {
             return parse_srt(&text).map(Doc::Srt);
         }
@@ -270,7 +277,7 @@ fn go(a: Args) -> Result<Envelope, Box<Envelope>> {
     let mut budget = text_rows::plan(
         "translate",
         row,
-        json!({"file": crate::store::hash_file(&a.file).unwrap_or_default(), "to": a.to, "from": a.from, "keep": keep, "reflect": a.reflect}),
+        json!({"file": a.file.to_str().filter(|s|s.starts_with('{')).map_or_else(||crate::store::hash_file(&a.file).unwrap_or_default(),|s|blake3::hash(s.as_bytes()).to_hex().to_string()), "to": a.to, "from": a.from, "keep": keep, "reflect": a.reflect}),
         calls,
         in_chars + SYSTEM.len(),
         MAX_TOKENS,

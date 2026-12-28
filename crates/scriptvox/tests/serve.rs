@@ -904,3 +904,34 @@ fn serve_chat_drives_the_http_tools_and_never_approves() {
     assert_eq!(calls(), n, "nothing sent to the text row");
     assert_eq!(post(&sv, "/v1/tools/status", "{}", &wa).0, 403);
 }
+
+#[test]
+fn edit_plan_over_http_and_mcp_writes_nothing() {
+    let Some(ff) = common::ready() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    common::ffmpeg(
+        &ff,
+        p,
+        &["-f", "lavfi", "-i", "color=s=160x90:d=1", "in.mp4"],
+    );
+    let body = serde_json::json!({"input":"in.mp4","look":"mono","plan":true});
+    let sv = start(p);
+    let auth = format!("Authorization: Bearer {}\r\n", sv.token);
+    let (status, answer) = post(&sv, "/v1/tools/edit", &body.to_string(), &auth);
+    assert_eq!(status, 200);
+    assert!(body_of(&answer)["plan"].is_object());
+    assert!(!p.join("scriptvox-out").exists());
+    let request = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scriptvox_edit","arguments":body}});
+    let o = common::bin()
+        .current_dir(p)
+        .arg("mcp")
+        .write_stdin(format!("{request}\n"))
+        .output()
+        .unwrap();
+    let reply: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let env: Value =
+        serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(env["plan"].is_object(), "{env}");
+    assert!(!p.join("scriptvox-out").exists());
+}

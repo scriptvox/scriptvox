@@ -126,7 +126,7 @@ fn pip_graph(circle: bool, (w, h): (u32, u32)) -> String {
     format!("[1:v]{shape}[pip];[0:v]setsar=1[main];[main][pip]overlay=W-w-{m}:H-h-{m}[v]")
 }
 
-pub fn step(a: &Args) -> Step {
+pub fn step(a: &Args, pad_to: Option<f64>) -> Step {
     let Some(kind) = a.layout.as_deref() else {
         if a.with.is_some() || a.speakers.is_some() || a.swap_speakers {
             return done(
@@ -288,6 +288,9 @@ pub fn step(a: &Args) -> Step {
             [&dim[0], &dim[1]],
         )
     };
+    if a.plan {
+        return Step::Done(Box::new(crate::edit::preview(a)));
+    }
     let stem = a
         .input
         .file_stem()
@@ -318,12 +321,19 @@ pub fn step(a: &Args) -> Step {
         args.extend(["-i".into(), b.display().to_string()]);
     }
     // Both sounds when both videos have one (two microphones), else the one there is.
+    let (g, sound0) = match pad_to {
+        Some(end) => (format!("{g};[0:a]apad=whole_dur={end}[padded]"), "[padded]"),
+        None => (g, "0:a:0"),
+    };
     let (g, sound) = match (s0, s1) {
         (true, true) => (
-            format!("{g};[0:a][1:a]amix=inputs=2:duration=shortest:normalize=0[a]"),
+            format!(
+                "{g};{}[1:a]amix=inputs=2:duration=shortest:normalize=0[a]",
+                if pad_to.is_some() { sound0 } else { "[0:a]" }
+            ),
             Some("[a]"),
         ),
-        (true, false) => (g, Some("0:a:0")),
+        (true, false) => (g, Some(sound0)),
         (false, true) => (g, Some("1:a:0")),
         (false, false) => (g, None),
     };

@@ -212,7 +212,7 @@ pub fn token_cmd(action: crate::cli::TokenCmd) -> Envelope {
         ),
         TokenCmd::Revoke { id } => match token_revoke(&id) {
             Ok(true) => Envelope::ok("serve").with("revoked", json!(id)),
-            Ok(false) => fail(format!("no token {id}")),
+            Ok(false) => Envelope::fail("serve",Exit::Usage,format!("no token {id}"),Some("Use an id from scriptvox serve token list.".into())),
             Err(e) => Envelope::fail("serve", Exit::Error, e, None),
         },
     }
@@ -465,6 +465,7 @@ pub(crate) fn known_run(cx: &Cx, id: &str) -> Option<Value> {
 /// Runs this binary in the project with these arguments and `--json`; its envelope and the HTTP status of its exit.
 fn call(cx: &Cx, args: &[String]) -> (u16, Value) {
     let mut child = std::process::Command::new(&cx.st.exe);
+    crate::plan::inherit_local_only(&mut child);
     // The project is this server's only folder: a saved persona outside it is off in the child.
     if crate::persona::outside(std::slice::from_ref(&cx.root)) {
         child.env(crate::persona::OFF_VAR, "1");
@@ -505,10 +506,58 @@ fn answer(cx: &Cx, args: Vec<String>) -> Resp {
     json_resp(status, &v)
 }
 
+fn validate_edit(body: &Value, captions: bool) -> Result<(), String> {
+    let fields = body.as_object().ok_or("Send an object of edits.")?;
+    let schema = crate::openapi::edit_schema(captions);
+    for (key, v) in fields {
+        let valid = match schema["properties"][key]["type"].as_str() {
+            Some("array") => v.is_array(),
+            Some("object") => v.is_object(),
+            _ => {
+                return Err(format!(
+                    "Unknown edit field: {key}. Check /v1/openapi.json."
+                ))
+            }
+        };
+        if !valid {
+            return Err(format!("Wrong type for {key}. Check /v1/openapi.json."));
+        }
+        if matches!(key.as_str(), "trim" | "time")
+            && v.as_object().is_some_and(|m| {
+                m.values()
+                    .any(|x| x.as_array().is_some_and(|a| a.len() > 2))
+            })
+        {
+            return Err(format!("{key} takes at most two times."));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn edit_contract_rejects_unknown_fields() {
+    let spec = crate::openapi::spec();
+    for (path, captions, valid) in [
+        ("timeline", false, json!({"order":[2,1]})),
+        ("captions", true, json!({"text":{"1":"hi"}})),
+    ] {
+        let s = &spec["paths"][format!("/v1/runs/{{id}}/{path}")]["post"]["requestBody"]["content"]
+            ["application/json"]["schema"];
+        assert_eq!(s["additionalProperties"], false);
+        assert!(validate_edit(&valid, captions).is_ok());
+        let mut invalid = valid;
+        invalid["plan"] = json!(true);
+        assert!(validate_edit(&invalid, captions).is_err());
+    }
+}
+
 /// `POST /v1/runs/{id}/timeline`: the edits of `scriptvox timeline` as JSON, by the run's scene numbers:
 /// `{"order": [3,1,2], "trim": {"2": [1.5, 6]}, "seconds": {"4": 3.5}, "text": {"1": "..."}, "remove": [3],
 /// "take": {"2": 2}}`. The page has no edit of its own: this runs `scriptvox timeline <id> ...` (agent-first rule).
 fn timeline(cx: &Cx, id: &str, body: &Value) -> Resp {
+    if let Err(msg) = validate_edit(body, false) {
+        return problem(400, &msg);
+    }
     if known_run(cx, id).is_none() {
         return problem(404, "no such run");
     }
@@ -652,6 +701,9 @@ fn planned(cx: &Cx, args: Vec<String>) -> Resp {
 /// `{"text": {"3": "..."}, "time": {"3": [1.2, 2.8]}, "split": {"3": 1.9}, "merge": [4], "remove": [5]}`. It runs
 /// `scriptvox captions <id> ...` with typed arguments, no shell (agent-first rule).
 fn captions(cx: &Cx, id: &str, body: &Value) -> Resp {
+    if let Err(msg) = validate_edit(body, true) {
+        return problem(400, &msg);
+    }
     if known_run(cx, id).is_none() {
         return problem(404, "no such run");
     }
@@ -1266,7 +1318,7 @@ pub fn run(port: u16, dirs: &[PathBuf]) -> Envelope {
                     "serve",
                     Exit::Usage,
                     format!("{} is not a folder", d.display()),
-                    None,
+                    Some("Give --projects an existing project folder.".into()),
                 )
             }
         };
@@ -1423,4 +1475,9 @@ mod tests {
         );
         assert_eq!(refused("read", "status", json!({})), None);
     }
+}
+
+#[test]
+fn loaded_page_has_no_start_warning() {
+    assert!(!include_str!("../serve/index.html").contains("Open this page from"));
 }

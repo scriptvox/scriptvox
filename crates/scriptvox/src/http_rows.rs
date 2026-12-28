@@ -325,7 +325,15 @@ fn agent() -> ureq::Agent {
 
 /// An agent with `timeout_s`. With `ca`, it trusts only the certificates in `<config>/ca/<ca>.pem`.
 pub fn agent_ca(timeout_s: u64, ca: Option<&str>) -> Result<ureq::Agent, String> {
-    Ok(config_ca(timeout_s, ca)?.into())
+    let config = config_ca(timeout_s, ca)?;
+    if crate::plan::local_only() {
+        return Ok(ureq::Agent::with_parts(
+            config,
+            ureq::unversioned::transport::DefaultConnector::new(),
+            PublicResolver,
+        ));
+    }
+    Ok(config.into())
 }
 
 /// `agent_ca` whose connections go only to public addresses: the name is resolved once, and the request is refused
@@ -350,6 +358,21 @@ impl ureq::unversioned::resolver::Resolver for PublicResolver {
         config: &ureq::config::Config,
         timeout: ureq::unversioned::transport::NextTimeout,
     ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        if crate::plan::local_only() {
+            let host = uri.host().unwrap_or_default().trim_matches(['[', ']']);
+            if host != "localhost"
+                && !host
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+            {
+                return Err(ureq::Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    crate::plan::LOCAL_ONLY_STOP,
+                )));
+            }
+            return ureq::unversioned::resolver::DefaultResolver::default()
+                .resolve(uri, config, timeout);
+        }
         let addrs = ureq::unversioned::resolver::DefaultResolver::default()
             .resolve(uri, config, timeout)?;
         // A loopback test server named by its exact base in a test variable.
@@ -371,6 +394,9 @@ fn config_ca(timeout_s: u64, ca: Option<&str>) -> Result<ureq::config::Config, S
     let mut b = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(timeout_s)))
         .http_status_as_error(false);
+    if crate::plan::local_only() {
+        b = b.proxy(None);
+    }
     if IPV4_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
         b = b.ip_family(ureq::config::IpFamily::Ipv4Only);
     }
@@ -573,6 +599,9 @@ pub fn local_host(url: &str) -> bool {
             .any(|t| host.ends_with(t))
     {
         return true;
+    }
+    if crate::plan::local_only() {
+        return false;
     }
     // A public name that points at a machine inside a network: ask the resolver and look at every address. A name
     // that does not resolve is not called local here; the download then fails by itself. The downloads of fetch, of

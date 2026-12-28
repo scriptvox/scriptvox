@@ -282,7 +282,7 @@ Then ask your agent for a video. The skill writes a brief, makes a plan, makes t
 | `compare` | How alike 2 videos look, and the times that differ |
 | `mcp` | Most commands as MCP tools ([the list, and the ones not offered](docs/specs/mcp.md)). `setup mcp --client cursor` connects a client |
 | `explain` / `replay` / `remake` | Read and use again the recipe inside an MP4 |
-| `doctor` / `setup` / `uninstall --purge` | Machine check, pinned tools, clean removal |
+| `doctor` / `setup` / `uninstall --purge` | Machine check, pinned tools, removal of known data folders and files. Config, skills and MCP entries stay. Use `keys remove <provider>` to remove a saved key. |
 | `templates` / `schema` | Lists of templates and of the data formats |
 | `keys set --stdin` / `keys list` | Provider keys. The values are not shown |
 | `dub` | A new voice in a different language on the times of the video, with captions. A line that cannot fit stops with the number of characters to cut |

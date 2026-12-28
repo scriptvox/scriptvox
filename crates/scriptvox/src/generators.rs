@@ -505,8 +505,13 @@ pub fn template(gateway: &str) -> Option<String> {
         "openai-speech" => ("none", "base = \"https://your-host\"  # OpenAI speech API\nt2v = \"tts-1\"  # the model name\n"),
         _ => return None,
     };
+    let kind = if gateway == OPENAI_SPEECH {
+        "tts"
+    } else {
+        "video.gen"
+    };
     Some(format!(
-        "[[generator]]\nname = \"my-row\"\ngateway = \"{gateway}\"\nkind = \"video.gen\"  # or image.gen, music.gen, tts, stt\nkey = \"{key}\"\n{extra}# Then add the real price to spend without --max-spend: usd_per_s, price = \"exact\", price_source, price_checked.\n"
+        "[[generator]]\nname = \"my-row\"\ngateway = \"{gateway}\"\nkind = \"{kind}\"  # or image.gen, music.gen, tts, stt\nkey = \"{key}\"\n{extra}# Then add the real price to spend without --max-spend: usd_per_s, price = \"exact\", price_source, price_checked.\n"
     ))
 }
 
@@ -531,7 +536,24 @@ pub fn add(block: &str) -> Result<std::path::PathBuf, Vec<String>> {
     if !errs.is_empty() {
         return Err(errs);
     }
-    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
+    let mut text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(vec![e.to_string()]),
+    };
+    let (existing, errors) = tables(&text, &shown);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    if existing
+        .iter()
+        .chain(&stock)
+        .any(|t| t.get("name").and_then(|v| v.as_str()) == Some(&name))
+    {
+        return Err(vec![format!(
+            "{name} already exists. Choose a new name or edit {shown}."
+        )]);
+    }
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
@@ -1616,6 +1638,9 @@ impl Generator {
 /// Whether one queue server answers now: one TCP connect to its host, 1.5 s at most, asked one time for each host in
 /// a process. `None` when the network goes through a proxy, so it is not asked. Nothing of the brief is sent.
 pub fn base_answers(base: &str) -> Option<bool> {
+    if crate::plan::local_only() {
+        return None;
+    }
     use std::net::{TcpStream, ToSocketAddrs};
     static SEEN: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
     let proxied = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]

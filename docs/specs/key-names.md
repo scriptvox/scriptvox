@@ -33,3 +33,9 @@ removed from its environment, as for a built-in key.
 
 A declared key gives no runner. A row still needs a gateway that has a runner (G138 adds them). The key goes to the
 gateway of the row, so the user who writes the row also chooses where the key goes.
+
+## Removing a saved key
+
+`scriptvox keys remove <provider>` removes that provider from keys.toml. The JSON result gives
+`removed` and the remaining `source`. It leaves environment variables alone. Only the CLI
+manages keys. Uninstall lists the config, skills and MCP entries that stay on the machine.

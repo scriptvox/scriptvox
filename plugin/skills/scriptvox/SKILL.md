@@ -72,7 +72,7 @@ Agent tools: `persona add` (one person in many videos), `rank duel` and `rank pi
 - `scriptvox resume`: Make a child run from a finished or failed run, with a new brief or flags
 - `scriptvox templates`: List the video templates
 - `scriptvox skills`: The skills for coding agents (Claude Code, Codex, Cursor, Gemini CLI, opencode, Pi, Hermes): install them, or print the main one
-- `scriptvox schema`: Print a JSON Schema: brief, result or event; or `openapi`, the OpenAPI 3.1 document of the planned HTTP server
+- `scriptvox schema`: Print a JSON Schema: brief, result or event; or `openapi`, the OpenAPI 3.1 document of the HTTP server (`scriptvox serve`)
 - `scriptvox check`: Run the quality gates on a run or an MP4 (black, slideshow, silence, loudness, A/V drift)
 - `scriptvox snapshot`: Write one PNG an agent can read: frames at `--at` times, or a `--sheet N` contact sheet
 - `scriptvox providers`: List the HTTP providers with their output terms and key status. `providers test <row>` runs the row's smallest call. Each video row in `generators` has `takes_start_picture`: only a row with `true` can make a scene that starts from a picture (a brief with `character`, or a scene with `generate.image` or `first_frame`)

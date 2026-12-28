@@ -226,6 +226,25 @@ fn a_paid_upscale_row_needs_an_approved_plan() {
     }) else {
         return;
     };
+    common::ffmpeg(
+        &e.ff,
+        e.dir.path(),
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x180:r=25:d=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=440:d=2.947",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "clip.mp4",
+        ],
+    );
     let (code, v) = e.edit(&["clip.mp4", "--enhance", "--out", "big.mp4"]);
     assert_eq!(code, Some(4), "{v}");
     assert_eq!(v["command"], "edit", "{v}");
@@ -237,6 +256,10 @@ fn a_paid_upscale_row_needs_an_approved_plan() {
     assert_eq!(plan["metrics"]["cost_usd"], 0.15, "{plan}");
     assert_eq!(e.submits(), 0, "{plan}");
     let id = plan["plan_id"].as_str().unwrap();
+    let (code, v) = e.edit(&["clip.mp4", "--enhance", "--out", "big.mp4", "--approve", id]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(e.submits(), 1, "{v}");
+    assert!(v["findings"].to_string().contains("audio_pad"), "{v}");
     let (code, v) = e.edit(&["clip.mp4", "--enhance", "--out", "big.mp4", "--approve", id]);
     assert_eq!(code, Some(0), "{v}");
     assert_eq!(e.submits(), 1, "{v}");

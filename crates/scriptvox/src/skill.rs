@@ -408,6 +408,14 @@ mod tests {
 
     #[test]
     fn every_field_and_command_is_in_one_of_the_two_generated_skills() {
+        let guide = include_str!("../../../plugin/skills/scriptvox-edit/SKILL.md");
+        for text in [
+            "scriptvox setup speakers",
+            "scriptvox fetch",
+            "--cut-fillers --cut-silence",
+        ] {
+            assert!(guide.contains(text), "{text}");
+        }
         let (main, reference) = (render(), render_reference());
         let props = crate::brief::schema("brief").unwrap()["properties"]
             .as_object()

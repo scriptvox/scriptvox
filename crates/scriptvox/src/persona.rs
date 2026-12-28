@@ -166,7 +166,9 @@ pub fn add(a: AddArgs) -> Envelope {
     }
     if let Some(v) = &a.voice {
         let ok = v.split_once(':').is_some_and(|(e, i)| {
-            !e.is_empty() && !i.is_empty() && !v.contains(char::is_whitespace)
+            crate::voices::all().iter().any(|row| row.engine == e)
+                && !i.is_empty()
+                && !v.contains(char::is_whitespace)
         });
         if !ok {
             return fail(

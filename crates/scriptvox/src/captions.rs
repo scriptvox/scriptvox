@@ -744,9 +744,66 @@ pub fn paginate(words: &[Word], layout: &Layout, width: impl Fn(&str) -> f32) ->
         keep_marks(&mut pages, words);
     }
     LATIN.set(false);
+    if layout.max_lines == 1 && all.chars().any(cjk) {
+        keep_compounds(&mut pages, words, layout, &width);
+    }
     hold_through_pauses(&mut pages);
     one_at_a_time(&mut pages);
     pages
+}
+
+// Chinese captions have character timings. Keep common two-character units on one short page
+// without changing those timings. This is a small break dictionary, not a full word segmenter.
+fn keep_compounds(
+    pages: &mut [Page],
+    words: &[Word],
+    layout: &Layout,
+    width: &impl Fn(&str) -> f32,
+) {
+    const PAIRS:&str="人工 智能 改变 生活 方式 开始 结束 正在 现在 已经 一起 可以 需要 我们 他们 这些 那些 什么 怎么 为何 这个 一个 每个 时候 时间 今天 明天 昨天 以前 以后 未来 过去 其实 还有 很多 只有 没有 但是 因为 所以 中国 世界 城市 地下 地面 地球 天气 水库 河流 沙漠 海洋 保护 研究 科学 技术 环境 自然 发现 发展 工作 学习 学生 学校 文化 人们 重要 非常 问题 解决 岩层 深处";
+    for k in 1..pages.len() {
+        let (left, right) = pages.split_at_mut(k);
+        let (a, b) = (&mut left[k - 1], &mut right[0]);
+        let (l, r) = (&mut a.lines[0], &mut b.lines[0]);
+        let (Some(&i), Some(&j)) = (l.last(), r.first()) else {
+            continue;
+        };
+        let pair = format!(
+            "{}{}",
+            words[i].text,
+            words[j].text.trim_end_matches(cjk_mark)
+        );
+        if !PAIRS.split_whitespace().any(|p| p == pair)
+            || words[j].start - words[i].end > layout.max_gap
+        {
+            continue;
+        }
+        let fits = |idx: Vec<usize>| {
+            width(&join_words(
+                &idx.iter()
+                    .map(|&m| words[m].text.as_str())
+                    .collect::<Vec<_>>(),
+            )) <= layout.max_width
+        };
+        if l.len() > 1
+            && words[i].start - a.start >= FLASH_S
+            && fits(std::iter::once(i).chain(r.iter().copied()).collect())
+        {
+            l.pop();
+            r.insert(0, i);
+        } else if r.len() > 1
+            && b.said_end - words[r[1]].start >= FLASH_S
+            && fits(l.iter().copied().chain([j]).collect())
+        {
+            r.remove(0);
+            l.push(j);
+        } else {
+            continue;
+        }
+        a.end = words[*l.last().unwrap()].end;
+        a.said_end = a.end;
+        b.start = words[r[0]].start;
+    }
 }
 
 /// No page is on screen with the next one, whatever the word times are: a page ends when the next one starts at
@@ -1298,6 +1355,9 @@ Style: Cap,{},{},{ACCENT},&H00FFFFFF,{},&H59000000,1,0,0,0,100,100,0,0,{},{},0,{
                     .map(|(s, &i)| {
                         let s = if tag_arabic && words[i].text.chars().any(is_arabic) {
                             format!("{{\\fn{ARABIC_FAMILY}}}{s}{{\\fn{}}}", st.font)
+                        } else if st.font == ARABIC_FAMILY && words[i].text.chars().any(|c| c.is_ascii_alphabetic()) && !words[i].text.chars().any(is_arabic) {
+                            // Match the Arabic face's apparent height and reset before the next word.
+                            format!("{{\\fnNoto Sans\\fs{}}}{s}{{\\fn{}\\fs{}}}", st.size*4/5, st.font, st.size)
                         } else {
                             s
                         };
@@ -1644,6 +1704,18 @@ mod tests {
             end: 1.0,
             said_end: 1.0,
         };
+        let mut mixed = st;
+        mixed.font = ARABIC_FAMILY;
+        mixed.size = 100;
+        for reveal in [false, true] {
+            mixed.reveal = reveal;
+            let ass = to_ass(std::slice::from_ref(&page), &ar, &mixed);
+            assert!(
+                ass.contains(r"\fnNoto Sans\fs80")
+                    && ass.contains(r"Apple{\fnNoto Sans Arabic\fs100}"),
+                "{ass}"
+            );
+        }
         assert!(to_srt(&[page], &ar).contains("\u{200F}Apple"));
     }
 
@@ -2493,6 +2565,34 @@ mod tests {
     }
 
     /// Edge sends "雨水" as one event: it is shared out over its characters, and the script's marks come back.
+    #[test]
+    fn chinese_pop_keeps_compounds() {
+        for pair in ["地下", "正在", "生活"] {
+            let s = format!("天地人山{pair}水火");
+            let words: Vec<_> = s
+                .chars()
+                .enumerate()
+                .map(|(i, c)| w(&c.to_string(), i as f64 * 0.2, (i + 1) as f64 * 0.2))
+                .collect();
+            let pages = paginate(
+                &words,
+                &Layout {
+                    max_lines: 1,
+                    max_width: 90.0,
+                    max_gap: 0.4,
+                    max_page: 1.01,
+                },
+                chars,
+            );
+            assert!(
+                pages
+                    .iter()
+                    .any(|p| p.lines[0].contains(&4) && p.lines[0].contains(&5)),
+                "{pages:?}"
+            );
+        }
+    }
+
     #[test]
     fn align_shares_a_cjk_event_over_its_characters() {
         let events = vec![

@@ -1,7 +1,6 @@
 //! `scriptvox batch --brief b.json --rows rows.json`: one video per row. The brief holds `{{key}}` placeholders in its
 //! text; each row (a JSON object) fills them. Every row runs as its own `scriptvox make` with the same money rules, so
-//! a paid row still stops at its own plan. The filled brief is written next to the original (hidden), so paths in it
-//! stay relative to the same folder.
+//! a paid row still stops at its own plan. The child gets the filled brief as text and resolves paths from the original folder.
 
 use crate::envelope::Envelope;
 use crate::exit::Exit;
@@ -12,6 +11,7 @@ pub struct Args {
     pub brief: PathBuf,
     pub rows: PathBuf,
     pub local_only: bool,
+    pub plan: bool,
     /// Rows at the same time, 1 or 2 (the load limit of a shared machine).
     pub jobs: usize,
 }
@@ -215,7 +215,9 @@ pub fn run(a: Args) -> Envelope {
         .rows
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
-    let parsed: Option<Vec<Value>> = if is_csv {
+    let parsed: Option<Vec<Value>> = if a.rows.to_string_lossy().trim_start().starts_with('[') {
+        serde_json::from_str(&a.rows.to_string_lossy()).ok()
+    } else if is_csv {
         match std::fs::read_to_string(&a.rows)
             .map_err(|e| e.to_string())
             .and_then(|t| csv_rows(&t))
@@ -298,14 +300,18 @@ pub fn run(a: Args) -> Envelope {
             return json!({"row": n, "values": rows[i], "exit": 0, "status": "skipped", "video": std::path::absolute(&out).unwrap_or(out.clone()),
                 "note": "made before from the same row; delete the video to make it again"});
         }
-        let row_brief = dir.join(format!(".{stem}.row{n}.json"));
-        if let Err(e) = std::fs::write(&row_brief, t) {
-            return json!({"row": n, "values": rows[i], "exit": 1, "error": format!("{}: {e}", row_brief.display())});
+        if out.symlink_metadata().is_ok() {
+            return json!({"row":n,"exit":2,"error":format!("{} already exists for a different brief. Move it or rename the batch brief.",out.display())});
         }
         let mut cmd = std::process::Command::new(&exe);
+        if a.plan {
+            cmd.arg("--plan");
+        }
         cmd.arg("make")
             .arg("--brief")
-            .arg(&row_brief)
+            .arg(t)
+            .arg("--brief-base")
+            .arg(dir)
             .arg("--out")
             .arg(&out)
             .arg("--json")
@@ -314,7 +320,7 @@ pub fn run(a: Args) -> Envelope {
             cmd.arg("--local-only");
         }
         let o = cmd.output();
-        let _ = std::fs::remove_file(&row_brief);
+
         let (code, env) = match o {
             Ok(o) => (
                 o.status.code().unwrap_or(1),
@@ -329,11 +335,12 @@ pub fn run(a: Args) -> Envelope {
             ),
             Err(e) => (1, json!({"error": {"message": e.to_string()}})),
         };
-        if code == 0 {
+        if code == 0 && !a.plan {
             let _ = std::fs::write(&mark, &hash);
         }
         json!({
             "row": n, "values": rows[i], "exit": code, "status": env["status"], "run_id": env["run_id"],
+            "plan_id":env["plan_id"],"stages":env["stages"],"cost_usd":env["metrics"]["cost_usd"],
             "video": env["artifacts"]["video"], "error": env["error"]["message"],
             "findings": env["findings"].as_array().map(|f| f.iter().filter(|x| x["status"] != "pass").cloned().collect::<Vec<_>>()),
         })

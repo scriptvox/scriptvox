@@ -39,7 +39,7 @@ pub const LOOKS: [Look; 10] = [
         "neon", "pop", "large", 3.0, 0.0, "#E8FFFB", "#39FF14", "upper",
     ),
     (
-        "type", "reveal", "normal", 3.0, 0.0, "#FFFFFF", "#7CC4FF", "mixed",
+        "type", "reveal", "normal", 9.0, 0.0, "#FFFFFF", "#97DFFF", "mixed",
     ),
     (
         "bold", "karaoke", "large", 6.0, 0.0, "#FFFFFF", "#FFB703", "upper",
@@ -109,6 +109,7 @@ mod tests {
 
     #[test]
     fn every_look_reads() {
+        assert!(get("type").unwrap().3 >= 8.0);
         for l in &LOOKS {
             assert!(
                 !["karaoke", "pop", "reveal", "none", "boxed"].contains(&l.0),

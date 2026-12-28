@@ -9,22 +9,31 @@ const MAX_CLIPS: usize = 200;
 const MAX_SECONDS: f64 = 7200.0;
 
 pub(super) fn run(a: Args) -> Envelope {
-    if a.like.is_some()
-        || a.song.is_some()
-        || a.beats
-        || a.transcript
-        || a.shots
-        || a.plan
-        || a.per_shot
-        || a.style
-        || a.concepts.is_some()
-        || a.terms.is_some()
-        || !(0.0..=1.0).contains(&a.threshold)
-    {
+    for (set, flag) in [
+        (a.like.is_some(), "--like"),
+        (a.song.is_some(), "--song"),
+        (a.beats, "--beats"),
+        (a.transcript, "--transcript"),
+        (a.shots, "--shots"),
+        (a.plan, "--plan"),
+        (a.per_shot, "--per-shot"),
+        (a.style, "--style"),
+        (a.concepts.is_some(), "--concepts"),
+        (a.terms.is_some(), "--terms"),
+    ] {
+        if set {
+            return fail(
+                Exit::Usage,
+                format!("{flag} needs one file."),
+                "Give a video file or drop this option.",
+            );
+        }
+    }
+    if !(0.0..=1.0).contains(&a.threshold) {
         return fail(
             Exit::Usage,
-            "Invalid options for a folder.",
-            "Use --threshold from 0 to 1. Give one file for other analysis modes.",
+            "Invalid --threshold.",
+            "Use --threshold from 0 to 1.",
         );
     }
     let roots = find_index::read_roots();
@@ -70,6 +79,13 @@ pub(super) fn run(a: Args) -> Envelope {
                 return limit();
             }
         }
+    }
+    if paths.is_empty() {
+        return fail(
+            Exit::Usage,
+            "No video clips in the folder.",
+            "Give a folder with video clips.",
+        );
     }
     let ff = match Ffmpeg::locate(a.use_system, false) {
         Ok(f) => f,

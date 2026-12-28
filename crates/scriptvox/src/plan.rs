@@ -147,6 +147,20 @@ pub fn local_only() -> bool {
 pub const LOCAL_ONLY_STOP: &str =
     "--local-only is on, and this step sends to a service on the network. Nothing was sent";
 
+pub fn offline_stop(command: &str) -> Envelope {
+    Envelope::fail(
+        command,
+        Exit::NeedsInput,
+        LOCAL_ONLY_STOP,
+        Some("Choose a local row or run without --local-only to allow network access.".into()),
+    )
+}
+pub fn inherit_local_only(cmd: &mut std::process::Command) {
+    if local_only() {
+        cmd.env("SCRIPTVOX_INHERIT_LOCAL_ONLY", "1");
+    }
+}
+
 /// A plan over the caller's cap stops here, before anyone is told to approve it. The plan id stays on the envelope.
 /// The ledger's reserve is still the guard that holds at run time.
 pub fn over_cap(

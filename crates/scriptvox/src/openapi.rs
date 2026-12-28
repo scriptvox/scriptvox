@@ -123,6 +123,9 @@ fn op(&(_, path, scope, id, summary, body): &Route) -> Value {
         o["requestBody"] = json!({"required": true,
             "content": {"application/json": {"schema": {"$ref": format!("#/components/schemas/{b}")}}}});
     }
+    if matches!(id, "run_timeline" | "run_captions_edit") {
+        o["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":edit_schema(id=="run_captions_edit")}}});
+    }
     if id == "run" {
         o["requestBody"]["content"]["application/json"]["schema"] = json!({"oneOf": [
             {"$ref": "#/components/schemas/Brief"},
@@ -204,4 +207,22 @@ mod tests {
             "spend"
         );
     }
+}
+
+/// Field names and container types are shared with the edit handlers.
+pub(crate) fn edit_schema(captions: bool) -> Value {
+    let sec = json!({"type":"number","minimum":0,"exclusiveMaximum":100000});
+    let ids = json!({"type":"array","items":{"type":"integer","minimum":1,"maximum":if captions{9999}else{999}}});
+    let map = |value: Value| json!({"type":"object","propertyNames":{"pattern":if captions{"^[1-9][0-9]{0,3}$"}else{"^[1-9][0-9]{0,2}$"}},"additionalProperties":value});
+    let properties = if captions {
+        json!({"text":map(json!({"type":"string","minLength":1,"maxLength":2000})),
+        "time":map(json!({"type":"array","minItems":2,"maxItems":2,"items":sec})),
+        "split":map(sec),"merge":ids,"remove":ids})
+    } else {
+        json!({"order":ids,"remove":ids,"seconds":map(sec.clone()),"text":map(json!({"type":"string","maxLength":4000})),
+        "prompt":map(json!({"type":"string","minLength":1,"maxLength":2000})),
+        "take":map(json!({"type":"integer","minimum":1,"maximum":9})),
+        "trim":map(json!({"type":"array","minItems":1,"maxItems":2,"prefixItems":[sec,{"anyOf":[sec,{"type":"null"}]}]}))})
+    };
+    json!({"type":"object","additionalProperties":false,"minProperties":1,"properties":properties})
 }

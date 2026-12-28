@@ -3651,6 +3651,74 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "merge": {
+                    "items": {
+                      "maximum": 9999,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "remove": {
+                    "items": {
+                      "maximum": 9999,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "split": {
+                    "additionalProperties": {
+                      "exclusiveMaximum": 100000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "propertyNames": {
+                      "pattern": "^[1-9][0-9]{0,3}$"
+                    },
+                    "type": "object"
+                  },
+                  "text": {
+                    "additionalProperties": {
+                      "maxLength": 2000,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "pattern": "^[1-9][0-9]{0,3}$"
+                    },
+                    "type": "object"
+                  },
+                  "time": {
+                    "additionalProperties": {
+                      "items": {
+                        "exclusiveMaximum": 100000,
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "propertyNames": {
+                      "pattern": "^[1-9][0-9]{0,3}$"
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -4104,6 +4172,109 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "minProperties": 1,
+                "properties": {
+                  "order": {
+                    "items": {
+                      "maximum": 999,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "prompt": {
+                    "additionalProperties": {
+                      "maxLength": 2000,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "pattern": "^[1-9][0-9]{0,2}$"
+                    },
+                    "type": "object"
+                  },
+                  "remove": {
+                    "items": {
+                      "maximum": 999,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "seconds": {
+                    "additionalProperties": {
+                      "exclusiveMaximum": 100000,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "propertyNames": {
+                      "pattern": "^[1-9][0-9]{0,2}$"
+                    },
+                    "type": "object"
+                  },
+                  "take": {
+                    "additionalProperties": {
+                      "maximum": 9,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "propertyNames": {
+                      "pattern": "^[1-9][0-9]{0,2}$"
+                    },
+                    "type": "object"
+                  },
+                  "text": {
+                    "additionalProperties": {
+                      "maxLength": 4000,
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "pattern": "^[1-9][0-9]{0,2}$"
+                    },
+                    "type": "object"
+                  },
+                  "trim": {
+                    "additionalProperties": {
+                      "maxItems": 2,
+                      "minItems": 1,
+                      "prefixItems": [
+                        {
+                          "exclusiveMaximum": 100000,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        {
+                          "anyOf": [
+                            {
+                              "exclusiveMaximum": 100000,
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      ],
+                      "type": "array"
+                    },
+                    "propertyNames": {
+                      "pattern": "^[1-9][0-9]{0,2}$"
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {

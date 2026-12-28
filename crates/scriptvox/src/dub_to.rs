@@ -95,7 +95,7 @@ fn go(
         sheet()?;
         sheet_file.clone()
     } else {
-        stand_in(a.input, total)?
+        stand_in(total)
     };
     let reuse = known && same_lines(&sheet_file, &translated)?;
     let translate = |file: &Path, plan_only: bool| {
@@ -394,7 +394,7 @@ fn go(
 
 /// The lines of fast speech (20 characters a second, a line each 2 s) over the whole video: what the plan prices when
 /// the real lines come only after a paid speech to text.
-fn stand_in(input: &Path, total: f64) -> Result<PathBuf, Box<Envelope>> {
+fn stand_in(total: f64) -> PathBuf {
     let n = (total / 2.0).floor().max(1.0) as usize;
     let lines: Vec<Value> = (0..n)
         .map(|i| {
@@ -402,19 +402,7 @@ fn stand_in(input: &Path, total: f64) -> Result<PathBuf, Box<Envelope>> {
             json!({"start": s, "end": (s + 2.0).min(total), "text": "word ".repeat(8).trim_end()})
         })
         .collect();
-    let file =
-        Path::new(".scriptvox/dub").join(format!("{}-stand-in.json", crate::dub::stem(input)));
-    std::fs::create_dir_all(".scriptvox/dub")
-        .and_then(|()| std::fs::write(&file, json!({"lines": lines}).to_string()))
-        .map_err(|e| {
-            Box::new(Envelope::fail(
-                "dub",
-                Exit::Error,
-                e.to_string(),
-                Some("Check the folder is writable.".into()),
-            ))
-        })?;
-    Ok(file)
+    PathBuf::from(json!({"lines":lines}).to_string())
 }
 
 /// An earlier translation of this sheet is used again: same count, same starts. One that does not match is never

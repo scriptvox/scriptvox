@@ -312,7 +312,7 @@ fn field_order(ff: &Ffmpeg, file: &Path) -> bool {
 }
 
 /// Runs the small operations, or passes on when none is asked.
-pub fn step(a: &Args) -> Step {
+pub fn step(a: &Args, pad_to: Option<f64>) -> Step {
     let o = &a.small;
     if !o.any() {
         return Step::Next(None);
@@ -370,6 +370,9 @@ pub fn step(a: &Args) -> Step {
                 "Run `scriptvox edit <video> --stabilize` first, then the other option on its result (deinterlace before, so the fields do not shake).",
             );
         }
+        if a.plan {
+            return Step::Done(Box::new(crate::edit::preview(a)));
+        }
         let stem = a
             .input
             .file_stem()
@@ -386,7 +389,7 @@ pub fn step(a: &Args) -> Step {
         let work = PathBuf::from(".scriptvox/edit")
             .join(&stem)
             .join("stabilize");
-        return match crate::stabilize::run(&ff, &a.input, &out, &work) {
+        return match crate::stabilize::run(&ff, &a.input, &out, &work, pad_to) {
             Ok(v) => {
                 let mut info = serde_json::Map::new();
                 info.insert("stabilize".into(), v);
@@ -505,6 +508,9 @@ pub fn step(a: &Args) -> Step {
                 .collect::<Vec<_>>()),
         );
     }
+    if a.plan {
+        return Step::Done(Box::new(crate::edit::preview(a)));
+    }
     let stem = a
         .input
         .file_stem()
@@ -562,6 +568,10 @@ pub fn step(a: &Args) -> Step {
             (fps, total),
             sound,
         );
+        let g = match pad_to {
+            Some(end) => g.replace("[0:a]", &format!("[0:a]apad=whole_dur={end},")),
+            None => g,
+        };
         let pre = vec!["-i".into(), input.clone(), "-filter_complex".into(), g];
         let maps: &[&str] = if sound {
             &["-map", "[v]", "-map", "[a]"]
@@ -579,18 +589,32 @@ pub fn step(a: &Args) -> Step {
         } else {
             a.input.clone()
         };
+        // Demux only video on the looping input. AAC priming and the last
+        // partial packet would otherwise extend every play. Loop decoded
+        // samples separately, clipped to one play on the picture clock.
         let mut pre = vec![
+            "-an".into(),
             "-stream_loop".into(),
             (times - 1).to_string(),
             "-i".into(),
             src.display().to_string(),
         ];
+        if sound {
+            let samples = ((total + held) * 48000.).round() as u64;
+            let pad = if !picture && pad_to.is_some() {
+                format!("apad=whole_len={samples},")
+            } else {
+                String::new()
+            };
+            pre.extend(["-i".into(),src.display().to_string(),"-af".into(),
+                format!("aresample=48000,{pad}atrim=end_sample={samples},aloop=loop={}:size={samples},asetpts=N/SR/TB",times-1)]);
+        }
         // `--loop-to` cuts the last play. `--loop` keeps every frame of every play.
         if o.loop_to.is_some() {
             pre.extend(["-t".into(), format!("{final_s:.3}")]);
         }
         let maps: &[&str] = if sound {
-            &["-map", "0:v:0", "-map", "0:a:0"]
+            &["-map", "0:v:0", "-map", "1:a:0"]
         } else {
             &["-map", "0:v:0"]
         };

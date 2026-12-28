@@ -2888,6 +2888,15 @@ fn cutaways_are_one_plan_and_a_rerun_pays_nothing() {
         .unwrap();
     assert!(st.success());
     std::fs::copy(p.join("still-src.png"), p.join("map.png")).unwrap();
+    let free = serde_json::json!({"base_video":"talk.mp4","cutaways":[{"at":1.0,"seconds":2.0,"file":"map.png"}]});
+    std::fs::write(p.join("b.json"), free.to_string()).unwrap();
+    let (code, plan) = e.make(&["--plan"], true);
+    assert_eq!(code, 0, "{plan}");
+    assert!(
+        !plan["next"].to_string().contains("--approve")
+            && plan["needs_input"] == serde_json::json!([]),
+        "{plan}"
+    );
     let b = serde_json::json!({"base_video": "talk.mp4", "cutaways": [
         {"at": 1.0, "seconds": 2.0, "prompt": "aerial over an oasis", "model": "kling-2.6-pro"},
         {"at": 5.0, "seconds": 1.5, "file": "map.png"},
@@ -2992,6 +3001,18 @@ fn a_free_plan_gives_the_note_and_no_approve_hint() {
 fn a_plan_over_the_cap_stops_at_plan_time() {
     let e = env();
     let (code, v) = e.run(&["--plan", "--max-spend", "0.01"]);
+    assert_eq!(v["command"], "generate");
+    let (_, test) = e.cli(&["providers", "test", "kling-2.6-pro"]);
+    assert!(
+        test["next"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_str()
+            .is_some_and(|n| n.starts_with("scriptvox providers test kling-2.6-pro --approve ")),
+        "{test}"
+    );
     assert_eq!(code, 4, "{v}");
     assert_eq!(v["error"]["code"], "SVX_SPEND_CAP", "{v}");
     assert_eq!(v["metrics"]["cost_usd"].as_f64(), Some(0.35), "{v}");
@@ -4502,6 +4523,10 @@ fn dub_to_runs_speech_translation_and_voice_on_one_approval() {
     let (code, plan) = scriptvox(&[&dub[..], &["--plan"]].concat());
     assert_eq!(code, Some(0), "{plan}");
     let id = plan["plan_id"].as_str().unwrap().to_string();
+    assert!(
+        !p.join(".scriptvox/dub").exists(),
+        "a paid plan uses sample lines in memory"
+    );
     assert_eq!(plan["stages"][0]["stage"], "speech", "{plan}");
     assert_eq!(plan["stages"][0]["cost_is"], "exact", "{plan}");
     assert!(

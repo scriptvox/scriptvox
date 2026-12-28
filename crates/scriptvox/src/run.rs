@@ -354,9 +354,19 @@ pub fn storyboard(dir: &Path) -> Option<Value> {
     ))
 }
 
+pub(crate) fn read_state(project: &Path) -> rusqlite::Result<Connection> {
+    let path = if needs_rollback_journal(project) {
+        crate::provision::data_dir()
+            .join("state")
+            .join(format!("{}.db", path_hash(project)))
+    } else {
+        project.join(".scriptvox/state.db")
+    };
+    Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+}
 /// The latest runs, newest first.
 pub fn list(project: &Path, limit: usize) -> Vec<Value> {
-    let Ok((c, _)) = open_state(project) else {
+    let Ok(c) = read_state(project) else {
         return vec![];
     };
     let Ok(mut q) = c.prepare("SELECT id, command, status, started, finished, exit, video, pid FROM runs ORDER BY started DESC, rowid DESC LIMIT ?1") else {

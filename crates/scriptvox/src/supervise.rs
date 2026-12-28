@@ -19,6 +19,7 @@ pub fn spawn(run: &Run, args: &[String]) -> std::io::Result<u32> {
     let exe = std::env::current_exe()?;
     let log = std::fs::File::create(run.dir.join("supervisor.log"))?;
     let mut cmd = Command::new(exe);
+    crate::plan::inherit_local_only(&mut cmd);
     cmd.args(args)
         .arg("--json")
         .stdin(Stdio::null())
@@ -88,7 +89,7 @@ fn alive_by_ps(pid: u32) -> bool {
 }
 
 fn row(project: &Path, id: &str) -> Option<(String, Option<u32>)> {
-    let (c, _) = open_state(project).ok()?;
+    let c = crate::run::read_state(project).ok()?;
     c.query_row("SELECT status, pid FROM runs WHERE id = ?1", [id], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, Option<u32>>(1)?))
     })

@@ -1168,6 +1168,7 @@ fn stock_pick_refused(p: &StockPick, rows: &[http_rows::Row]) -> Option<Envelope
 }
 
 pub fn run(mut a: Args) -> Envelope {
+    a.local_only |= crate::plan::local_only();
     if let Some(c) = a.cut_on.as_deref() {
         let no_bed = a.music.as_deref().is_none_or(|m| m == "none");
         // Music from an address is fetched before the voice when `cut_on` is set (docs/specs/reel-gaps.md).
@@ -1287,6 +1288,17 @@ pub fn run(mut a: Args) -> Envelope {
     let fail = |exit, msg: String, fix: Option<&str>| {
         Envelope::fail("make", exit, msg, fix.map(String::from))
     };
+    if a.out
+        .as_ref()
+        .and_then(|p| p.extension())
+        .is_some_and(|ext| !ext.eq_ignore_ascii_case("mp4"))
+    {
+        return fail(
+            Exit::Usage,
+            "The video output is MP4.".into(),
+            Some("Use --out video.mp4."),
+        );
+    }
     // `sound: none` is no field: the same plan id and recipe as a brief without it.
     for sc in a.scenes.iter_mut().flatten() {
         sc.sound = sc.sound.take().filter(|s| s != "none");
@@ -1423,7 +1435,8 @@ pub fn run(mut a: Args) -> Envelope {
             );
         }
     }
-    let voice = match voices::choose(&lang, a.tts.as_deref(), a.voice.as_deref(), a.local_only) {
+    let mut voice = match voices::choose(&lang, a.tts.as_deref(), a.voice.as_deref(), a.local_only)
+    {
         Ok(v) => voices::Voice {
             say: a.say.clone(),
             sample: a.voice_sample.clone(),
@@ -1457,6 +1470,10 @@ pub fn run(mut a: Args) -> Envelope {
         }
     }
     // Delivery cues and IPA: what this voice's row does not take leaves the script here, with one warning each.
+    // The silent row covers several languages with different reading rates.
+    if voice.engine == "none" {
+        voice.lang.clone_from(&lang);
+    }
     let cue_warnings = match crate::cues::for_run(&mut a, &voice, ssml_breaks) {
         Ok(w) => w,
         Err(e) => return fail(Exit::Usage, e, Some(crate::cues::IPA_FIX)),
@@ -1562,6 +1579,17 @@ pub fn run(mut a: Args) -> Envelope {
         .as_ref()
         .and_then(|sc| scene_segs(sc, &script, &voice.id, voice_made))
         .unwrap_or_else(|| (pauses::parse(&script), vec![]));
+    if voice_made
+        && segs
+            .iter()
+            .any(|s| matches!(s, Seg::Speech(t) if !t.chars().any(char::is_alphanumeric)))
+    {
+        return fail(
+            Exit::Usage,
+            "A speech segment has no words or digits.".into(),
+            Some("Give the voice words to read, or use tts none."),
+        );
+    }
     // No words and no scene with `seconds`: the `duration` is the one silence (pause tags in the script do not count).
     let segs = match a.duration {
         Some(d) if no_words && a.scenes.iter().flatten().all(|s| s.seconds.is_none()) => {
@@ -2386,7 +2414,7 @@ pub fn run(mut a: Args) -> Envelope {
                     Some("Copy or link the media into the project, or run scriptvox from a folder that contains it.".into()),
                 )
             }
-            Err(media::MediaError::Missing(p)) => return fail(Exit::Error, format!("media folder {} does not exist", p.display()), Some("Check the --media path.")),
+            Err(media::MediaError::Missing(p)) => return fail(Exit::Usage, format!("media folder {} does not exist", p.display()), Some("Check the --media path.")),
             Err(media::MediaError::Empty(p)) => {
                 return fail(Exit::Error, format!("no clips or stills in {}", p.display()), Some("Add .mp4, .mov, .jpg or .png files, or drop --media."))
             }
@@ -2651,7 +2679,7 @@ pub fn run(mut a: Args) -> Envelope {
             ),
         });
     }
-    if a.stock.is_some() {
+    if stock_req.is_some() {
         let names: Vec<String> = stock_rows.iter().map(|r| r.name.clone()).collect();
         stages.push(plan::Stage {
             stage: "stock",
@@ -3088,7 +3116,18 @@ pub fn run(mut a: Args) -> Envelope {
     }
     // Edited caption cues (`captions <run>`) change the picture; an old plan with none keeps its id.
     if let Some(f) = &a.captions_file {
-        id_input["captions_file"] = json!(crate::store::hash_file(f).ok());
+        // A captions edit can plan before its content-addressed file exists.
+        let hash = crate::store::hash_file(f).ok().or_else(|| {
+            if !a.plan_only {
+                return None;
+            }
+            let prefix = format!("{}-captions-", a.parent_run.as_ref()?);
+            let digest = f.file_stem()?.to_str()?.strip_prefix(&prefix)?;
+            blake3::Hash::from_hex(digest)
+                .ok()
+                .map(|h| h.to_hex().to_string())
+        });
+        id_input["captions_file"] = json!(hash);
     }
     if let Some(d) = a.duck.as_deref().filter(|d| *d != "full") {
         id_input["duck"] = json!(d);
@@ -3955,6 +3994,7 @@ pub fn run(mut a: Args) -> Envelope {
                     let m = Measurer::new(font.to_vec(), s as f32).expect("embedded font parses");
                     crate::captions::wrap(t, max, |x| m.width(x))
                 };
+                let logo_shape = a.logo.as_ref().and_then(|l| ff.shown_size(&l.file));
                 let frame = crate::cards::Frame { w, h, size };
                 if a.sfx {
                     sfx_cues.extend(
@@ -3989,7 +4029,16 @@ pub fn run(mut a: Args) -> Envelope {
                             // A list item said after the card has gone is not waited for.
                             let said: Vec<_> =
                                 said.iter().filter(|w| w.start < end).cloned().collect();
-                            let mut ev = crate::cards::events(c, from, end, &frame, &wrap, &said);
+                            let clear = a.logo.as_ref().map_or(0.0, |logo| {
+                                let (lw, lh) = logo_shape.unwrap_or((1, 1));
+                                (h as f32 * 0.08
+                                    + w as f32 * logo.width.unwrap_or(0.16) * lh as f32
+                                        / lw.max(1) as f32)
+                                    .min(h as f32 * 0.35)
+                            });
+                            let mut ev = crate::cards::events_below(
+                                c, from, end, &frame, &wrap, &said, clear,
+                            );
                             // Marks on a phrase of a text card (`card_mark.rs`); the card's size is in each event.
                             let marks = crate::card_mark::events(c, &ev, font, size, &said)
                                 .map_err(|e| {
@@ -4182,7 +4231,10 @@ pub fn run(mut a: Args) -> Envelope {
                     json!((ff.duration(&audio).unwrap_or(0.0) * 100.0).round() / 100.0),
                 ),
                 ("words", json!(words.len())),
-                ("caption_pages", json!(pages.len())),
+                (
+                    "caption_pages",
+                    json!(cap.as_ref().map_or(pages.len(), |c| c.1.len())),
+                ),
                 ("cost_usd", json!(plan::spent(&id))),
             ] {
                 env.metrics.insert(k.into(), v);
@@ -4279,6 +4331,7 @@ pub fn run(mut a: Args) -> Envelope {
                 None => unreachable!(),
             };
             match fetch_stock(
+                None,
                 &stock_rows,
                 &terms,
                 &cuts,
@@ -4821,6 +4874,7 @@ pub fn run(mut a: Args) -> Envelope {
                         .collect();
                     let sub: Vec<(f64, f64)> = stock_idx.iter().map(|&i| cuts[i]).collect();
                     match fetch_stock(
+                        Some(&stock_idx),
                         &stock_rows,
                         &terms,
                         &sub,
@@ -5362,41 +5416,9 @@ pub fn run(mut a: Args) -> Envelope {
             visual.graph = format!("{}{sep}{}{f}[look]", visual.graph, visual.label);
             visual.label = "[look]".into();
         }
-        // A scene's own look (HyperFrames claims a grade that changes in time or covers part of the frame; idea only):
-        // the picture is split, the copy gets the look (and the crop of `look_area`), and it goes back over the
-        // picture during that scene only.
         if let (Some(scenes), Some((_, cuts))) = (&a.scenes, &scene_plan) {
-            for (i, (sc, span)) in scenes.iter().zip(cuts).enumerate() {
-                let Some(name) = sc.look.as_deref() else {
-                    continue;
-                };
-                let f = match media::look(Some(name)) {
-                    Ok(Some(f)) => f,
-                    Ok(None) => continue,
-                    Err(e) => {
-                        return fail(
-                            Exit::Usage,
-                            format!("scene {}: {e}", i + 1),
-                            Some("Fix the scene's `look`."),
-                        )
-                    }
-                };
-                let (crop, at) = match sc.look_area {
-                    Some([x, y, aw, ah]) => (
-                        format!(",crop=iw*{aw}:ih*{ah}:iw*{x}:ih*{y}"),
-                        format!("W*{x}:H*{y}"),
-                    ),
-                    None => (String::new(), "0:0".to_string()),
-                };
-                let sep = if visual.graph.is_empty() { "" } else { ";" };
-                // `format=yuv420p` before the look: `sketch` and `lineart` start with `format=gray`, and FFmpeg
-                // then chose gray for the split and everything before it, so every later scene lost its colour
-                // (3 Dec 2026: saturation 1.1 instead of 62 on a scene with no look after a `sketch` scene).
-                visual.graph = format!(
-                    "{}{sep}{}split[sl{i}a][sl{i}b];[sl{i}b]format=yuv420p,{f}{crop}[sl{i}g];[sl{i}a][sl{i}g]overlay={at}:enable='between(t,{:.3},{:.3})'[sl{i}]",
-                    visual.graph, visual.label, span.0, span.1
-                );
-                visual.label = format!("[sl{i}]");
+            if let Err(e) = scene_looks(&mut visual, scenes, cuts, fps) {
+                return fail(Exit::Usage, e, Some("Fix the scene's `look`."));
             }
         }
         // Motion blur (Remotion claims it; idea only): each frame blended with its neighbours, before the captions,
@@ -5879,7 +5901,10 @@ pub fn run(mut a: Args) -> Envelope {
         if let Ok(mut findings) = checked {
             // No voice and no music: silence is the design, and so is a missing loudness. With music the silence
             // finding stays: a bed that ended at 9.3 s of a 15 s video was not reported (11 Nov 2026).
-            if voice.engine == "none" && a.music.is_none() && a.music_prompt.is_none() {
+            if voice.engine == "none"
+                && matches!(a.music.as_deref(), None | Some("none"))
+                && a.music_prompt.is_none()
+            {
                 findings.retain(|f| f.gate != "silence" && f.gate != "loudness");
             }
             let fails: Vec<&gates::Finding> =
@@ -6100,7 +6125,10 @@ pub fn run(mut a: Args) -> Envelope {
             ("duration_s", json!((secs * 100.0).round() / 100.0)),
             ("frames", json!(rb.frames)),
             ("words", json!(words.len())),
-            ("caption_pages", json!(pages.len())),
+            (
+                "caption_pages",
+                json!(cap.as_ref().map_or(pages.len(), |c| c.1.len())),
+            ),
             ("shots", json!(shot_count)),
             ("chunks", json!(stats.chunks)),
             ("resumed_from_chunk", json!(stats.resumed_from)),
@@ -6276,10 +6304,22 @@ pub fn run(mut a: Args) -> Envelope {
     env
 }
 
+fn stock_shot_number(indices: Option<&[usize]>, position: usize) -> usize {
+    indices.map_or(position, |shots| shots[position]) + 1
+}
+
+#[test]
+fn stock_credits_keep_the_original_shot_numbers() {
+    assert_eq!(stock_shot_number(None, 0), 1);
+    assert_eq!(stock_shot_number(Some(&[1, 3]), 0), 2);
+    assert_eq!(stock_shot_number(Some(&[1, 3]), 1), 4);
+}
+
 /// One stock clip per shot, in script order. A rate limit or server error moves
 /// to the next provider (a `fallback` event). Clips go through the cache.
 #[allow(clippy::too_many_arguments)]
 fn fetch_stock(
+    indices: Option<&[usize]>,
     rows: &[http_rows::Row],
     terms: &[String],
     cuts: &[(f64, f64)],
@@ -6509,7 +6549,7 @@ fn fetch_stock(
             .map_or(pick.provider.clone(), |r| r.site.clone());
         credits.push(format!(
             "Shot {}: video by {} on {site}, {} ({})",
-            i + 1,
+            stock_shot_number(indices, i),
             pick.credit,
             pick.page,
             pick.terms.note
@@ -7241,7 +7281,7 @@ fn plan_generated_once(
                 return Err(Box::new(needs(voices::needs_input(
                     "generate.image_row",
                     "dependency",
-                    &format!("Scene {n} asks for a still, but no image row with a key fits on this install. Use `media` or `stock`, run `scriptvox setup image-local` for a free local one, or see `scriptvox providers`.{}", not_answering_note()),
+                    &format!("Scene {n} asks for a still, but {}. Use `media` or `stock`, run `scriptvox setup image-local` for a free local one, or see `scriptvox providers`.{}", if rows.iter().any(|g|g.kind=="image.gen" && g.unknown_price() && gs.model.as_deref()==Some(&g.name)) {"the selected model has an unknown price. Choose a model with a listed price"} else if with_character {"no available image model can take the character reference picture. Set character to false for this scene to omit it"} else {"no image row with a key fits on this install"}, not_answering_note()),
                     vec![json!({"args": [], "cost_usd": 0, "note": "use `media` or `stock` for that scene"})],
                 ))));
             };
@@ -9426,6 +9466,105 @@ pub struct Visual {
     pub inputs: Vec<String>,
     pub graph: String,
     pub label: String,
+}
+
+/// Grade after transitions and the overall look. Segment routes each frame to one
+/// branch, so the graph never feeds one scene's overlay back into the next.
+/// Exactly on a cut, both inclusive windows apply, in scene order.
+fn scene_looks(
+    v: &mut Visual,
+    scenes: &[crate::brief::Scene],
+    cuts: &[(f64, f64)],
+    fps: u32,
+) -> Result<(), String> {
+    use std::fmt::Write;
+    let mut changes = std::collections::BTreeMap::new();
+    changes.insert(0u64, Vec::new());
+    let mut grades = Vec::new();
+    for (i, (scene, &(start, end))) in scenes.iter().zip(cuts).enumerate() {
+        let Some(name) = scene.look.as_deref() else {
+            continue;
+        };
+        let Some(f) = media::look(Some(name)).map_err(|e| format!("scene {}: {e}", i + 1))? else {
+            continue;
+        };
+        let ticks = |t: f64| ((t * 1000.).round() as u64) * u64::from(fps);
+        let first = ticks(start).div_ceil(1000);
+        let stop = ticks(end) / 1000 + 1;
+        if first >= stop {
+            continue;
+        }
+        let id = grades.len();
+        grades.push((f, scene.look_area));
+        changes.entry(first).or_default().push((id, true));
+        if i + 1 < cuts.len() {
+            changes.entry(stop).or_default().push((id, false));
+        }
+    }
+    if grades.is_empty() {
+        return Ok(());
+    }
+    let g = &mut v.graph;
+    if !g.is_empty() {
+        g.push(';')
+    }
+    g.push_str(&v.label);
+    let n = changes.len();
+    if n > 1 {
+        let frames = changes
+            .keys()
+            .skip(1)
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join("|");
+        write!(g, "segment=frames='{frames}'").unwrap();
+        for i in 0..n {
+            write!(g, "[piece{i}]").unwrap();
+        }
+    }
+    let mut active = std::collections::BTreeSet::new();
+    for (i, events) in changes.values().enumerate() {
+        for &(id, on) in events {
+            if on {
+                active.insert(id);
+            } else {
+                active.remove(&id);
+            }
+        }
+        if n > 1 {
+            write!(g, ";[piece{i}]").unwrap();
+        }
+        g.push_str("setpts=PTS-STARTPTS,format=yuv420p");
+        for &id in &active {
+            let (filter, area) = &grades[id];
+            if let Some([x, y, w, h]) = area {
+                write!(g,",split[base{i}_{id}][patch{i}_{id}];[patch{i}_{id}]{filter},crop=iw*{w}:ih*{h}:iw*{x}:ih*{y}[graded{i}_{id}];[base{i}_{id}][graded{i}_{id}]overlay=W*{x}:H*{y}").unwrap();
+            } else {
+                write!(g, ",{filter},format=yuv420p").unwrap();
+            }
+        }
+        write!(g, "[grade{i}]").unwrap();
+    }
+    g.push(';');
+    for i in 0..n {
+        write!(g, "[grade{i}]").unwrap();
+    }
+    write!(g, "concat=n={n}:v=1:a=0,settb=1/{fps},setpts=N[graded]").unwrap();
+    v.label = "[graded]".into();
+    Ok(())
+}
+
+#[test]
+fn forty_looks_do_not_nest_overlays() {
+    let mut v = Visual::gradient((1280, 720), 30, 32.);
+    let scenes = vec![serde_json::from_str(r#"{"seconds":0.8,"look":"warm"}"#).unwrap(); 40];
+    let cuts = (0..40)
+        .map(|i| (i as f64 * 0.8, (i + 1) as f64 * 0.8))
+        .collect::<Vec<_>>();
+    scene_looks(&mut v, &scenes, &cuts, 30).unwrap();
+    assert_eq!(v.graph.matches("segment=").count(), 1);
+    assert_eq!(v.graph.matches("split").count(), 0);
+    assert_eq!(v.graph.matches("overlay").count(), 0);
 }
 
 impl Visual {

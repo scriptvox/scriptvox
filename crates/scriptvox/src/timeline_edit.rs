@@ -198,6 +198,18 @@ pub fn apply(project: &Path, req: &Value, e: &Edits) -> Result<Value, Fail> {
             s["media_to"] = json!(to);
         }
     }
+    for t in &e.text {
+        let (k, v) = split_eq(t)?;
+        let i = at(k)?;
+        scenes[i]["script"] = json!(v);
+        if !v.is_empty() {
+            if let Some(o) = scenes[i].as_object_mut() {
+                o.remove("seconds");
+            }
+        } else if scenes[i].get("seconds").is_none() {
+            scenes[i]["seconds"] = json!(3.0);
+        }
+    }
     for t in &e.seconds {
         let (k, v) = split_eq(t)?;
         let i = at(k)?;
@@ -220,18 +232,6 @@ pub fn apply(project: &Path, req: &Value, e: &Edits) -> Result<Value, Fail> {
             ));
         }
         scenes[i]["seconds"] = json!(x);
-    }
-    for t in &e.text {
-        let (k, v) = split_eq(t)?;
-        let i = at(k)?;
-        scenes[i]["script"] = json!(v);
-        if !v.is_empty() {
-            if let Some(o) = scenes[i].as_object_mut() {
-                o.remove("seconds");
-            }
-        } else if scenes[i].get("seconds").is_none() {
-            scenes[i]["seconds"] = json!(3.0);
-        }
     }
     for t in &e.prompt {
         let (k, v) = split_eq(t)?;
@@ -321,6 +321,17 @@ mod tests {
             {"script": "One.", "media": "a.png"},
             {"script": "Two.", "media": "clip.mp4", "media_from": 1.0, "media_to": 4.0},
             {"script": "", "seconds": 2.0, "media": "c.png"}]});
+        let cleared = apply(
+            d.path(),
+            &req,
+            &Edits {
+                text: vec!["1=".into()],
+                seconds: vec!["1=2.5".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(cleared["scenes"][0]["seconds"], 2.5);
         let e = Edits {
             order: Some(vec![3, 1, 2]),
             trim: vec!["2=1.5:5.5".into()],

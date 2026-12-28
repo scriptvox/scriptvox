@@ -234,6 +234,9 @@ pub fn worker_command(dir: &Path) -> Result<Command, String> {
     .current_dir(dir)
     // uv uses the system certificate store (corporate proxies); SSL_CERT_FILE passes through.
     .env("UV_NATIVE_TLS", "1");
+    if crate::plan::local_only() {
+        cmd.env("UV_OFFLINE", "1").env("HF_HUB_OFFLINE", "1");
+    }
     // uv's cache and Python live in ScriptVox's data folder, so `uninstall --purge`
     // removes them, unless the user already points uv somewhere.
     for (var, sub) in [
@@ -564,6 +567,13 @@ fn fetch_part(p: &Pin, part: &Path, progress: &dyn Fn(&str)) -> Result<(), Strin
 pub fn install(p: &Pin, progress: &dyn Fn(&str)) -> Result<Vec<PathBuf>, String> {
     if let Some(b) = installed(p) {
         return Ok(b);
+    }
+    if crate::plan::local_only() {
+        return Err(format!(
+            "{}: {} is not installed. Run setup when online.",
+            crate::plan::LOCAL_ONLY_STOP,
+            p.name
+        ));
     }
     // A pin with no public address yet (the Arabic speech model): never a silent skip.
     if p.url.is_empty() {
