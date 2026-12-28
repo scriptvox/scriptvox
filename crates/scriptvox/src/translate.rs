@@ -248,16 +248,8 @@ fn go(a: Args) -> Result<Envelope, Box<Envelope>> {
         )));
     }
     let row = text_rows::pick("translate", a.text_row.as_deref())?;
-    if a.local_only && !row.local() {
-        return Err(Box::new(usage(
-            format!(
-                "{}: the text row {} is at {}.",
-                crate::plan::LOCAL_ONLY_STOP,
-                row.name,
-                row.host()
-            ),
-            "Use a text row on this machine with --text-row, or run without --local-only.",
-        )));
+    if a.local_only && (!crate::http_rows::loopback(&row.base) || row.paid()) {
+        return Err(Box::new(crate::plan::offline_stop("translate")));
     }
     let keep: Vec<String> = a.terms.as_ref().map_or(vec![], |t| {
         let mut k: Vec<String> = t.terms.iter().chain(t.fix.values()).cloned().collect();
@@ -479,16 +471,8 @@ pub fn shorten(a: Args, budgets: &[Value]) -> Envelope {
         Ok(r) => r,
         Err(e) => return *e,
     };
-    if a.local_only && !row.local() {
-        return usage(
-            format!(
-                "{}: the text row {} is at {}.",
-                crate::plan::LOCAL_ONLY_STOP,
-                row.name,
-                row.host()
-            ),
-            "Use a text row on this machine with --text-row, or run without --local-only.",
-        );
+    if a.local_only && (!crate::http_rows::loopback(&row.base) || row.paid()) {
+        return crate::plan::offline_stop("translate");
     }
     let keep: Vec<String> = a.terms.as_ref().map_or(vec![], |t| {
         let mut k: Vec<String> = t.terms.iter().chain(t.fix.values()).cloned().collect();

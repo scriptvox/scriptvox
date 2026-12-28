@@ -4,6 +4,47 @@
 use std::io;
 use std::path::Path;
 
+/// Check an output without creating a probe file or any missing folders.
+/// The actual open can still fail if permissions change after this check.
+pub(crate) fn check_output(out: &Path) -> io::Result<()> {
+    fn writable(path: &Path, directory: bool) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+            let mode = libc::W_OK | if directory { libc::X_OK } else { 0 };
+            // SAFETY: name owns the terminated string throughout access().
+            if unsafe { libc::access(name.as_ptr(), mode) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        #[cfg(not(unix))]
+        if !directory && path.metadata()?.permissions().readonly() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+    let folder = out.parent().unwrap_or(Path::new("."));
+    let parent = folder
+        .ancestors()
+        .find(|p| p.exists())
+        .unwrap_or(Path::new("."));
+    if !parent.is_dir() {
+        return Err(io::Error::other(format!(
+            "{} is not a folder",
+            parent.display()
+        )));
+    }
+    writable(parent, true)?;
+    if out.exists() {
+        if !out.is_file() {
+            return Err(io::Error::other("expected a file"));
+        }
+        writable(out, false)?;
+    }
+    Ok(())
+}
+
 fn refused(path: &Path, what: &str) -> io::Error {
     io::Error::other(format!(
         "{} is {what}; ScriptVox does not follow links in a project. Nothing was written",

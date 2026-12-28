@@ -508,6 +508,9 @@ fn serve_api_tokens_scopes_and_projects() {
         post(&sv, "/v1/tokens", r#"{"scopes": ["root"]}"#, &p).0,
         400
     );
+    for invalid in [r#"{"scopes":["read"],"zz":1}"#, r#"{"scopes":["read",5]}"#] {
+        assert_eq!(post(&sv, "/v1/tokens", invalid, &p).0, 400);
+    }
     let del = |id: &str| {
         raw(
             sv.port,

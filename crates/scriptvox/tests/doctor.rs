@@ -8,6 +8,7 @@ fn run(home: &Path, data: &Path, ffmpeg: Option<&str>, args: &[&str]) -> (i32, V
     let mut c = common::bin();
     c.current_dir(home)
         .env("HOME", home)
+        .env("XDG_DATA_HOME", home)
         .env("SCRIPTVOX_DATA", data)
         .env("PATH", "")
         .env_remove("SCRIPTVOX_UV");
@@ -118,65 +119,85 @@ fn redact_hides_the_home_folder() {
 
 #[test]
 fn uninstall_purge_removes_the_data_folder() {
-    let (home, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let d = data.path().join("scriptvox");
-    std::fs::create_dir_all(d.join("tools/ffmpeg")).unwrap();
-    let (code, v, _) = run(home.path(), &d, None, &["uninstall", "--json"]);
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = h.join("scriptvox");
+    let outside = h.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("letter"), "keep").unwrap();
+    symlink(&outside, &d).unwrap();
+    assert_eq!(run(h, &d, None, &["uninstall", "--purge"]).0, 2);
+    assert!(d.is_symlink());
+    fs::remove_file(&d).unwrap();
+    for name in [
+        "tools/kokoro-rust-weights",
+        "personas/a",
+        "packs/p",
+        "packs/q",
+    ] {
+        fs::create_dir_all(d.join(name)).unwrap();
+    }
+    fs::write(d.join(".DS_Store"), "").unwrap();
+    symlink(&outside, d.join("downloads")).unwrap();
+    let (code, v, _) = run(h, &d, None, &["uninstall"]);
     assert_eq!(code, 0, "{v}");
-    assert!(d.exists(), "without --purge nothing is deleted");
-    let (code, _, _) = run(home.path(), &d, None, &["uninstall", "--purge", "--json"]);
-    assert_eq!(code, 0);
+    assert_eq!(v["personas"], 1);
+    assert_eq!(v["packs"], 2);
+    assert!(d.exists());
+    for _ in 0..2 {
+        assert_eq!(run(h, &d, None, &["uninstall", "--purge"]).0, 0);
+        assert!(!d.exists());
+    }
+    assert_eq!(fs::read_to_string(outside.join("letter")).unwrap(), "keep");
+    fs::create_dir_all(d.join("tools/kokoro-rust-weights")).unwrap();
+    common::bin()
+        .current_dir(h)
+        .env("HOME", h)
+        .env("XDG_DATA_HOME", h)
+        .env_remove("SCRIPTVOX_DATA")
+        .args(["uninstall", "--purge"])
+        .assert()
+        .success();
     assert!(!d.exists());
 }
 
 #[test]
-fn purge_refuses_shared_or_unidentified_folders() {
-    let home = tempfile::tempdir().unwrap();
-    let d = home.path().join("data");
-    std::fs::create_dir_all(d.join("music")).unwrap();
-    std::fs::write(d.join("music/song"), "keep").unwrap();
-    for shared in [false, true] {
-        if shared {
-            std::fs::write(d.join("letter.txt"), "keep").unwrap();
-            std::fs::create_dir(d.join("uv-cache")).unwrap();
+fn purge_refuses_custom_folders_even_with_an_install() {
+    use std::fs;
+    fn tree(p: &Path) -> Vec<(std::path::PathBuf, Option<Vec<u8>>)> {
+        let mut files = Vec::new();
+        for e in fs::read_dir(p).unwrap() {
+            let f = e.unwrap().path();
+            if f.is_dir() {
+                files.extend(tree(&f));
+            }
+            files.push((f.clone(), fs::read(f).ok()));
         }
+        files.sort();
+        files
+    }
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = h.join("custom");
+    fs::create_dir(&d).unwrap();
+    for entry in ["", "tools/ffmpeg/bin", "downloads/letter.txt", "music/song"] {
+        if !entry.is_empty() {
+            let f = d.join(entry);
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, "keep").unwrap();
+        }
+        let before = tree(&d);
         for args in [&["uninstall"][..], &["uninstall", "--purge"]] {
-            let (code, v, _) = run(home.path(), &d, None, args);
+            let (code, v, _) = run(h, &d, None, args);
             assert_eq!(code, if args.len() == 1 { 0 } else { 2 }, "{v}");
             assert_eq!(v["can_purge"], false);
-            assert!(v["scriptvox_entries"].to_string().contains("music"));
-            assert!(d.join("music/song").exists());
-            if shared {
-                assert!(d.join("uv-cache").exists() && d.join("letter.txt").exists());
-                assert!(v["kept"].to_string().contains("letter.txt"));
-            }
+            assert_eq!(
+                v["kept"].as_array().unwrap().len(),
+                fs::read_dir(&d).unwrap().count()
+            );
+            assert_eq!(tree(&d), before);
         }
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn purge_preserves_strangers_and_never_follows_links() {
-    let home = tempfile::tempdir().unwrap();
-    let d = home.path().join("data");
-    std::fs::create_dir_all(d.join("uv-cache")).unwrap();
-    let letter = home.path().join("letter.txt");
-    std::fs::write(&letter, "keep").unwrap();
-    std::os::unix::fs::symlink(home.path(), d.join("tools")).unwrap();
-    let alias = home.path().join("alias");
-    std::os::unix::fs::symlink(&d, &alias).unwrap();
-    assert_eq!(
-        run(
-            home.path(),
-            &alias.join(""),
-            None,
-            &["uninstall", "--purge"]
-        )
-        .0,
-        2
-    );
-    assert!(d.join("tools").is_symlink());
-    assert_eq!(run(home.path(), &d, None, &["uninstall", "--purge"]).0, 0);
-    assert!(!d.exists());
-    assert!(letter.exists());
 }

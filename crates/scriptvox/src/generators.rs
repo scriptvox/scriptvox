@@ -1014,6 +1014,20 @@ pub fn validate(rows: &[Generator]) -> Vec<String> {
 }
 
 impl Generator {
+    /// An offline run must not fall back to another server or ask to spend.
+    pub fn runs_locally(&self) -> bool {
+        if self.paid() {
+            return false;
+        }
+        if self.gateway == "local" {
+            return true;
+        }
+        let bases = self.bases();
+        !bases.is_empty()
+            && bases.iter().all(|b| crate::http_rows::loopback(b))
+            && self.base.as_deref().is_none_or(crate::http_rows::loopback)
+    }
+
     /// The clip length to ask for: the shortest allowed duration that covers `want`, else the longest allowed.
     pub fn duration_for(&self, want: f64) -> f64 {
         let mut d = self.durations.clone();

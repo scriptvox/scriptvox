@@ -384,6 +384,17 @@ pub fn run(a: Args) -> Envelope {
             Some("Read each row's error; rerun only those rows.".into()),
         )
     };
+    if a.plan && env.ok {
+        let quote =
+            |p: &Path| format!("'{}'", p.to_string_lossy().replace(char::from(39), "'\\''"));
+        env.next = vec![format!(
+            "scriptvox batch --brief {} --rows {} --jobs {}{} --json",
+            quote(&a.brief),
+            quote(&a.rows),
+            a.jobs,
+            if a.local_only { " --local-only" } else { "" }
+        )];
+    }
     env.metrics.insert("rows".into(), json!(results.len()));
     env.with("rows", json!(results))
 }

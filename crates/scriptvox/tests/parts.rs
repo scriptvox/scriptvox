@@ -18,6 +18,7 @@ fn run(home: &Path, args: &[&str]) -> Value {
 #[test]
 fn offline_before_network_or_approval() {
     let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("a.mp4"), []).unwrap();
     for args in [
         &["fetch", "https://example.invalid/a.mp4"][..],
         &["browse", "https://example.invalid"],
@@ -25,9 +26,31 @@ fn offline_before_network_or_approval() {
         &["generate", "--prompt", "a", "--model", "kling-2.6-pro"],
         &["providers", "test", "kling-2.6-pro"],
         &["doctor", "--fix"],
+        &["connect", "mine", "--url", "https://example.invalid"],
+        &["research", "rain"],
+        &["models", "add", "org/model"],
+        &["publish", "hf", "r_123456", "--repo", "a/b"],
+        &[
+            "publish",
+            "hf",
+            "r_123456",
+            "--repo",
+            "a/b",
+            "--approve",
+            "p_test",
+        ],
+        &["publish", "youtube", "r_123456", "--approve", "p_test"],
+        &["publish", "setup", "youtube"],
+        &["judge", "a.mp4", "--endpoint", "https://example.invalid/v1"],
         &["media", "search", "ocean"],
     ] {
-        let v = run(d.path(), &[args, &["--local-only"]].concat());
+        let o = cmd(d.path())
+            .args(args)
+            .args(["--local-only", "--json"])
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(o.status.code(), Some(10), "{args:?} {v}");
         assert!(
             v["error"]["message"]
                 .as_str()
@@ -101,7 +124,8 @@ fn mcp_preserves_data_location() {
 #[test]
 fn keys_require_one_line_and_uninstall_explains_removal() {
     let d = tempfile::tempdir().unwrap();
-    for input in ["", "a b\nc", "a\nb"] {
+    assert_eq!(run(d.path(), &["keys", "remove", "nope"])["ok"], false);
+    for input in ["", "a b\nc", "a\nb", "a\0b", "\u{feff}a"] {
         cmd(d.path())
             .args(["keys", "set", "pexels", "--stdin"])
             .write_stdin(input)
@@ -183,6 +207,18 @@ fn missing_inputs_have_fixes() {
 #[test]
 fn current_help_and_next_steps() {
     let d = tempfile::tempdir().unwrap();
+    for command in ["fetch", "browse", "capture", "publish", "mcp"] {
+        let o = cmd(d.path()).args([command, "--help"]).output().unwrap();
+        assert!(
+            String::from_utf8_lossy(&o.stdout).contains("--local-only"),
+            "{command}"
+        );
+    }
+    assert!(
+        !run(d.path(), &["voices", "--preview", "af_heart", "--plan"])
+            .to_string()
+            .contains("run without --local-only")
+    );
     let make = run(d.path(), &["make"]).to_string();
     assert!(make.contains("scriptvox write") && !make.contains("v0.1"));
     assert!(!run(
@@ -260,6 +296,13 @@ fn batch_plan_and_existing_outputs() {
     ];
     let v = run(p, &[&args[..], &["--plan"]].concat());
     assert_eq!(v["ok"], true, "{v}");
+    let next = v["next"][0].as_str().unwrap();
+    assert!(
+        next.contains("scriptvox batch --brief")
+            && next.contains(args[4])
+            && !next.contains("--plan"),
+        "{next}"
+    );
     assert!(v["rows"][1]["plan_id"].is_string(), "{v}");
     assert!(!p.join("scriptvox-out").exists() && !p.join(".scriptvox").exists());
     std::fs::create_dir(p.join("scriptvox-out")).unwrap();
@@ -354,4 +397,69 @@ fn plan_checks_voice_output_and_searches() {
         ],
     );
     assert!(v.to_string().contains("reference picture"), "{v}");
+}
+
+#[test]
+fn old_run_keeps_recorded_voice_or_edge_when_local_becomes_ready() {
+    let Some(ff) = common::ready() else { return };
+    let e = common::Env::new(&ff);
+    let p = e.dir.path();
+    let (code, v) = e.make(
+        "The speaker must stay the same.",
+        "ok",
+        &["--until", "voice"],
+    );
+    assert_eq!(code, 0, "{v}");
+    let id = v["run_id"].as_str().unwrap();
+    let dir = p.join(".scriptvox/runs").join(id);
+    for name in scriptvox::kokoro_rust::PINS {
+        let pin = scriptvox::provision::pin(name).unwrap();
+        for bin in pin.bins {
+            let f = p
+                .join("data/tools")
+                .join(&pin.name)
+                .join(&pin.version)
+                .join(bin);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, []).unwrap();
+        }
+    }
+    let mut a: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("request.json")).unwrap()).unwrap();
+    assert_eq!(a["tts"], "edge");
+    assert_eq!(a["voice"], "en-US-AndrewNeural");
+    a["tts"] = Value::Null;
+    a["voice"] = Value::Null;
+    std::fs::write(dir.join("request.json"), serde_json::to_vec(&a).unwrap()).unwrap();
+    let args = ["resume", id, "--plan"];
+    let v = run(p, &args);
+    assert!(v.to_string().contains("TTS edge"), "{v}");
+    std::fs::write(
+        dir.join("receipt.json"),
+        r#"{"voice":{"engine":"edge","id":"en-US-AvaNeural"}}"#,
+    )
+    .unwrap();
+    let v = run(p, &args);
+    assert!(v.to_string().contains("TTS edge en-US-AvaNeural"), "{v}");
+    assert_eq!(
+        run(p, &["resume", id, "--plan", "--local-only"])["ok"],
+        false
+    );
+}
+
+#[test]
+fn unknown_3d_shape_lists_supported_shapes() {
+    let d = tempfile::tempdir().unwrap();
+    let v = run(
+        d.path(),
+        &[
+            "plan",
+            "--brief",
+            r#"{"tts":"none","scenes":[{"script":"The shape.","html":"template:3d","html_data":{"shape":"cube"}}]}"#,
+        ],
+    );
+    assert!(
+        v.to_string().contains("knot, torus, box, sphere or card"),
+        "{v}"
+    );
 }

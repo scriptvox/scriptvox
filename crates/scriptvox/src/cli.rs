@@ -40,7 +40,7 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub plan: bool,
 
-    /// Never use a network engine (no Edge TTS, no stock, no cloud).
+    /// Use only this machine, including free services on loopback. No Edge TTS, stock downloads or cloud calls.
     #[arg(long, global = true)]
     pub local_only: bool,
 
@@ -483,9 +483,9 @@ pub enum Cmd {
         #[arg(long)]
         offline: bool,
     },
-    /// Remove ScriptVox data (tools, worker, cache). Projects are not touched.
+    /// Inspect data and count your personas and packs. Only the standard folder can be purged.
     Uninstall {
-        /// Really delete. Without it, only show what would go.
+        /// Delete the whole standard data folder. Custom SCRIPTVOX_DATA folders and linked roots are refused.
         #[arg(long)]
         purge: bool,
     },
@@ -898,8 +898,9 @@ pub enum Cmd {
         subject: Option<String>,
         /// Keep only these parts, in time order (a later part cannot come first): "12.3-30.5,41-58.2" (seconds). Cut a talk by its transcript:
         /// pick sentences from `analyze --transcript`. Times may be M:SS, and `end` is the end: "0-2:10, 2:11.5-end" cuts
-        /// one part out. Not with --from/--to or --cut-silence. "...@copy" alone: encode only near each cut and copy the rest
-        /// (fast, no quality loss), checked frame by frame, or the normal encode with the reason.
+        /// one part out. Not with --from/--to or --cut-silence. "...@copy" copies between keyframes and checks the cut,
+        /// falling back to a normal encode with the reason. After the cut you can apply --look, --fade, --duration,
+        /// --speed (a range or reverse), --lower-third or --progress in the same command.
         #[arg(long)]
         keep: Option<String>,
         /// Cut by words: copy the `transcript.file` of `analyze --transcript`, delete words from its `words` list, and
@@ -2035,13 +2036,12 @@ pub fn command() -> clap::Command {
         "make", "generate", "remake", "resume", "batch", "dub", "export", "research", "write",
         "edit",
     ];
-    const HIDE: [&str; 6] = [
+    const HIDE: [&str; 5] = [
         "approve",
         "max_spend",
         "idempotency_key",
         "no_embed",
         "plan",
-        "local_only",
     ];
     let mut cmd = tree();
     // Hidden flags drop out of the normal list, so these commands get them back as text after it.
@@ -2108,11 +2108,40 @@ pub fn edit_options(m: &clap::ArgMatches) -> Result<Vec<String>, clap::Error> {
         .filter_map(|a| a.get_long())
         .filter(|s| *s != "out")
         .collect();
-    edit_pairs(&options)?;
+    let copy = edit
+        .get_one::<String>("keep")
+        .is_some_and(|k| k.ends_with("@copy"));
+    edit_pairs(&options, copy)?;
+    if copy
+        && edit
+            .get_one::<String>("speed")
+            .is_some_and(|s| s.trim().parse::<f64>().is_ok())
+    {
+        return Err(clap::Error::raw(clap::error::ErrorKind::ArgumentConflict,
+            "--keep ...@copy takes --speed with a range or reverse. Drop @copy for a constant speed."));
+    }
     Ok(options.into_iter().map(str::to_owned).collect())
 }
 
-fn edit_pairs(options: &[&str]) -> Result<(), clap::Error> {
+fn edit_pairs(options: &[&str], copy: bool) -> Result<(), clap::Error> {
+    if copy {
+        for &option in options {
+            if !matches!(
+                option,
+                "keep"
+                    | "look"
+                    | "fade"
+                    | "duration"
+                    | "speed"
+                    | "lower-third"
+                    | "progress"
+                    | "accent"
+            ) {
+                return Err(clap::Error::raw(clap::error::ErrorKind::ArgumentConflict,
+                    format!("--keep ...@copy and --{option} need two calls. Cut first, then edit the result.")));
+            }
+        }
+    }
     for &first in options {
         for &second in options {
             if first != second
@@ -2144,11 +2173,26 @@ fn small_edit_pair_table() {
         _ => 2,
     };
     for (i, &a) in flags.iter().enumerate() {
+        let after_copy = [
+            "keep",
+            "look",
+            "fade",
+            "duration",
+            "speed",
+            "lower-third",
+            "progress",
+            "accent",
+        ];
+        assert_eq!(
+            edit_pairs(&["keep", a], true).is_ok(),
+            after_copy.contains(&a),
+            "@copy {a}"
+        );
         for &b in &flags[i + 1..] {
             let allowed = group(a) == group(b)
                 && group(a) != 0
                 && !([a, b].contains(&"loop") && [a, b].contains(&"loop-to"));
-            assert_eq!(edit_pairs(&[a, b]).is_ok(), allowed, "{a} {b}");
+            assert_eq!(edit_pairs(&[a, b], false).is_ok(), allowed, "{a} {b}");
         }
     }
 }

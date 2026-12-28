@@ -93,6 +93,7 @@ The CLI, MCP and HTTP use the same command parser. Input, output and global cont
 | Option | Allowed with |
 |---|---|
 | stabilize | No other edit option |
+| keep with @copy | look, fade, duration, speed (range or reverse), lower-third, progress |
 | remove-bars, hold, tilt, deinterlace, loop, loop-to | Each other except loop with loop-to |
 | Other edit options | Outside these two groups, subject to each operation's own checks |
 

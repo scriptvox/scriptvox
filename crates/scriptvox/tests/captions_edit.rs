@@ -115,6 +115,20 @@ fn captions_edits_two_cues_and_the_new_run_burns_them() {
             std::fs::read_to_string(again["artifacts"]["captions_srt"].as_str().unwrap()).unwrap()
         );
     }
+    let cues = p
+        .join(v["captions_srt"].as_str().unwrap())
+        .with_extension("json");
+    assert!(cues.is_file());
+    std::fs::write(cues, "{}").unwrap();
+    for cmd in ["replay", "remake"] {
+        let (code, err) = run(
+            p,
+            &ff,
+            &[cmd, v["artifacts"]["video"].as_str().unwrap(), "--plan"],
+        );
+        assert_eq!(code, Some(2), "{err}");
+        assert!(err.to_string().contains("overwritten"));
+    }
     assert!(burned.contains("Captions are simple to fix."), "{burned}");
     // An untouched cue keeps its word times: the same karaoke tags as the parent's.
     let ass = |r: &str| {

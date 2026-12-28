@@ -71,6 +71,23 @@ pub fn scriptvox_dir(own: &str, xdg: (&str, &str), win: &str) -> PathBuf {
     if let Some(d) = env(own) {
         return std::path::absolute(&d).unwrap_or(d);
     }
+    platform_dir(&env, xdg, win)
+}
+
+/// The platform data directory, ignoring SCRIPTVOX_DATA.
+pub fn standard_data_dir() -> PathBuf {
+    platform_dir(
+        &|k| {
+            std::env::var_os(k)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        },
+        ("XDG_DATA_HOME", ".local/share"),
+        "LOCALAPPDATA",
+    )
+}
+
+fn platform_dir(env: &dyn Fn(&str) -> Option<PathBuf>, xdg: (&str, &str), win: &str) -> PathBuf {
     let os = if cfg!(windows) {
         "windows"
     } else if cfg!(target_os = "macos") {
@@ -78,7 +95,7 @@ pub fn scriptvox_dir(own: &str, xdg: (&str, &str), win: &str) -> PathBuf {
     } else {
         "linux"
     };
-    pick_dir(&env, os, xdg, win, &|p| p.exists())
+    pick_dir(env, os, xdg, win, &|p| p.exists())
 }
 
 /// Windows: `%win%\scriptvox`. macOS: `~/Library/Application Support/scriptvox`, but an XDG variable that is set wins, and a

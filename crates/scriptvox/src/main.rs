@@ -580,7 +580,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 ..
             }) if !scriptvox::generators::all()
                 .iter()
-                .any(|g| g.name == *row && g.gateway == "local") =>
+                .any(|g| g.name == *row && g.runs_locally()) =>
             {
                 Some("providers")
             }
@@ -1307,6 +1307,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             env
         }
         Some(Cmd::Keys { action: KeysCmd::Remove {provider} }) => match scriptvox::keys::remove(&provider){
+            Ok(false) if scriptvox::keys::env_var(&provider).is_none()=>Envelope::fail("keys",Exit::Usage,format!("unknown provider {provider}"),Some("Run `scriptvox keys list` for provider names.".into())),
             Ok(removed)=>Envelope::ok("keys").with("removed",json!(removed)).with("provider",json!(provider)).with("source",json!(scriptvox::keys::resolve(&provider).map(|(_,source)|source))),
             Err(e)=>Envelope::fail("keys",Exit::Error,e.to_string(),Some("Check the format and permissions of keys.toml.".into()))
         },
@@ -1675,6 +1676,14 @@ fn outside_project(command: &str, p: &std::path::Path) -> Envelope {
 
 fn media_add(dir: &std::path::Path) -> Envelope {
     use scriptvox::media::{list, Kind, MediaError};
+    if dir.is_file() {
+        return Envelope::fail(
+            "media",
+            Exit::Usage,
+            format!("{} is a file. media add needs a folder", dir.display()),
+            Some("Give the folder that contains the file, such as media add .".into()),
+        );
+    }
     let items = match list(dir, std::path::Path::new(".")) {
         Ok(i) => i,
         Err(MediaError::OutsideRoot(p)) => {
@@ -2085,7 +2094,11 @@ fn keys_set(provider: &str, stdin: bool, agent: bool) -> Envelope {
         return env;
     };
     match value {
-        Ok(v) if !v.is_empty() && !v.contains(char::is_whitespace) => {
+        Ok(v)
+            if !v.is_empty()
+                && !v
+                    .contains(|c: char| c.is_whitespace() || c.is_control() || c == '\u{feff}') =>
+        {
             match scriptvox::keys::set(provider, &v) {
                 Ok(path) => {
                     Envelope::ok("keys").with("stored", json!({"provider": provider, "file": path}))
@@ -2101,7 +2114,7 @@ fn keys_set(provider: &str, stdin: bool, agent: bool) -> Envelope {
         _ => Envelope::fail(
             "keys",
             Exit::Usage,
-            "Expected one key without spaces.",
+            "Expected one key without spaces, control characters or a byte order mark.",
             Some("Pipe a single line to keys set with --stdin.".into()),
         ),
     }
@@ -2595,12 +2608,12 @@ fn snapshot(
     };
     if !cards && !times.is_empty() {
         if let Ok(end) = ff.video_duration(&video) {
-            if let Some(t) = times.iter().find(|&&t| t < 0.0 || t >= end) {
+            if let Some(t) = times.iter().find(|&&t| t < 0.0 || t > end) {
                 return Envelope::fail(
                     "snapshot",
                     Exit::Usage,
                     format!("--at {t} is outside the video ({end:.3} s)"),
-                    Some("Choose a time from zero to just before the end.".into()),
+                    Some("Choose a time from zero through the end.".into()),
                 );
             }
         }
@@ -3100,6 +3113,7 @@ fn resume(
             Some("Run `scriptvox status` to see the runs.".into()),
         );
     };
+    restore_voice(&mut a, Some(&runs.join(parent)));
     // A parent that kept a pace has no `duration` of its own: the one its pace was fitted to is the request's.
     let was_kept = a
         .pace
@@ -3137,6 +3151,9 @@ fn resume(
             a.script = t;
         }
         a.lang = b.lang.or(a.lang);
+        if b.tts.is_some() && b.tts != a.tts {
+            a.voice = None;
+        }
         a.tts = b.tts.or(a.tts);
         a.voice = b.voice.or(a.voice);
         a.duration = b.duration.or(a.duration);
@@ -3235,7 +3252,10 @@ fn resume(
         let mut v = v;
         scriptvox::caption_look::expand(&mut v);
         match scriptvox::make::patch_request(&a, &v) {
-            Ok((b, keys)) => {
+            Ok((mut b, keys)) => {
+                if b.tts != a.tts && v.get("voice").is_none() {
+                    b.voice = None;
+                }
                 a = b;
                 patched = keys;
             }
@@ -3454,6 +3474,110 @@ fn read_recipe(cmd: &str, file: &std::path::Path) -> Result<serde_json::Value, B
     })
 }
 
+fn receipt(dir: &std::path::Path) -> Option<serde_json::Value> {
+    serde_json::from_slice(&std::fs::read(dir.join("receipt.json")).ok()?).ok()
+}
+
+// Old recipes omitted defaults. Only match local records by the plan digest, even for a renamed MP4.
+fn recipe_run(r: &serde_json::Value) -> Option<std::path::PathBuf> {
+    let plan = r["plan_id"].as_str()?;
+    std::fs::read_dir(".scriptvox/runs")
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .find(|d| receipt(d).is_some_and(|v| v["plan_id"] == plan))
+}
+
+fn restore_voice(a: &mut scriptvox::make::Args, dir: Option<&std::path::Path>) {
+    if a.voice.is_some() && a.tts.is_some() {
+        return;
+    }
+    if let Some(dir) = dir {
+        if let Some(v) = receipt(dir) {
+            a.tts = a
+                .tts
+                .take()
+                .or_else(|| v["voice"]["engine"].as_str().map(String::from));
+            a.voice = a
+                .voice
+                .take()
+                .or_else(|| v["voice"]["id"].as_str().map(String::from));
+        } else if let Ok(events) = std::fs::read_to_string(dir.join("events.jsonl")) {
+            // Stopped after the voice, before the receipt was written.
+            for line in events.lines() {
+                let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+                    continue;
+                };
+                if let Some(tts) = event["explain"]
+                    .as_str()
+                    .and_then(|s| s.split_once(": TTS "))
+                {
+                    let mut parts = tts.1.split_whitespace();
+                    if let (Some(engine), Some(id)) = (parts.next(), parts.next()) {
+                        a.tts.get_or_insert_with(|| engine.into());
+                        a.voice.get_or_insert_with(|| id.into());
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if a.tts.is_none() && a.voice.is_none() {
+        a.tts = Some("edge".into());
+    }
+}
+
+// Early caption edits reused one file per parent. Compare it to the rendered run,
+// or check its time range against the MP4 when the run folder is gone.
+fn captions_match(
+    path: &std::path::Path,
+    recipe: &serde_json::Value,
+    video: &std::path::Path,
+    dir: Option<&std::path::Path>,
+) -> bool {
+    let Ok(root) = std::path::Path::new(".").canonicalize() else {
+        return false;
+    };
+    if !path.canonicalize().is_ok_and(|p| p.starts_with(root)) {
+        return false;
+    }
+    if let Some(hash) = recipe["captions_hash"].as_str() {
+        return scriptvox::store::hash_file(path).is_ok_and(|h| h == hash);
+    }
+    if !path.to_string_lossy().ends_with("-captions.json") {
+        return true;
+    }
+    let Some(data) = std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+    else {
+        return false;
+    };
+    let Some(cues) = data["cues"].as_array().filter(|cs| !cs.is_empty()) else {
+        return false;
+    };
+    if let Some(srt) = dir.and_then(|d| std::fs::read_to_string(d.join("captions.srt")).ok()) {
+        let saved = scriptvox::caption_edit::from_srt(&srt, &[]);
+        return saved.len() == cues.len()
+            && saved.iter().zip(cues).all(|(a, b)| {
+                b["start"]
+                    .as_f64()
+                    .is_some_and(|t| (a.start - t).abs() < 0.002)
+                    && b["end"].as_f64().is_some_and(|t| (a.end - t).abs() < 0.002)
+                    && b["text"]
+                        .as_str()
+                        .is_some_and(|s| s.split_whitespace().eq(a.text.split_whitespace()))
+            });
+    }
+    let Some(end) = cues.last().and_then(|c| c["end"].as_f64()) else {
+        return false;
+    };
+    scriptvox::engine_ffmpeg::Ffmpeg::locate(true, false)
+        .and_then(|ff| ff.video_duration(video))
+        .is_ok_and(|duration| (duration - end).abs() <= 0.5)
+}
+
 /// The request of `replay` (cache only) or `remake` (provider calls allowed), from the recipe in a file. A recipe is
 /// text from a file the user may not have made, so only the video's own fields come from it. Where it is written, the
 /// run it joins, its key, the approval and the spend cap are this command's, never the recipe's.
@@ -3474,6 +3598,17 @@ fn from_recipe(
                 None,
             ))
         })?;
+    let dir = (a.voice.is_none()
+        || a.tts.is_none()
+        || (a.captions_file.is_some() && r["captions_hash"].is_null()))
+    .then(|| recipe_run(&r))
+    .flatten();
+    restore_voice(&mut a, dir.as_deref());
+    if let Some(path) = &a.captions_file {
+        if !captions_match(path, &r, file, dir.as_deref()) {
+            return Err(Box::new(Envelope::fail(cmd,Exit::Usage,format!("The caption file {} is missing or does not match this video. A later edit may have overwritten it.",path.display()),Some("Restore the original caption file from a backup or edit the original run again.".into()))));
+        }
+    }
     // The MP4 may come from someone else: its recipe does not make this machine send a request to an address in it.
     // A replay reads only the store and sends nothing.
     if let Some(m) = a
@@ -3982,66 +4117,48 @@ fn keep_from_timeline(
 fn uninstall(purge: bool) -> Envelope {
     // A trailing slash would make symlink_metadata inspect the target on Unix.
     let root: std::path::PathBuf = scriptvox::provision::data_dir().components().collect();
-    let mut owned = Vec::new();
-    let mut kept = Vec::new();
-    let mut identified = false;
-    let mut change = || -> std::io::Result<()> {
-        use std::fs;
+    let standard = scriptvox::provision::standard_data_dir();
+    let same = root == standard
+        || matches!((root.canonicalize(), standard.canonicalize()),
+        (Ok(r),Ok(s)) if r == s);
+    let linked = root.is_symlink() || (same && standard.is_symlink());
+    let safe = same && !linked;
+    let mut entries = Vec::new();
+    let mut personas = 0;
+    let mut packs = 0;
+    let mut inspect = || -> std::io::Result<()> {
+        if linked {
+            return Ok(());
+        }
         match root.symlink_metadata() {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
-            Ok(m) if m.is_symlink() => {
-                kept.push(root.clone());
-                return Ok(());
-            }
-            _ => (),
+            Ok(_) => (),
         }
-        for entry in fs::read_dir(&root)? {
+        for entry in std::fs::read_dir(&root)? {
             let entry = entry?;
-            let kind = entry.file_type()?;
-            let known = match entry.file_name().to_str().unwrap_or_default() {
-                "tools" | "worker" | "downloads" | "plugins" | "plugins-ext" | "uv-cache"
-                | "python" | "cache" | "state" | "packs" | "personas" | "music" | "mms"
-                | "serve-briefs" => kind.is_dir() || kind.is_symlink(),
-                "server.db" | "server.db-wal" | "server.db-shm" | "server.db-journal"
-                | "image-local.lock" | "models-found.json" | "clip-checks.json"
-                | "rows-proven.json" | "rank.json" | "fetch-sign-in.txt" => !kind.is_dir(),
-                _ => false,
-            };
-            if known {
-                if !kind.is_symlink() {
-                    identified |= match entry.file_name().to_str().unwrap_or_default() {
-                        "tools" => entry
-                            .path()
-                            .join("ffmpeg")
-                            .symlink_metadata()
-                            .is_ok_and(|m| m.is_dir()),
-                        "uv-cache" | "plugins-ext" | "serve-briefs" | "server.db"
-                        | "models-found.json" | "image-local.lock" | "clip-checks.json"
-                        | "rows-proven.json" | "fetch-sign-in.txt" => true,
-                        _ => false,
-                    };
+            if entry.file_type()?.is_dir() {
+                let count = || -> std::io::Result<usize> {
+                    std::fs::read_dir(entry.path())?.try_fold(0, |n, item| {
+                        Ok(n + usize::from(item?.file_type()?.is_dir()))
+                    })
+                };
+                match entry.file_name().to_str() {
+                    Some("personas") => personas = count()?,
+                    Some("packs") => packs = count()?,
+                    _ => (),
                 }
-                owned.push(entry.path())
-            } else {
-                kept.push(entry.path())
             }
+            entries.push(entry.path());
         }
-        owned.sort();
-        kept.sort();
-        if purge && identified && kept.is_empty() {
-            for path in &owned {
-                if path.symlink_metadata()?.is_dir() {
-                    fs::remove_dir_all(path)?
-                } else {
-                    fs::remove_file(path)?
-                }
-            }
-            fs::remove_dir(&root)?
+        entries.sort();
+        if purge && safe {
+            // Always delete through the standard path. remove_dir_all does not follow links within it.
+            std::fs::remove_dir_all(&standard)?;
         }
         Ok(())
     };
-    if let Err(e) = change() {
+    if let Err(e) = inspect() {
         return Envelope::fail(
             "uninstall",
             Exit::Error,
@@ -4049,32 +4166,57 @@ fn uninstall(purge: bool) -> Envelope {
             Some("Check folder permissions and run uninstall again without --purge.".into()),
         );
     }
-    let safe = identified && kept.is_empty();
+    let note = if linked {
+        format!(
+            "{} is a link or points to a linked data folder. Nothing deleted.",
+            root.display()
+        )
+    } else if !same {
+        format!(
+            "{} is a custom folder. Nothing deleted. ScriptVox cannot tell which files are yours.",
+            root.display()
+        )
+    } else {
+        format!(
+            "{} is the standard folder. Purge deletes the whole folder.",
+            root.display()
+        )
+    };
+    let manual = "Review the entries and delete the folder or selected files yourself.";
     let mut env = if safe || !purge {
         Envelope::ok("uninstall")
     } else {
-        Envelope::fail("uninstall",Exit::Usage,"Nothing deleted. The folder is shared or has no clear ScriptVox install.", Some("Check SCRIPTVOX_DATA. Move other files out of the install folder and run scriptvox uninstall again.".into()))
+        Envelope::fail("uninstall", Exit::Usage, note.clone(), Some(manual.into()))
     }
-        .with("can_purge",json!(safe))
-        .with("scriptvox_entries",json!(owned))
-        .with("note",json!("Packs and personas are items you added. Back them up before purge."))
-        .with("data", json!(root))
-        .with("kept", json!(kept))
-        .with("config", json!(scriptvox::keys::config_dir()))
-        .with(
-            "retained",
-            json!([
-                "keys.toml (use scriptvox keys remove <provider>)",
-                "serve-tokens.toml (use scriptvox serve token list and revoke)",
-                "generators.toml and other config files",
-                "installed agent skills including ~/.claude/skills",
-                "MCP client entries and backups",
-                "project folders"
-            ]),
-        )
-        .with(if purge { "removed" } else { "would_remove" }, if safe {json!(owned)} else {json!([])});
+    .with("can_purge", json!(safe))
+    .with("personas", json!(personas))
+    .with("packs", json!(packs))
+    .with(
+        "note",
+        json!(format!(
+            "{note} You added {personas} personas and {packs} packs. Back them up before purge."
+        )),
+    )
+    .with("data", json!(root))
+    .with("kept", if safe { json!([]) } else { json!(entries) })
+    .with("config", json!(scriptvox::keys::config_dir()))
+    .with(
+        "retained",
+        json!([
+            "keys.toml (use scriptvox keys remove <provider>)",
+            "serve-tokens.toml (use scriptvox serve token list and revoke)",
+            "generators.toml and other config files",
+            "installed agent skills including ~/.claude/skills",
+            "MCP client entries and backups",
+            "project folders"
+        ]),
+    )
+    .with(
+        if purge { "removed" } else { "would_remove" },
+        if safe { json!(entries) } else { json!([]) },
+    );
     if !safe {
-        env.next.push("Nothing can be removed. Check SCRIPTVOX_DATA and move other files out before trying again. A ScriptVox install must be present.".into());
+        env.next.push(manual.into());
     } else if !purge {
         env.next.push("scriptvox uninstall --purge".into());
     }

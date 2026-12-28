@@ -1606,16 +1606,15 @@ pub fn snapshot_with(
     out: &Path,
     extra: &str,
 ) -> Result<Vec<f64>, String> {
-    let (vd, _, _) = probe_durations(ff, file);
-    let total = vd.unwrap_or(1.0);
+    let (vd, _, fps) = probe_durations(ff, file);
+    let total = vd.or_else(|| ff.video_duration(file).ok()).unwrap_or(1.0);
+    // Seeking past the last frame's timestamp can return no picture.
+    let last = (total - 1.0 / fps.max(1.0)).max(0.0);
     let ts: Vec<f64> = match sheet {
         Some(n) => (0..n)
             .map(|i| total * (i as f64 + 0.5) / n as f64)
             .collect(),
-        None => times
-            .iter()
-            .map(|t| t.clamp(0.0, (total - 0.05).max(0.0)))
-            .collect(),
+        None => times.iter().map(|t| t.clamp(0.0, last)).collect(),
     };
     if ts.is_empty() {
         return Err("give --at times or --sheet N".into());
@@ -1631,7 +1630,7 @@ pub fn snapshot_with(
     for t in &ts {
         a.extend([
             "-ss".into(),
-            format!("{t:.3}"),
+            format!("{:.6}", (t * 1e6).floor() / 1e6),
             "-i".into(),
             file.to_string_lossy().into_owned(),
         ]);

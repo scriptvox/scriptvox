@@ -587,7 +587,7 @@ fn run_row(a: Args) -> Envelope {
             format!("Nearest: {}. `scriptvox providers` lists them all, or use `--model free`, `cheapest` or `best`. To add one: `scriptvox models add <hf id, local file or fal endpoint>`.", near.join(", ")),
         );
     };
-    if plan::local_only() && g.gateway != "local" {
+    if plan::local_only() && !g.runs_locally() {
         return plan::offline_stop("generate");
     }
     if let Some(b) = g

@@ -1776,6 +1776,27 @@ pub fn run(mut a: Args) -> Envelope {
             Some("Keep one of the two."),
         );
     }
+    for (i, scene) in a.scenes.iter().flatten().enumerate() {
+        if scene
+            .html
+            .as_deref()
+            .and_then(crate::browser::template_name)
+            == Some("3d")
+        {
+            if let Some(shape) = scene.html_data.as_ref().and_then(|d| d.get("shape")) {
+                if !matches!(
+                    shape.as_str(),
+                    Some("knot" | "torus" | "box" | "sphere" | "card")
+                ) {
+                    return fail(
+                        Exit::Usage,
+                        format!("scene {}: unknown 3d shape {shape}", i + 1),
+                        Some("Choose knot, torus, box, sphere or card."),
+                    );
+                }
+            }
+        }
+    }
     if let Some(n) = a.scenes.iter().flatten().position(|s| {
         s.html
             .as_ref()
@@ -3491,6 +3512,17 @@ pub fn run(mut a: Args) -> Envelope {
         Err(e) => return crate::engine_ffmpeg::locate_failure("make", e),
     };
     for p in &font_pins {
+        if a.local_only && provision::installed(p).is_none() {
+            return fail(
+                Exit::NeedsInput,
+                format!(
+                    "{}: caption font {} is missing",
+                    plan::LOCAL_ONLY_STOP,
+                    p.name
+                ),
+                Some("Run `scriptvox setup fonts` when online."),
+            );
+        }
         if let Err(e) = provision::install(p, &|m| eprintln!("scriptvox: {m}")) {
             return fail(
                 Exit::ProviderRetryable,
@@ -3517,6 +3549,9 @@ pub fn run(mut a: Args) -> Envelope {
         }
     };
     let (id, dir) = (run.id.clone(), run.dir.clone());
+    // Keep the resolved choice in both request.json and the embedded recipe.
+    a.tts = Some(voice.engine.clone());
+    a.voice = Some(voice.id.clone());
     let saved = save_request(&dir, &a);
     let milestone = |msg: &str| {
         eprintln!("scriptvox: {msg}");
@@ -5742,7 +5777,7 @@ pub fn run(mut a: Args) -> Envelope {
         {
             *m = crate::fetch::public_url(m);
         }
-        let recipe = json!({"scriptvox": env!("CARGO_PKG_VERSION"), "plan_id": plan.plan_id, "request": recipe_req}).to_string();
+        let recipe = json!({"scriptvox": env!("CARGO_PKG_VERSION"), "plan_id": plan.plan_id, "captions_hash": id_input["captions_file"], "request": recipe_req}).to_string();
         // Many scenes on a large frame: the shot track is made first, in groups of scenes, each in its own FFmpeg
         // process, and this render reads the group files (docs/specs/render-split.md).
         // `per`: the size of a group for the second attempt, after a first attempt in one process failed for memory.

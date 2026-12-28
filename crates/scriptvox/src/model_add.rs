@@ -379,7 +379,11 @@ fn pick_file(all: Vec<Sib>, want: Option<&str>, id: &str) -> Result<Sib, Refusal
 /// (the row's source, the file's first bytes)
 fn from_hf(id: &str, a: &Args) -> Result<(Source, Vec<u8>), Refusal> {
     if crate::plan::local_only() {
-        return Err(usage(crate::plan::LOCAL_ONLY_STOP, "Give a local file."));
+        return Err((
+            Exit::NeedsInput,
+            crate::plan::LOCAL_ONLY_STOP.into(),
+            "Give a local file.".into(),
+        ));
     }
     let base = hf_base();
     let page = format!("https://huggingface.co/{id}");

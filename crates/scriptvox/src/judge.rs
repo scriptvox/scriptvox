@@ -37,16 +37,13 @@ pub const NO_VISION: &str = "this step sends frames or words of your video to a 
 
 /// The vision URL, or the refusal.
 pub fn need_vision() -> Result<String, (Exit, String)> {
-    if crate::plan::local_only() {
-        return Err((Exit::NeedsInput, crate::plan::LOCAL_ONLY_STOP.to_string()));
-    }
-    vision_url().ok_or_else(|| (Exit::NeedsInput, NO_VISION.to_string()))
+    takes_vision()
 }
 
 /// The vision service for brief `judge_takes`. Under `--local-only` only a service on this machine (loopback) is used.
 pub fn takes_vision() -> Result<String, (Exit, String)> {
     let url = vision_url().ok_or_else(|| (Exit::NeedsInput, NO_VISION.to_string()))?;
-    if crate::plan::local_only() && !crate::http_rows::local_host(&url) {
+    if crate::plan::local_only() && !crate::http_rows::loopback(&url) {
         return Err((
             Exit::NeedsInput,
             format!("{}: the vision service is at {url}. Set SCRIPTVOX_VISION_URL to a service on this machine (http://127.0.0.1:<port>/v1), or run without --local-only", crate::plan::LOCAL_ONLY_STOP),
@@ -87,7 +84,7 @@ pub fn score_take(
     let mut last = String::new();
     for _ in 0..2 {
         // `takes_vision` let only a service on this machine through under --local-only.
-        let reply = if crate::plan::local_only() && !crate::http_rows::local_host(endpoint) {
+        let reply = if crate::plan::local_only() && !crate::http_rows::loopback(endpoint) {
             return Err((Exit::NeedsInput, crate::plan::LOCAL_ONLY_STOP.to_string()));
         } else {
             post(endpoint, &body)?
@@ -148,7 +145,7 @@ pub fn first_is_better(
     });
     let mut last = String::new();
     for _ in 0..2 {
-        if crate::plan::local_only() && !crate::http_rows::local_host(endpoint) {
+        if crate::plan::local_only() && !crate::http_rows::loopback(endpoint) {
             return Err((Exit::NeedsInput, crate::plan::LOCAL_ONLY_STOP.to_string()));
         }
         let reply = post(endpoint, &body)?;
@@ -416,7 +413,7 @@ pub fn grab(ff: &Ffmpeg, video: &Path, t: f64, width: u32, out: &Path) -> Result
 
 /// POST a chat request to `<endpoint>/chat/completions` and return the reply text. Exit 5 when a retry is safe.
 pub fn ask(endpoint: &str, body: &Value) -> Result<String, (Exit, String)> {
-    if crate::plan::local_only() {
+    if crate::plan::local_only() && !crate::http_rows::loopback(endpoint) {
         return Err((Exit::NeedsInput, crate::plan::LOCAL_ONLY_STOP.to_string()));
     }
     post(endpoint, body)
@@ -509,13 +506,6 @@ pub fn burned_text(
 }
 
 pub fn run(a: Args) -> Envelope {
-    if crate::plan::local_only() {
-        return fail(
-            Exit::NeedsInput,
-            crate::plan::LOCAL_ONLY_STOP,
-            "Run without --local-only, or look at `scriptvox snapshot --sheet 9` yourself.",
-        );
-    }
     let Some(endpoint) = a.endpoint.clone().or_else(vision_url) else {
         return fail(
             Exit::NeedsInput,
@@ -523,6 +513,9 @@ pub fn run(a: Args) -> Envelope {
             "Set the vision service, or look at `scriptvox snapshot --sheet 9` yourself.",
         );
     };
+    if crate::plan::local_only() && !crate::http_rows::loopback(&endpoint) {
+        return crate::plan::offline_stop("judge");
+    }
     if !(2..=12).contains(&a.frames) {
         return fail(Exit::Usage, "--frames must be 2 to 12", "Use --frames 6.");
     }

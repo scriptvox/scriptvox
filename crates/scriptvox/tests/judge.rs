@@ -73,6 +73,7 @@ fn a_weak_frame_fails_with_its_fix() {
             "brief.txt",
             "--frames",
             "2",
+            "--local-only",
             "--endpoint",
             &base,
             "--json",

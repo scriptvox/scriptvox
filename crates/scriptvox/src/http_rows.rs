@@ -348,6 +348,17 @@ pub fn agent_public(timeout_s: u64, ca: Option<&str>) -> Result<ureq::Agent, Str
     ))
 }
 
+/// Match the same loopback addresses admitted by the local-only transport.
+pub fn loopback(url: &str) -> bool {
+    url.parse::<ureq::http::Uri>().is_ok_and(|uri| {
+        let host = uri.host().unwrap_or_default().trim_matches(['[', ']']);
+        host == "localhost"
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    })
+}
+
 #[derive(Debug)]
 struct PublicResolver;
 

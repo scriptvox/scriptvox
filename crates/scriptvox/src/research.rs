@@ -1763,10 +1763,7 @@ pub fn run(a: Args) -> Envelope {
         );
     }
     if a.local_only {
-        return usage(
-            format!("{}.", crate::plan::LOCAL_ONLY_STOP),
-            "Run research without --local-only: it reads pages from the network.",
-        );
+        return crate::plan::offline_stop("research");
     }
     let (rows, row_errors) = search_rows();
     // One call for the search terms, then one for each part of each page.

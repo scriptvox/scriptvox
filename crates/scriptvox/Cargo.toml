@@ -36,8 +36,8 @@ unicode-normalization = "0.1.26"
 # The OS random source, the same on every platform (OAuth verifier and state). Already in the tree through rand_core.
 getrandom = "0.3"
 
-# PR_SET_PDEATHSIG: an FFmpeg child dies with ScriptVox. Already in the tree (getrandom, wait-timeout and others).
-[target.'cfg(target_os = "linux")'.dependencies]
+# access() for output permissions. On Linux, PR_SET_PDEATHSIG: an FFmpeg child dies with ScriptVox. Already in the tree (getrandom, wait-timeout and others).
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]

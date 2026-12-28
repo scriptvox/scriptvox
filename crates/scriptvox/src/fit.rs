@@ -19,8 +19,7 @@ pub fn words_per_s(lang: &str, engine: &str) -> f64 {
         // Chinese and Japanese count characters (one word each, docs/specs/languages-cjk.md).
         return match lang {
             "ar" => 1.8,
-            "zh" => 5.0,
-            "ja" => 6.0,
+            "zh" | "ja" => 5.0,
             _ => 2.5,
         };
     }
@@ -547,6 +546,7 @@ mod tests {
         assert_eq!(words_per_s("ja", "edge"), 5.2);
         assert_eq!(words_per_s("ko", "edge"), 1.9);
         assert_eq!(words_per_s("zh", "none"), 5.0);
+        assert_eq!(words_per_s("ja", "none"), 5.0);
         assert_eq!(words_per_s("it", "edge"), 2.85);
         // Italian, Russian and Turkish write "3,5" for a decimal.
         assert_eq!(read_words("3,5", "ru"), 3);

@@ -557,6 +557,17 @@ fn edit_exits_3_and_keeps_the_file_when_sound_and_picture_drift() {
         v["error"]["message"].as_str().unwrap().contains("av_drift"),
         "{v}"
     );
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("short.mp4 ends 2.0 s early"),
+        "{v}"
+    );
+    assert!(
+        v["error"]["fix"].as_str().unwrap().contains("--keep"),
+        "{v}"
+    );
     let kept = v["artifacts"]["video"].as_str().unwrap();
     assert!(std::path::Path::new(kept).is_file(), "the file stays: {v}");
     let (code, v) = run("even.mp4");
@@ -2445,7 +2456,7 @@ fn keep_at_copy_copies_and_falls_back() {
         String::from_utf8_lossy(&o.stdout)
     );
     assert!(String::from_utf8_lossy(&o.stdout).contains("not a media file"));
-    // With another option it is refused.
+    // An invalid fade value is still refused.
     let o = common::bin()
         .current_dir(d.path())
         .env("SCRIPTVOX_FFMPEG", &ff)
@@ -2461,6 +2472,56 @@ fn keep_at_copy_copies_and_falls_back() {
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn copy_then_edit_pairs_change_the_kept_frames() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    common::ffmpeg(&ff, p, &[
+        "-f","lavfi","-i","color=c=red:s=320x240:r=30:d=8,drawbox=c=lime:t=fill:enable='between(t,2,4)',drawbox=c=blue:t=fill:enable='between(t,4,6)'",
+        "-f","lavfi","-i","sine=d=8","-c:v","libx264","-g","30","-bf","2","-c:a","aac","pair.mp4"
+    ]);
+    for (flags, t) in [
+        (&["--look", "mono"][..], 1.0),
+        (&["--fade", "0.5"], 0.0),
+        (&["--duration", "6"], 2.4),
+        (&["--speed", "0-2@0.5"], 2.4),
+        (&["--speed", "reverse"], 1.0),
+        (&["--lower-third", "Mona|Editor"], 1.0),
+        (&["--progress"], 1.0),
+    ] {
+        let base = [
+            "edit", "pair.mp4", "--keep", "2-6@copy", "--out", "both.mp4",
+        ];
+        let (code, v) = rv(&ff, p, &[&base[..], flags].concat());
+        assert_eq!(code, Some(0), "{flags:?} {v}");
+        assert_eq!(v["smart_cut"]["used"], true, "{flags:?} {v}");
+        assert_eq!(v["smart_cut"]["frames"], 120, "{v}");
+        let frame = common::frame(&ff, &p.join("both.mp4"), t, (320, 240));
+        let [r, g, b, _] = frame[320 * 20 + 20];
+        match flags[0] {
+            "--look" => assert!(r > 80 && r.abs_diff(g) < 5 && g.abs_diff(b) < 5),
+            "--fade" => assert!(r.max(g).max(b) < 10),
+            "--speed" if flags[1] == "reverse" => assert!(b > 200 && g < 30),
+            "--progress" => assert!(
+                g > 200
+                    && frame[239 * 320..239 * 320 + 60]
+                        .iter()
+                        .any(|px| px[0] > 200)
+            ),
+            "--lower-third" => assert!(
+                g > 200
+                    && frame[120 * 320..]
+                        .iter()
+                        .filter(|px| px[1] < 200 || px[0] > 100)
+                        .count()
+                        > 100
+            ),
+            _ => assert!(g > 200 && b < 30, "{flags:?} {v}"),
+        }
+    }
 }
 
 // Licence backlog row 11: `--caption-size large@auto` works on the input as it is, and needs the face finder.
@@ -2833,8 +2894,13 @@ fn edit_reports_bad_inputs_before_rendering() {
         &["-f", "lavfi", "-i", "color=s=320x180:d=2", "in.mp4"],
     );
     common::ffmpeg(&ff, p, &["-f", "lavfi", "-i", "sine=d=1", "sound.wav"]);
+    std::fs::write(p.join("bad.srt"), "no timing here").unwrap();
     for (flags, word) in [
         (&["--captions"][..], "no sound"),
+        (&["--cut-silence"], "no sound"),
+        (&["--captions-file", "missing.srt"], "missing.srt"),
+        (&["--captions-file", "bad.srt"], "bad.srt"),
+        (&["--sfx", "pop@50"], "after the end"),
         (&["--cut-fillers"], "no sound"),
         (&["--loudness"], "no sound"),
         (&["--keep", "3-4"], "after the end"),
@@ -2842,6 +2908,7 @@ fn edit_reports_bad_inputs_before_rendering() {
         (&["--hook", ""], "--hook"),
         (&["--lower-third", " "], "--lower-third"),
         (&["--logo", "sound.wav"], "--logo"),
+        (&["--logo", "in.mp4"], "in.mp4 is a video"),
         (&["--logo", "missing.png"], "--logo"),
         (&["--duration", "10"], "speed stays"),
         (&["--look", "mono", "--out", "in.mp4/sub.mp4"], "--out"),
@@ -2853,6 +2920,57 @@ fn edit_reports_bad_inputs_before_rendering() {
         assert_eq!(plan_code, code, "{plan}");
         assert_eq!(plan["error"], v["error"], "{plan}");
         assert!(v["error"].to_string().contains(word), "{v}");
+    }
+    let args = [
+        "edit",
+        "in.mp4",
+        "--reframe",
+        "9:16",
+        "--track",
+        "--local-only",
+    ];
+    let (code, v) = rv(&ff, p, &args);
+    assert_eq!(code, Some(10), "{v}");
+    let (preview, plan) = rv(&ff, p, &[&args[..], &["--plan"]].concat());
+    assert_eq!(preview, code, "{plan}");
+    assert_eq!(plan["error"], v["error"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn edit_and_join_refuse_a_read_only_output_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    clip(&ff, p, "one.mp4");
+    clip(&ff, p, "two.mp4");
+    let dir = p.join("locked");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // A privileged test process can write even with all write bits cleared.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    for args in [
+        &["edit", "one.mp4", "--look", "mono", "--plan"][..],
+        &["edit", "one.mp4", "--look", "mono"],
+        &["join", "one.mp4", "two.mp4", "--transition", "cut"],
+    ] {
+        let (code, v) = rv(&ff, p, &[args, &["--out", "locked/sub/out.mp4"]].concat());
+        assert_eq!(code, Some(2), "{v}");
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("locked/sub/out.mp4"),
+            "{v}"
+        );
+        assert!(
+            v["error"]["fix"].as_str().unwrap().contains("writable"),
+            "{v}"
+        );
+        assert!(!dir.join("sub").exists());
     }
 }
 
@@ -2875,7 +2993,54 @@ fn missing_media_folder_and_snapshot_range_have_fixes() {
         );
     }
     clip(&ff, p, "in.mp4");
-    for at in ["--at=-3", "--at=99", "--at=0,99"] {
+    let (code, v) = rv(&ff, p, &["media", "add", "in.mp4"]);
+    assert_eq!(code, Some(2), "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("in.mp4 is a file"),
+        "{v}"
+    );
+    assert!(
+        v["error"]["fix"].as_str().unwrap().contains("folder"),
+        "{v}"
+    );
+    for extra in [&["--plan"][..], &[]] {
+        let (code, v) = rv(
+            &ff,
+            p,
+            &[&["edit", "in.mp4", "--look", "mono@50-60"][..], extra].concat(),
+        );
+        assert_eq!(code, Some(0), "{v}");
+        assert!(
+            v["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["gate"] == "look_time" && f["status"] == "warn"),
+            "{v}"
+        );
+    }
+    let (code, v) = rv(&ff, p, &["snapshot", "in.mp4", "--at", "3"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["frames"][0]["t"], 2.96);
+    common::ffmpeg(
+        &ff,
+        p,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=320x240:r=60:d=1,drawbox=c=blue:t=fill:enable='eq(n,59)'",
+            "last.mp4",
+        ],
+    );
+    let (code, v) = rv(&ff, p, &["snapshot", "last.mp4", "--at", "1"]);
+    assert_eq!(code, Some(0), "{v}");
+    let image = p.join(v["artifacts"]["image"].as_str().unwrap());
+    assert!(common::frame(&ff, &image, 0., (360, 270))[0][2] > 200);
+    for at in ["--at=-3", "--at=3.001", "--at=99", "--at=0,99"] {
         let (code, v) = rv(&ff, p, &["snapshot", "in.mp4", at]);
         assert_eq!(code, Some(2), "{v}");
         assert!(v["error"].to_string().contains("--at"), "{v}");

@@ -1345,7 +1345,28 @@ const REVERSE_MAX_S: f64 = 60.0;
 /// Raw frames of a reversed part: 60 s of 1080p at 30 fps is 5.6 GB.
 const REVERSE_MAX_BYTES: f64 = 6e9;
 
-fn check_timing(a: &Args, kept: f64, warnings: &mut Vec<serde_json::Value>) -> Option<Envelope> {
+fn check_timing(
+    a: &Args,
+    kept: f64,
+    sfx: &[crate::edit_sfx::Cue],
+    look_at: Option<(f64, f64)>,
+    warnings: &mut Vec<serde_json::Value>,
+) -> Option<Envelope> {
+    if let Some((start, _)) = look_at.filter(|(start, _)| *start >= kept) {
+        warnings.push(json!({"gate":"look_time","status":"warn",
+            "detail":format!("--look starts at {start:.2} s, outside the edited video ({kept:.2} s). No frames changed colour."),
+            "fix":"Start the look before the end of the edited video."}));
+    }
+    if let Some(c) = sfx.iter().find(|c| c.at > kept) {
+        return Some(fail(
+            Exit::Usage,
+            format!(
+                "--sfx {}@{}: the time is after the end of the video ({kept:.2} s)",
+                c.name, c.at
+            ),
+            &format!("Give a time from 0 to {kept:.2}."),
+        ));
+    }
     if let Some(d) = a.fade {
         if !(0.2..=3.0).contains(&d) || 2.0 * d > kept {
             return Some(fail(
@@ -1486,33 +1507,41 @@ pub fn run(mut a: Args) -> Envelope {
         );
     }
     if a.out.is_some() {
-        let folder = made
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        if let Some(parent) = folder.ancestors().find(|p| p.exists() && !p.is_dir()) {
+        let check = crate::fs_safe::check_output(&made).and_then(|()| {
+            if let Some(folder) = made
+                .parent()
+                .filter(|p| !a.plan && !p.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(folder)?;
+            }
+            Ok(())
+        });
+        if let Err(e) = check {
             return fail(
                 Exit::Usage,
-                format!("Cannot write --out. {} is not a folder", parent.display()),
+                format!("Cannot write --out {}: {e}", made.display()),
                 "Choose a writable output folder.",
             );
-        }
-        if !a.plan {
-            if let Err(e) = std::fs::create_dir_all(folder).and_then(|()| {
-                let probe = folder.join(format!(".scriptvox-write-{}", std::process::id()));
-                drop(std::fs::File::create_new(&probe)?);
-                std::fs::remove_file(probe)
-            }) {
-                return fail(
-                    Exit::Usage,
-                    format!("Cannot write --out in {}: {e}", folder.display()),
-                    "Choose a writable output folder.",
-                );
-            }
         }
     }
     a.out = Some(made);
     // `--keep "0:10-0:25@copy"`: the source's own packets between keyframes (`smartcut.rs`, licence backlog row 9).
+    // Combined cuts are checked with the other options first. The packet copy
+    // runs after the preview boundary, before any result filters.
+    let copy_first = a.keep.as_deref().is_some_and(|k| k.ends_with("@copy"))
+        && (a.look.is_some()
+            || a.fade.is_some()
+            || a.duration.is_some()
+            || a.speed_ranges.is_some()
+            || a.lower_third.is_some()
+            || a.progress);
+    if copy_first {
+        a.keep = a
+            .keep
+            .as_deref()
+            .and_then(|k| k.strip_suffix("@copy"))
+            .map(str::to_owned);
+    }
     let mut smart_note = None;
     if let Some(k) = a
         .keep
@@ -1817,6 +1846,7 @@ pub fn run(mut a: Args) -> Envelope {
     if let Some(env) = crate::media_gate::refuse("edit", media) {
         return env;
     }
+    let original = a.input.clone();
     let hdr = if a.plan && !a.enhance && !a.alpha && a.background.is_none() {
         None
     } else {
@@ -1833,6 +1863,7 @@ pub fn run(mut a: Args) -> Envelope {
     };
     // Apply silence in the local audio filters. Keep the original input for
     // metadata, provider requests, approvals and retries.
+    let mut source_gap = None;
     let mut padded = None;
     if a.input.is_file() {
         if let Ok(ff) = Ffmpeg::locate(a.use_system, true) {
@@ -1840,7 +1871,13 @@ pub fn run(mut a: Args) -> Envelope {
                 // By its bytes: ffprobe reads no size from a PNG that is named .jpg.
                 let picture = match crate::media_gate::check(logo).map(|p| p.kind) {
                     Ok(crate::media_gate::Kind::Picture) => true,
-                    Ok(crate::media_gate::Kind::Clip) => ff.shown_size(logo).is_some(),
+                    Ok(crate::media_gate::Kind::Clip) if ff.shown_size(logo).is_some() => {
+                        return fail(
+                            Exit::Usage,
+                            format!("--logo {} is a video", logo.display()),
+                            "Save a still frame as a PNG and give that file to --logo.",
+                        )
+                    }
                     _ => false,
                 };
                 if !picture {
@@ -1852,6 +1889,7 @@ pub fn run(mut a: Args) -> Envelope {
                 }
             }
             if (a.cut_fillers
+                || a.cut_silence
                 || a.cut_retakes
                 || a.loudness
                 || (a.captions.is_some() && a.captions_file.is_none() && a.words.is_none()))
@@ -1860,12 +1898,15 @@ pub fn run(mut a: Args) -> Envelope {
             {
                 return fail(
                     Exit::Usage,
-                    "the video has no sound",
+                    format!("{}: the video has no sound", a.input.display()),
                     "Give a video with sound or use --captions-file for timed words.",
                 );
             }
             if let (Some(v), Some(sound), fps) = crate::gates::probe_durations(&ff, &a.input) {
                 let gap = v - sound;
+                if gap > 1.0 {
+                    source_gap = Some((original, gap));
+                }
                 if !a.plan && gap > 1.0 / fps + 0.001 && gap <= 1.0 {
                     padded = Some((v, gap));
                 }
@@ -1891,7 +1932,7 @@ pub fn run(mut a: Args) -> Envelope {
                 return *env;
             }
         };
-        let mut env = run_sdr(a, pad_to.is_some());
+        let mut env = run_sdr(a, pad_to.is_some(), copy_first, source_gap);
         if let Some(n) = smart_note {
             env = env.with("smart_cut", n);
         }
@@ -1908,7 +1949,12 @@ pub fn run(mut a: Args) -> Envelope {
     env
 }
 
-fn run_sdr(mut a: Args, pad_audio: bool) -> Envelope {
+fn run_sdr(
+    mut a: Args,
+    pad_audio: bool,
+    copy_first: bool,
+    source_gap: Option<(PathBuf, f64)>,
+) -> Envelope {
     if a.cut_still {
         if a.cut_silence {
             return fail(
@@ -2341,6 +2387,24 @@ fn run_sdr(mut a: Args, pad_audio: bool) -> Envelope {
             "Add --reframe 9:16.",
         );
     }
+    if a.track {
+        if let Err((exit, e)) = crate::judge::need_vision() {
+            return fail(
+                exit,
+                e,
+                "Set up a vision service or drop --track for a centre crop.",
+            );
+        }
+    }
+    if let Some(file) = &a.captions_file {
+        if let Err(e) = read_caption_file(file) {
+            return fail(
+                Exit::Usage,
+                format!("--captions-file: {e}"),
+                "Give a readable SRT or JSON file with timed words.",
+            );
+        }
+    }
     if !a.input.is_file() {
         return fail(
             Exit::Usage,
@@ -2571,14 +2635,22 @@ fn run_sdr(mut a: Args, pad_audio: bool) -> Envelope {
             );
         };
         if !ff.has_stream(&a.input, "audio") {
-            return fail(Exit::Usage, "the video has no sound", "Drop --clean-voice.");
+            return fail(
+                Exit::Usage,
+                format!("{}: the video has no sound", a.input.display()),
+                "Drop --clean-voice.",
+            );
         }
         Some(f)
     } else {
         None
     };
     if wanted.is_some() && !ff.has_stream(&a.input, "audio") {
-        return fail(Exit::Usage, "the video has no sound", "Drop --bleep.");
+        return fail(
+            Exit::Usage,
+            format!("{}: the video has no sound", a.input.display()),
+            "Drop --bleep.",
+        );
     }
     let mut retake_info = None;
     let mut edit_warnings = vec![];
@@ -2710,7 +2782,7 @@ fn run_sdr(mut a: Args, pad_audio: bool) -> Envelope {
         } else if let Some(speed) = a.speed {
             kept /= speed;
         }
-        if let Some(e) = check_timing(&a, kept, &mut edit_warnings) {
+        if let Some(e) = check_timing(&a, kept, &sfx, look_at, &mut edit_warnings) {
             return e;
         }
         let mut env = preview(&a);
@@ -2731,6 +2803,45 @@ fn run_sdr(mut a: Args, pad_audio: bool) -> Envelope {
         .to_string();
     let work = PathBuf::from(".scriptvox/edit").join(&stem);
     let _ = std::fs::create_dir_all(&work);
+    struct CopyWork(PathBuf);
+    impl Drop for CopyWork {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _copy_work;
+    let mut smart_cut = None;
+    let source_seconds = total;
+    let mut copied_cuts = 0;
+    let mut total = total;
+    if let Some(parts) = keep_parts.as_deref().filter(|_| copy_first) {
+        let dir = work.join(format!("copy-{}", std::process::id()));
+        if let Err(e) = std::fs::create_dir(&dir) {
+            return fail(
+                Exit::Error,
+                format!("Cannot create {}: {e}", dir.display()),
+                "Choose a writable project folder.",
+            );
+        }
+        _copy_work = CopyWork(dir.clone());
+        let cut = dir.join("kept.mp4");
+        match crate::smartcut::run(&ff, &a.input, parts, &cut, &dir) {
+            Ok(info) => {
+                total = ff
+                    .duration(&cut)
+                    .unwrap_or_else(|_| parts.iter().map(|(s, e)| e - s).sum());
+                smart_cut = Some(info);
+                copied_cuts = parts.len().saturating_sub(1);
+                a.input = cut;
+                keep_parts = None;
+            }
+            Err(reason) => {
+                smart_cut = Some(
+                    json!({"used":false,"reason":reason,"note":"encoded the normal way instead"}),
+                );
+            }
+        }
+    }
     let mut sync_info = None;
     if let (true, Some(file)) = (a.captions_sync, a.captions_file.clone()) {
         match sync_captions(&ff, &a, &file, total, &work) {
@@ -2836,7 +2947,7 @@ fn run_sdr(mut a: Args, pad_audio: bool) -> Envelope {
         af.push(f);
     }
     let mut kept = total;
-    let mut cuts = 0;
+    let mut cuts = copied_cuts;
     let silence_log = |min: f64| {
         ff.command()
             .args(["-hide_banner", "-nostdin"])
@@ -3219,7 +3330,7 @@ fn run_sdr(mut a: Args, pad_audio: bool) -> Envelope {
             .to_string()
     };
     let mut args = seek.clone();
-    if let Some(e) = check_timing(&a, kept, &mut edit_warnings) {
+    if let Some(e) = check_timing(&a, kept, &sfx, look_at, &mut edit_warnings) {
         return e;
     }
     args.extend(["-i".into(), abs(&a.input)]);
@@ -3456,18 +3567,6 @@ fn run_sdr(mut a: Args, pad_audio: bool) -> Envelope {
     // After the cuts, the speed and the bed, so each time is a time of the result.
     let mut sfx_info = None;
     if !sfx.is_empty() {
-        let got = ff.duration(&out).unwrap_or(kept);
-        if let Some(c) = sfx.iter().find(|c| c.at > got) {
-            let _ = std::fs::remove_file(&out);
-            return fail(
-                Exit::Usage,
-                format!(
-                    "--sfx {}@{}: the time is after the end of the video ({got:.2} s)",
-                    c.name, c.at
-                ),
-                &format!("Give a time from 0 to {got:.2}."),
-            );
-        }
         match crate::edit_sfx::add(&ff, &out, &sfx, a.sfx_level.as_deref()) {
             Ok(v) => sfx_info = Some(v),
             Err(e) => {
@@ -3482,6 +3581,9 @@ fn run_sdr(mut a: Args, pad_audio: bool) -> Envelope {
     }
     let loud = master(&ff, &out);
     let mut env = Envelope::ok("edit");
+    if let Some(info) = smart_cut {
+        env = env.with("smart_cut", info);
+    }
     // The edit's own sync check: a cut that shifts sound against picture shows here, not only in a later `check`.
     // Only av_drift: the other gates judge a made video, and a talk with a still camera is not a slideshow.
     if !ff.has_stream(&out, "video") {
@@ -3492,7 +3594,20 @@ fn run_sdr(mut a: Args, pad_audio: bool) -> Envelope {
         );
     }
     match crate::gates::check(&ff, &out) {
-        Ok(found) => {
+        Ok(mut found) => {
+            if let Some((input, gap)) = source_gap {
+                if let Some(f) = found
+                    .iter_mut()
+                    .find(|f| f.gate == "av_drift" && f.status == "fail")
+                {
+                    f.detail = format!(
+                        "The sound in {} ends {gap:.1} s early. Result: {}",
+                        input.display(),
+                        f.detail
+                    );
+                    f.fix = Some("Restore the missing sound in the source or trim the picture with --keep to the end of its sound.".into());
+                }
+            }
             env.findings = found
                 .iter()
                 .filter(|f| f.gate == "av_drift")
@@ -3767,7 +3882,7 @@ fn run_sdr(mut a: Args, pad_audio: bool) -> Envelope {
     );
     env.metrics.insert(
         "seconds_before".into(),
-        json!((total * 100.0).round() / 100.0),
+        json!((source_seconds * 100.0).round() / 100.0),
     );
     // The file's real length: `kept` is the plan, and a cut lands on frames.
     env.metrics

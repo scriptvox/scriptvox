@@ -101,7 +101,7 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 /// The scopes of `MILESTONE-API.md`: read, write (runs and edits), spend (approve a paid plan), admin (tokens).
-const SCOPES: [&str; 4] = ["read", "write", "spend", "admin"];
+pub(crate) const SCOPES: [&str; 4] = ["read", "write", "spend", "admin"];
 
 /// `<config>/serve-tokens.toml`, mode 0600: one row per token, with only the sha256 of the token.
 #[derive(serde::Serialize, serde::Deserialize, Default)]
@@ -1173,13 +1173,17 @@ fn api(cx: &Cx, req: &Req, parts: &[&str], body: &Value) -> Resp {
         ("POST", ["v1", "tools", name]) => tool(cx, name, body),
         ("POST", ["v1", "chat"]) => crate::serve_chat::chat(cx, body),
         ("POST", ["v1", "tokens"]) => {
-            let scopes: Vec<String> = body["scopes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|s| s.as_str().map(String::from))
-                .collect();
-            match token_add(&scopes, body["name"].as_str()) {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct TokenRequest {
+                scopes: Vec<String>,
+                name: Option<String>,
+            }
+            let request = match serde_json::from_value::<TokenRequest>(body.clone()) {
+                Ok(r) => r,
+                Err(e) => return problem(400, &format!("Invalid token request: {e}")),
+            };
+            match token_add(&request.scopes, request.name.as_deref()) {
                 Ok((row, t)) => json_resp(
                     200,
                     &json!({"ok": true, "id": row.id, "scopes": row.scopes, "token": t,

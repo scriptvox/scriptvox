@@ -263,7 +263,7 @@ pub fn choose(
         } else if fits.iter().any(|v| v.engine == crate::mms::ENGINE) {
             format!("Install the local voice of '{lang}' once: `scriptvox setup voice-mms --lang {lang}` (about 145 MB for the language, and the plugin's packages once).")
         } else if fits.iter().any(|v| !v.network) {
-            "Install the local voice once: `scriptvox setup voice-local` (about 180 MB; includes GPL-3.0 parts in a separate process). Or run without --local-only (Edge is a network option).".to_string()
+            "Install the local voice once: `scriptvox setup voice-local` (about 180 MB; includes GPL-3.0 parts in a separate process).".to_string()
         } else {
             format!("This selection needs the network. Run `scriptvox voices --lang {lang}` and choose a ready local voice. Edge is a network option: run without --local-only.")
         };

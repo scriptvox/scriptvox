@@ -123,8 +123,26 @@ fn op(&(_, path, scope, id, summary, body): &Route) -> Value {
         o["requestBody"] = json!({"required": true,
             "content": {"application/json": {"schema": {"$ref": format!("#/components/schemas/{b}")}}}});
     }
-    if matches!(id, "run_timeline" | "run_captions_edit") {
-        o["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":edit_schema(id=="run_captions_edit")}}});
+    let schema = match id {
+        "token_add" => Some(
+            json!({"type":"object","additionalProperties":false,"required":["scopes"],
+            "properties":{"name":{"type":"string","maxLength":64},"scopes":{"type":"array","minItems":1,
+            "items":{"type":"string","enum":crate::serve::SCOPES}}}}),
+        ),
+        "tool" => Some(
+            json!({"type":"object","description":"MCP arguments for this tool. See GET /v1/tools for the input schema.","additionalProperties":true}),
+        ),
+        "chat" => Some(json!({"oneOf":[
+            {"type":"object","required":["message"],"properties":{"message":{"type":"string","minLength":1,"maxLength":4000},
+            "run":{"type":"string"},"messages":{"type":"array","maxItems":200,"items":{"type":"object"}},"approve":{"type":"string"}}},
+            {"type":"object","required":["confirm"],"properties":{"confirm":{"type":"string"}}}
+        ]})),
+        "run_timeline" | "run_captions_edit" => Some(edit_schema(id == "run_captions_edit")),
+        _ => None,
+    };
+    if let Some(schema) = schema {
+        o["requestBody"] =
+            json!({"required":true,"content":{"application/json":{"schema":schema}}});
     }
     if id == "run" {
         o["requestBody"]["content"]["application/json"]["schema"] = json!({"oneOf": [
@@ -207,6 +225,13 @@ mod tests {
     #[test]
     fn every_ref_resolves_and_every_route_is_there() {
         let doc = spec();
+        for path in ["/v1/tokens", "/v1/tools/{name}", "/v1/chat"] {
+            assert!(
+                doc["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"]
+                    .is_object(),
+                "{path}"
+            );
+        }
         let mut all = vec![];
         refs(&doc, &mut all);
         assert!(all.len() > 20, "{}", all.len());

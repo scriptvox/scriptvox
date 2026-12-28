@@ -1058,6 +1058,12 @@ fn a_free_self_hosted_row_is_picked_first_and_needs_no_approval() {
     assert_eq!(gen[0]["tool"], "video.gen.wan22-ti2v-5b-self", "{v}");
     assert_eq!(v["metrics"]["cost_usd"], 0.0);
     // `generate` on the free row runs with no --approve, and the ledger commits $0.
+    let config = e.dir.path().join("gen.toml");
+    let rows = std::fs::read_to_string(&config).unwrap().replace(
+        "https://gen.example.invalid/scriptvox-gen",
+        &format!("http://127.0.0.1:{}", e.fake.port),
+    );
+    std::fs::write(config, rows).unwrap();
     let mut c = common::bin();
     c.current_dir(e.dir.path())
         .env("SCRIPTVOX_GENERATORS", e.dir.path().join("gen.toml"))
@@ -1069,6 +1075,7 @@ fn a_free_self_hosted_row_is_picked_first_and_needs_no_approval() {
         .env("SCRIPTVOX_SELFHOST_KEY", "test-fal-key")
         .env_remove("CLAUDECODE")
         .args([
+            "--local-only",
             "generate",
             "--model",
             "wan22-ti2v-5b-self",
