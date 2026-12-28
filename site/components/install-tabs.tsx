@@ -5,7 +5,7 @@ const ROUTES = [
   { name: 'Linux and macOS', cmd: 'curl -fsSL https://github.com/scriptvox/scriptvox/releases/latest/download/install.sh | sh' },
   { name: 'Homebrew', cmd: 'brew install scriptvox/tap/scriptvox' },
   { name: 'Scoop', cmd: 'scoop bucket add scriptvox https://github.com/scriptvox/scriptvox\nscoop install scriptvox' },
-  { name: 'Ubuntu and Debian', cmd: 'sudo apt install ./scriptvox_0.1.0_amd64.deb' },
+  { name: 'Ubuntu and Debian', cmd: 'sudo apt install ./scriptvox_0.2.0_amd64.deb' },
   { name: 'Windows', cmd: 'irm https://github.com/scriptvox/scriptvox/releases/latest/download/install.ps1 -OutFile install.ps1\npowershell -ExecutionPolicy Bypass -File install.ps1' },
 ];
 

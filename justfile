@@ -103,8 +103,9 @@ notices:
     {{cargo}} about generate -m crates/scriptvox/Cargo.toml licenses/about.hbs -o licenses/THIRD_PARTY.md
 
 # Release gate: CI green, generated files fresh, every launch asset present (PLAN-R1 §7, step 19).
-release-check version="0.1.0":
+release-check version="0.2.0":
     just ci
+    cargo deny check advisories
     @missing=0; for f in docs/launch/hero-en.mp4 docs/launch/hero-ar.mp4 docs/launch/kill-and-resume.gif docs/launch/session-s4.gif docs/release/windows11-checklist.md docs/release/wsl-checklist.md CHANGELOG.md; do [ -e "$f" ] || { echo "missing: $f"; missing=1; }; done; [ "$missing" = 0 ] || { echo "release-check {{version}}: NOT ready"; exit 1; }
     @grep -q 'version = "{{version}}"' Cargo.toml || { echo "Cargo.toml is not at {{version}}"; exit 1; }
     @echo "release-check {{version}}: ready"

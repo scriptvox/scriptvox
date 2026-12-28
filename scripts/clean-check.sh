@@ -11,7 +11,7 @@ export HOME=$C/home SCRIPTVOX_DATA=$C/data SCRIPTVOX_BIN_DIR=$C/bin PATH=$C/bin:
 unset SCRIPTVOX_FFMPEG SCRIPTVOX_UV SCRIPTVOX_WORKER_SRC
 j() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 T0=$(date +%s)
-sh $R/install.sh --from $R/dist/scriptvox-0.1.0-x86_64-unknown-linux-musl.tar.gz | head -1
+sh $R/install.sh --from $R/dist/scriptvox-0.2.0-x86_64-unknown-linux-musl.tar.gz | head -1
 scriptvox doctor --offline --json | j '"doctor:", d["status"], d["error"]["fix"] if d["error"] else ""'
 scriptvox doctor --fix --offline --json | j '"doctor --fix:", d["status"], d["mode_ready"]'
 scriptvox demo --json | j '"demo:", d["ok"], d["metrics"]["frames"]'

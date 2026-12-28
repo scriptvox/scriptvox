@@ -2,7 +2,7 @@
 name: scriptvox-reference
 description: The less common brief fields and commands of the scriptvox CLI, one line each. Read it when the scriptvox skill names a brief field or a command and does not describe it, for example a dub on a base video, generated clips, a brand file, a batch, joining clips or the MCP server.
 ---
-<!-- scriptvox-skill-version: 0.1.0 -->
+<!-- scriptvox-skill-version: 0.2.0 -->
 
 # scriptvox: more brief fields and commands
 

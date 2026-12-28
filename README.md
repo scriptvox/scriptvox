@@ -7,7 +7,7 @@ ScriptVox is a command-line tool and an MCP server that makes a narrated and cap
 | Item | Data |
 |---|---|
 | Licence | Apache-2.0 |
-| Version | 0.1.0, the first public release |
+| Version | 0.2.0 |
 | Platforms | Linux and Windows. macOS is a preview: see [its limits](#macos-preview) |
 | Form | One binary. No account and no telemetry |
 | Cost control | A plan that costs money stops until you approve it |
@@ -133,7 +133,7 @@ Music: `library:<name>` is a song from the music library. Each song has a traced
 
 | System | Command |
 |---|---|
-| Ubuntu and Debian | Download `scriptvox_0.1.0_amd64.deb` from the [release page](https://github.com/scriptvox/scriptvox/releases/latest). Then: `sudo apt install ./scriptvox_0.1.0_amd64.deb` |
+| Ubuntu and Debian | Download `scriptvox_0.2.0_amd64.deb` from the [release page](https://github.com/scriptvox/scriptvox/releases/latest). Then: `sudo apt install ./scriptvox_0.2.0_amd64.deb` |
 | Linux, with the script | `curl -fsSL https://github.com/scriptvox/scriptvox/releases/latest/download/install.sh -o install.sh && sh install.sh` |
 | macOS (preview) and Linux, with Homebrew | `brew install scriptvox/tap/scriptvox`. On macOS it also installs FFmpeg (`ffmpeg-full`) and uv |
 | macOS (preview), with the script | The same command as Linux. Then install FFmpeg with libass, and uv: `brew install ffmpeg-full uv` |

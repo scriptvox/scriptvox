@@ -37,7 +37,7 @@ jobs:
       - name: Debian package
         run: |
           set -eu
-          SCRIPTVOX_MAINTAINER="ScriptVox <packages@scriptvox.io>" sh scripts/packaging.sh dist pkg-out
+          SCRIPTVOX_MAINTAINER="ScriptVox <packages@scriptvox.io>" sh scripts/packaging.sh dist "$PWD/pkg-out"
           cp pkg-out/deb/*.deb dist/
           (cd dist && for f in *.deb; do sha256sum "$f" > "$f.sha256"; done)
           mkdir release && find dist -maxdepth 1 -type f -exec cp {} release/ \;
