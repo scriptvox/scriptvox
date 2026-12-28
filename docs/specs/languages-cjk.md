@@ -89,3 +89,5 @@ Seen in the frames (`snapshot`, read by eye): the hook `城市的雨水去哪里
 - Nobody listened to the videos; the proof is the frames and the gates.
 
 Tests: `captions::tests::a_script_with_no_spaces_is_a_word_per_character_and_comes_back_whole`, `captions::tests::chinese_and_japanese_pages_stay_inside_the_frame`, `captions::tests::align_shares_a_cjk_event_over_its_characters`, `captions::tests::cjk_captions_with_the_real_fonts_pass_the_bounds_gate` (needs the fonts; without them it prints SKIPPED and passes), `captions::tests::the_caption_font_has_the_letters_of_italian_russian_and_turkish`, `make::tests::detects_the_languages_with_their_own_script`, `make::tests::a_video_names_the_script_fonts_it_needs`, `fit::tests::cjk_and_other_languages_have_their_rate`, `gates::tests::chinese_and_japanese_are_heard_one_character_at_a_time`, `make::tests::resume_keeps_a_chinese_scene_that_did_not_change`, `make::tests::short_english_lines_stay_english` (two lines added).
+
+Chinese pop captions keep a few common two-character words together. Reliable word boundaries need a dictionary.

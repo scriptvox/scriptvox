@@ -49,15 +49,44 @@ pub(crate) fn host_of(url: &str) -> Option<String> {
 }
 
 /// The public address Chrome will use for `host`. None when the host is local by its form or by any of its addresses.
-pub(crate) fn pin(host: &str) -> Result<String, String> {
+#[derive(Debug)]
+pub(crate) enum PinError {
+    Private(String),
+    Lookup(String),
+}
+impl PinError {
+    pub(crate) fn failure(self, cmd: &str) -> Envelope {
+        match self {
+            Self::Private(e) => Envelope::fail(
+                cmd,
+                Exit::Usage,
+                e,
+                Some("Give a public HTTPS address.".into()),
+            ),
+            Self::Lookup(e) => Envelope::fail(
+                cmd,
+                Exit::ProviderRetryable,
+                e,
+                Some("Check the host name and network, then try again.".into()),
+            ),
+        }
+    }
+}
+pub(crate) fn pin(host: &str) -> Result<String, PinError> {
     if crate::http_rows::local_host(&format!("https://{host}/")) {
-        return Err(format!("{host} is not on the public internet"));
+        return Err(PinError::Private(format!(
+            "{host} is not on the public internet"
+        )));
     }
     let addrs: Vec<std::net::IpAddr> = std::net::ToSocketAddrs::to_socket_addrs(&(host, 443))
-        .map_err(|e| format!("{host}: {e}"))?
+        .map_err(|e| PinError::Lookup(format!("{host}: {e}")))?
         .map(|a| a.ip())
         .collect();
-    pinned_address(host, &addrs)
+    pinned_address(host, &addrs).map_err(if addrs.is_empty() {
+        PinError::Lookup
+    } else {
+        PinError::Private
+    })
 }
 
 /// The address to pin, from the one lookup that is pinned: a second lookup (DNS rebinding) could give a private
@@ -79,9 +108,11 @@ fn pinned_address(host: &str, addrs: &[std::net::IpAddr]) -> Result<String, Stri
 
 pub fn run(a: Args) -> Envelope {
     if !crate::fetch::ready() {
-        return usage(
+        return Envelope::fail(
+            "capture",
+            Exit::NeedsInput,
             "capture is off: it reads pages from the network, as `fetch` does",
-            "Run `scriptvox setup fetch` one time and read the notice.",
+            Some("Run `scriptvox setup fetch` one time and read the notice.".into()),
         );
     }
     if !crate::browser::ready() {
@@ -128,7 +159,7 @@ pub fn run(a: Args) -> Envelope {
             Ok(ip) => {
                 hosts.insert(name, json!(ip));
             }
-            Err(e) => return usage(e, "capture reads public pages only. Save a private page as HTML into the project and use scene `html`."),
+            Err(e) => return e.failure("capture"),
         }
     }
     let ff = match crate::engine_ffmpeg::Ffmpeg::locate(a.use_system, true) {
@@ -250,6 +281,10 @@ mod tests {
     /// The pinned address comes from the same lookup it is checked in: an answer with a private address is refused.
     #[test]
     fn a_lookup_with_a_private_address_is_not_pinned() {
+        assert_eq!(
+            PinError::Lookup("dns".into()).failure("browse").exit,
+            Exit::ProviderRetryable
+        );
         let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
         assert_eq!(
             super::pinned_address("x.example", &[ip("93.184.215.14")]).unwrap(),

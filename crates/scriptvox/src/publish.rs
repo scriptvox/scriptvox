@@ -78,6 +78,9 @@ pub fn usage(message: impl Into<String>, fix: &str) -> Envelope {
 }
 
 pub fn run(action: PublishCmd, agent: bool, plan_only: bool) -> Envelope {
+    if crate::plan::local_only() {
+        return crate::plan::offline_stop(COMMAND);
+    }
     match action {
         PublishCmd::Setup { platform, channel } => match platform.as_str() {
             "youtube" => crate::publish_youtube::setup(channel, agent),

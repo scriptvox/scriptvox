@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.2.1
+
+A full test of every function by command and by MCP, and the repairs that came out of it.
+
+Data safety
+- `uninstall --purge` removes only ScriptVox's own standard folder. A folder that you set with `SCRIPTVOX_DATA` is never
+  deleted: the command lists what is there and leaves the choice to you.
+- A new edit of the same video gets a new name and no longer replaces the last one. `--plan` writes no file.
+- `--local-only` refuses every step that needs the network, before any approval. A service on this computer is allowed.
+
+Make
+- Many scenes with a `look` render in groups: 16 scenes take seconds, not minutes.
+- Old videos keep the voice that made them when you replay, remake or change them, also after `setup voice-rust`.
+- Each caption edit has its own caption file. A video whose captions were overwritten by 0.2.0 stops with a clear text.
+- The title of the `3d` template has an outline, and an unknown shape is refused with the list.
+
+Edit
+- `--keep a-b@copy` works together with a look, a fade, a duration, a speed range, a lower third or a progress bar.
+- Sound up to one second shorter than the picture is accepted with a warning. Loops join with no gap.
+- `edit --plan` refuses what the real run refuses.
+
+Paid models
+- `generate --detach --approve` starts in the background as it says, so a job can be cancelled.
+- `analyze` reads a folder of raw clips and makes a plan for a vlog.
+- After a locked provider account is paid, the same command can go on. New rows for talking people and for moving shots.
+
 ## 0.2.0
 
 Main change: every feature is complete through the command line and the MCP tools, with JSON in and out, so an AI agent

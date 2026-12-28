@@ -198,6 +198,18 @@ pub fn apply(project: &Path, req: &Value, e: &Edits) -> Result<Value, Fail> {
             s["media_to"] = json!(to);
         }
     }
+    for t in &e.text {
+        let (k, v) = split_eq(t)?;
+        let i = at(k)?;
+        scenes[i]["script"] = json!(v);
+        if !v.is_empty() {
+            if let Some(o) = scenes[i].as_object_mut() {
+                o.remove("seconds");
+            }
+        } else if scenes[i].get("seconds").is_none() {
+            scenes[i]["seconds"] = json!(3.0);
+        }
+    }
     for t in &e.seconds {
         let (k, v) = split_eq(t)?;
         let i = at(k)?;
@@ -220,18 +232,6 @@ pub fn apply(project: &Path, req: &Value, e: &Edits) -> Result<Value, Fail> {
             ));
         }
         scenes[i]["seconds"] = json!(x);
-    }
-    for t in &e.text {
-        let (k, v) = split_eq(t)?;
-        let i = at(k)?;
-        scenes[i]["script"] = json!(v);
-        if !v.is_empty() {
-            if let Some(o) = scenes[i].as_object_mut() {
-                o.remove("seconds");
-            }
-        } else if scenes[i].get("seconds").is_none() {
-            scenes[i]["seconds"] = json!(3.0);
-        }
     }
     for t in &e.prompt {
         let (k, v) = split_eq(t)?;
@@ -309,6 +309,33 @@ pub fn brief_path(project: &Path) -> PathBuf {
     project.join("scriptvox-edit.json")
 }
 
+/// Keep the documented retry path when free. Another edit or a user's file
+/// at that path must survive, and relative media still resolve in the project.
+pub fn save_brief(project: &Path, brief: &Value) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let body = serde_json::to_vec_pretty(brief)?;
+    let mut path = brief_path(project);
+    for n in 0.. {
+        match std::fs::File::create_new(&path) {
+            Ok(mut file) => {
+                file.write_all(&body)?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !path.is_symlink()
+                    && path.is_file()
+                    && std::fs::read(&path).is_ok_and(|old| old == body)
+                {
+                    return Ok(path);
+                }
+                path = project.join(format!("scriptvox-edit-{}.json", n + 1));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,6 +348,17 @@ mod tests {
             {"script": "One.", "media": "a.png"},
             {"script": "Two.", "media": "clip.mp4", "media_from": 1.0, "media_to": 4.0},
             {"script": "", "seconds": 2.0, "media": "c.png"}]});
+        let cleared = apply(
+            d.path(),
+            &req,
+            &Edits {
+                text: vec!["1=".into()],
+                seconds: vec!["1=2.5".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(cleared["scenes"][0]["seconds"], 2.5);
         let e = Edits {
             order: Some(vec![3, 1, 2]),
             trim: vec!["2=1.5:5.5".into()],

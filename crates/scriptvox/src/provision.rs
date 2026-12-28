@@ -71,6 +71,23 @@ pub fn scriptvox_dir(own: &str, xdg: (&str, &str), win: &str) -> PathBuf {
     if let Some(d) = env(own) {
         return std::path::absolute(&d).unwrap_or(d);
     }
+    platform_dir(&env, xdg, win)
+}
+
+/// The platform data directory, ignoring SCRIPTVOX_DATA.
+pub fn standard_data_dir() -> PathBuf {
+    platform_dir(
+        &|k| {
+            std::env::var_os(k)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        },
+        ("XDG_DATA_HOME", ".local/share"),
+        "LOCALAPPDATA",
+    )
+}
+
+fn platform_dir(env: &dyn Fn(&str) -> Option<PathBuf>, xdg: (&str, &str), win: &str) -> PathBuf {
     let os = if cfg!(windows) {
         "windows"
     } else if cfg!(target_os = "macos") {
@@ -78,7 +95,7 @@ pub fn scriptvox_dir(own: &str, xdg: (&str, &str), win: &str) -> PathBuf {
     } else {
         "linux"
     };
-    pick_dir(&env, os, xdg, win, &|p| p.exists())
+    pick_dir(env, os, xdg, win, &|p| p.exists())
 }
 
 /// Windows: `%win%\scriptvox`. macOS: `~/Library/Application Support/scriptvox`, but an XDG variable that is set wins, and a
@@ -234,6 +251,9 @@ pub fn worker_command(dir: &Path) -> Result<Command, String> {
     .current_dir(dir)
     // uv uses the system certificate store (corporate proxies); SSL_CERT_FILE passes through.
     .env("UV_NATIVE_TLS", "1");
+    if crate::plan::local_only() {
+        cmd.env("UV_OFFLINE", "1").env("HF_HUB_OFFLINE", "1");
+    }
     // uv's cache and Python live in ScriptVox's data folder, so `uninstall --purge`
     // removes them, unless the user already points uv somewhere.
     for (var, sub) in [
@@ -564,6 +584,13 @@ fn fetch_part(p: &Pin, part: &Path, progress: &dyn Fn(&str)) -> Result<(), Strin
 pub fn install(p: &Pin, progress: &dyn Fn(&str)) -> Result<Vec<PathBuf>, String> {
     if let Some(b) = installed(p) {
         return Ok(b);
+    }
+    if crate::plan::local_only() {
+        return Err(format!(
+            "{}: {} is not installed. Run setup when online.",
+            crate::plan::LOCAL_ONLY_STOP,
+            p.name
+        ));
     }
     // A pin with no public address yet (the Arabic speech model): never a silent skip.
     if p.url.is_empty() {

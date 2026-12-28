@@ -251,7 +251,7 @@ fn fetch_is_off_until_setup() {
     let h = Home::new();
     let (base, log) = serve(|_, _| resp(200, b"x"));
     let (code, v, _) = h.run(&base, &["fetch", &format!("{base}/a.mp4")]);
-    assert_eq!(code, 2, "{v}");
+    assert_eq!(code, 10, "{v}");
     assert_eq!(code_of(&v), "SVX_FETCH_SETUP");
     assert!(v["error"]["fix"].as_str().unwrap().contains("setup fetch"));
     assert_eq!(v["next"][0], "scriptvox setup fetch --dry-run", "{v}");
@@ -440,6 +440,15 @@ fn fetch_audio_copies_the_sound_and_a_cut_has_its_length() {
     );
     assert_eq!(common::probe(&ff, &audio, "a", "stream=codec_name"), "aac");
     assert!((duration(&ff, &audio) - 3.0).abs() < 0.3);
+    let (code, v, _) = h.run(
+        &base,
+        &[
+            "fetch", &url, "--audio", "--from", "0.5", "--to", "2.5", "--out", "trim.m4a",
+        ],
+    );
+    assert_eq!(code, 0, "{v}");
+    let trimmed = duration(&ff, Path::new(v["artifacts"]["audio"].as_str().unwrap()));
+    assert!((trimmed - 2.0).abs() < 0.08, "{trimmed}");
 
     let (code, v, _) = h.run(&base, &["fetch", &url, "--from", "1", "--to", "0:02"]);
     assert_eq!(code, 0, "{v}");
@@ -787,7 +796,7 @@ fn make_gets_music_from_an_address_one_time_and_credits_it() {
 
     // fetch is off: the error of `fetch`, before any request.
     let (code, v) = run(&make);
-    assert_eq!((code, code_of(&v)), (2, "SVX_FETCH_SETUP"), "{v}");
+    assert_eq!((code, code_of(&v)), (10, "SVX_FETCH_SETUP"), "{v}");
     assert_eq!(v["command"], "make");
     assert!(v["error"]["fix"]
         .as_str()
@@ -1067,7 +1076,7 @@ fn edit_gets_music_from_an_address_one_time_and_credits_it() {
 
     // fetch is off: the error of `fetch`, under the name of `edit`, before any request.
     let (code, v) = run(&edit);
-    assert_eq!((code, code_of(&v)), (2, "SVX_FETCH_SETUP"), "{v}");
+    assert_eq!((code, code_of(&v)), (10, "SVX_FETCH_SETUP"), "{v}");
     assert_eq!(v["command"], "edit");
     let (code, v) = run(&["setup", "fetch"]);
     assert_eq!(code, 0, "{v}");

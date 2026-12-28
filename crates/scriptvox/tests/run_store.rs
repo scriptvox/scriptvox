@@ -3,7 +3,7 @@ mod common;
 use std::path::Path;
 
 #[test]
-fn local_project_keeps_state_db_in_dot_scriptvox() {
+fn status_reads_and_leaves_no_state_in_a_new_project() {
     let d = tempfile::tempdir().unwrap();
     let data = tempfile::tempdir().unwrap();
     let o = common::bin()
@@ -13,11 +13,8 @@ fn local_project_keeps_state_db_in_dot_scriptvox() {
         .output()
         .unwrap();
     assert!(o.status.success());
-    assert!(d.path().join(".scriptvox/state.db").is_file());
-    assert_eq!(
-        std::fs::read_to_string(d.path().join(".scriptvox/.gitignore")).unwrap(),
-        "*\n"
-    );
+    // Where a run puts state.db is in the unit test `local_tmp_uses_wal_and_writes_gitignore`.
+    assert!(!d.path().join(".scriptvox").exists());
 }
 
 #[test]
@@ -39,18 +36,15 @@ fn windows_drive_project_puts_state_db_in_the_data_folder() {
     let proj = tmp.join(format!("rvx-test-{}", std::process::id()));
     std::fs::create_dir_all(&proj).unwrap();
     let data = tempfile::tempdir().unwrap();
-    let o = common::bin()
-        .current_dir(&proj)
-        .env("SCRIPTVOX_DATA", data.path())
-        .args(["status", "--json"])
-        .output()
-        .unwrap();
+    // The other test gives its child its own value, so this one reads it alone.
+    std::env::set_var("SCRIPTVOX_DATA", data.path());
+    let opened = scriptvox::run::open_state(&proj).map(drop);
     let has_local_db = proj.join(".scriptvox/state.db").exists();
     let dbs: Vec<_> = std::fs::read_dir(data.path().join("state"))
         .map(|r| r.filter_map(|e| e.ok()).collect())
         .unwrap_or_default();
     let _ = std::fs::remove_dir_all(&proj);
-    assert!(o.status.success());
+    opened.unwrap();
     assert!(!has_local_db, "no state.db on drvfs");
     assert_eq!(dbs.len(), 1, "one db in <data>/state/");
     let c = rusqlite::Connection::open(dbs[0].path()).unwrap();

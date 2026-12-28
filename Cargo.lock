@@ -1493,7 +1493,7 @@ dependencies = [
 
 [[package]]
 name = "scriptvox"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "assert_cmd",
  "base64",
@@ -1522,7 +1522,7 @@ dependencies = [
 
 [[package]]
 name = "scriptvox-kokoro"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -1535,7 +1535,7 @@ dependencies = [
 
 [[package]]
 name = "scriptvox-speakers"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "candle-core",
  "candle-nn",

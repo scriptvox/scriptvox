@@ -158,6 +158,7 @@ fn a_bad_envelope_and_a_time_limit_are_errors() {
     for p in ["junk", "noschema", "badfind"] {
         let (code, v) = run(d, &["plugin", p, "--input", "{}"], &[]);
         assert_eq!(code, 1, "{p}: {v}");
+        assert!(!v.to_string().contains("exit exit status"));
         assert!(
             v["error"]["message"]
                 .as_str()

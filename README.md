@@ -7,7 +7,7 @@ ScriptVox is a command-line tool and an MCP server that makes a narrated and cap
 | Item | Data |
 |---|---|
 | Licence | Apache-2.0 |
-| Version | 0.2.0 |
+| Version | 0.2.1 |
 | Platforms | Linux and Windows. macOS is a preview: see [its limits](#macos-preview) |
 | Form | One binary. No account and no telemetry |
 | Cost control | A plan that costs money stops until you approve it |
@@ -133,7 +133,7 @@ Music: `library:<name>` is a song from the music library. Each song has a traced
 
 | System | Command |
 |---|---|
-| Ubuntu and Debian | Download `scriptvox_0.2.0_amd64.deb` from the [release page](https://github.com/scriptvox/scriptvox/releases/latest). Then: `sudo apt install ./scriptvox_0.2.0_amd64.deb` |
+| Ubuntu and Debian | Download `scriptvox_0.2.1_amd64.deb` from the [release page](https://github.com/scriptvox/scriptvox/releases/latest). Then: `sudo apt install ./scriptvox_0.2.1_amd64.deb` |
 | Linux, with the script | `curl -fsSL https://github.com/scriptvox/scriptvox/releases/latest/download/install.sh -o install.sh && sh install.sh` |
 | macOS (preview) and Linux, with Homebrew | `brew install scriptvox/tap/scriptvox`. On macOS it also installs FFmpeg (`ffmpeg-full`) and uv |
 | macOS (preview), with the script | The same command as Linux. Then install FFmpeg with libass, and uv: `brew install ffmpeg-full uv` |
@@ -282,7 +282,7 @@ Then ask your agent for a video. The skill writes a brief, makes a plan, makes t
 | `compare` | How alike 2 videos look, and the times that differ |
 | `mcp` | Most commands as MCP tools ([the list, and the ones not offered](docs/specs/mcp.md)). `setup mcp --client cursor` connects a client |
 | `explain` / `replay` / `remake` | Read and use again the recipe inside an MP4 |
-| `doctor` / `setup` / `uninstall --purge` | Machine check, pinned tools, clean removal |
+| `doctor` / `setup` / `uninstall --purge` | Machine check, pinned tools, removal of the whole standard data folder. Run `uninstall` first to count your personas and packs. Back them up. Custom `SCRIPTVOX_DATA` folders and linked roots are refused. Config, skills and MCP entries stay. Use `keys remove <provider>` to remove a saved key. |
 | `templates` / `schema` | Lists of templates and of the data formats |
 | `keys set --stdin` / `keys list` | Provider keys. The values are not shown |
 | `dub` | A new voice in a different language on the times of the video, with captions. A line that cannot fit stops with the number of characters to cut |

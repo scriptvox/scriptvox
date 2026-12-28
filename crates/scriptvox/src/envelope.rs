@@ -93,6 +93,9 @@ impl Envelope {
                 f["detail"].as_str().unwrap_or("")
             ));
         }
+        if self.command == "uninstall" {
+            l.push(serde_json::to_string_pretty(&self.extra).unwrap_or_default());
+        }
         for n in &self.next {
             l.push(format!("next: {n}"));
         }
@@ -230,7 +233,11 @@ impl Envelope {
     }
 
     pub fn with(mut self, key: &str, value: Value) -> Self {
-        self.extra.insert(key.to_string(), value);
+        if key == "next" {
+            self.next = serde_json::from_value(value).expect("next is a list of steps");
+        } else {
+            self.extra.insert(key.to_string(), value);
+        }
         self
     }
 
@@ -241,6 +248,12 @@ impl Envelope {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn next_replaces_the_envelope_field() {
+        let e = Envelope::ok("test").with("next", serde_json::json!(["go"]));
+        assert_eq!(e.next, ["go"]);
+        assert_eq!(e.to_json().matches("\"next\"").count(), 1);
+    }
     use super::*;
 
     #[test]

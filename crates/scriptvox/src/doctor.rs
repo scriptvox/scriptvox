@@ -542,6 +542,15 @@ pub fn redact_paths(text: &str) -> String {
     {
         t = t.replace(&home, "~");
     }
+    for prefix in ["/home/", "/Users/", r"\Users\", r"\\Users\\"] {
+        let mut start = 0;
+        while let Some(i) = t[start..].find(prefix) {
+            let a = start + i + prefix.len();
+            let len = t[a..].find(['/', '\\', '"', '\n']).unwrap_or(t.len() - a);
+            t.replace_range(a..a + len, "<user>");
+            start = a + 6;
+        }
+    }
     if let Some(user) = std::env::var_os("USER")
         .map(|u| u.to_string_lossy().into_owned())
         .filter(|u| u.len() > 2)
@@ -634,4 +643,9 @@ mod tests {
             "blocked"
         );
     }
+}
+
+#[test]
+fn redact_unknown_home() {
+    assert_eq!(redact_paths("/home/other_person/bin"), "/home/<user>/bin");
 }

@@ -1058,6 +1058,12 @@ fn a_free_self_hosted_row_is_picked_first_and_needs_no_approval() {
     assert_eq!(gen[0]["tool"], "video.gen.wan22-ti2v-5b-self", "{v}");
     assert_eq!(v["metrics"]["cost_usd"], 0.0);
     // `generate` on the free row runs with no --approve, and the ledger commits $0.
+    let config = e.dir.path().join("gen.toml");
+    let rows = std::fs::read_to_string(&config).unwrap().replace(
+        "https://gen.example.invalid/scriptvox-gen",
+        &format!("http://127.0.0.1:{}", e.fake.port),
+    );
+    std::fs::write(config, rows).unwrap();
     let mut c = common::bin();
     c.current_dir(e.dir.path())
         .env("SCRIPTVOX_GENERATORS", e.dir.path().join("gen.toml"))
@@ -1069,6 +1075,7 @@ fn a_free_self_hosted_row_is_picked_first_and_needs_no_approval() {
         .env("SCRIPTVOX_SELFHOST_KEY", "test-fal-key")
         .env_remove("CLAUDECODE")
         .args([
+            "--local-only",
             "generate",
             "--model",
             "wan22-ti2v-5b-self",
@@ -1372,6 +1379,7 @@ fn a_cancel_that_is_only_requested_keeps_the_job_and_its_reservation() {
     let id = plan["plan_id"].as_str().unwrap().to_string();
     let (code, v) = e.run(&["--approve", &id, "--detach"]);
     assert_eq!(code, 0, "{v}");
+    assert_eq!(v["status"], "running", "cancel needs a live run: {v}");
     let run = v["run_id"].as_str().unwrap().to_string();
     let job = e
         .dir
@@ -1598,7 +1606,7 @@ fn a_downloaded_transcript_is_read_as_json_and_local_only_sends_nothing() {
         "talk.wav",
         "--local-only",
         "--endpoint",
-        "http://127.0.0.1:9/v1",
+        "http://192.0.2.1:9/v1",
     ]);
     assert_eq!(code, 10, "{v}");
     assert!(
@@ -2888,6 +2896,15 @@ fn cutaways_are_one_plan_and_a_rerun_pays_nothing() {
         .unwrap();
     assert!(st.success());
     std::fs::copy(p.join("still-src.png"), p.join("map.png")).unwrap();
+    let free = serde_json::json!({"base_video":"talk.mp4","cutaways":[{"at":1.0,"seconds":2.0,"file":"map.png"}]});
+    std::fs::write(p.join("b.json"), free.to_string()).unwrap();
+    let (code, plan) = e.make(&["--plan"], true);
+    assert_eq!(code, 0, "{plan}");
+    assert!(
+        !plan["next"].to_string().contains("--approve")
+            && plan["needs_input"] == serde_json::json!([]),
+        "{plan}"
+    );
     let b = serde_json::json!({"base_video": "talk.mp4", "cutaways": [
         {"at": 1.0, "seconds": 2.0, "prompt": "aerial over an oasis", "model": "kling-2.6-pro"},
         {"at": 5.0, "seconds": 1.5, "file": "map.png"},
@@ -2942,6 +2959,10 @@ fn generate_detach_returns_the_run_id_and_approval_still_stops_it() {
     );
     let (_, plan) = e.run(&["--plan"]);
     let id = plan["plan_id"].as_str().unwrap().to_string();
+    let (code, stale) = e.run(&["--detach", "--approve", "wrong-plan"]);
+    assert_eq!(code, 4, "{stale}");
+    assert_eq!(stale["plan_id"], id, "{stale}");
+    assert_eq!(e.submits(), 0, "{stale}");
     let (code, v) = e.run(&["--detach", "--approve", &id]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["status"], "running", "{v}");
@@ -2992,6 +3013,18 @@ fn a_free_plan_gives_the_note_and_no_approve_hint() {
 fn a_plan_over_the_cap_stops_at_plan_time() {
     let e = env();
     let (code, v) = e.run(&["--plan", "--max-spend", "0.01"]);
+    assert_eq!(v["command"], "generate");
+    let (_, test) = e.cli(&["providers", "test", "kling-2.6-pro"]);
+    assert!(
+        test["next"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .as_str()
+            .is_some_and(|n| n.starts_with("scriptvox providers test kling-2.6-pro --approve ")),
+        "{test}"
+    );
     assert_eq!(code, 4, "{v}");
     assert_eq!(v["error"]["code"], "SVX_SPEND_CAP", "{v}");
     assert_eq!(v["metrics"]["cost_usd"].as_f64(), Some(0.35), "{v}");
@@ -3309,6 +3342,7 @@ fn a_confirmed_cancel_releases_the_reservation() {
     let id = plan["plan_id"].as_str().unwrap().to_string();
     let (code, v) = e.run(&["--approve", &id, "--detach"]);
     assert_eq!(code, 0, "{v}");
+    assert_eq!(v["status"], "running", "cancel needs a live run: {v}");
     let run = v["run_id"].as_str().unwrap().to_string();
     let dir = e.dir.path().join(".scriptvox/runs").join(&run);
     let t0 = std::time::Instant::now();
@@ -4502,6 +4536,10 @@ fn dub_to_runs_speech_translation_and_voice_on_one_approval() {
     let (code, plan) = scriptvox(&[&dub[..], &["--plan"]].concat());
     assert_eq!(code, Some(0), "{plan}");
     let id = plan["plan_id"].as_str().unwrap().to_string();
+    assert!(
+        !p.join(".scriptvox/dub").exists(),
+        "a paid plan uses sample lines in memory"
+    );
     assert_eq!(plan["stages"][0]["stage"], "speech", "{plan}");
     assert_eq!(plan["stages"][0]["cost_is"], "exact", "{plan}");
     assert!(

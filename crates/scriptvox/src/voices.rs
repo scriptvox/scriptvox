@@ -235,11 +235,8 @@ pub fn choose(
 ) -> Result<Voice, Value> {
     let fits: Vec<Voice> = all()
         .into_iter()
-        // No voice is a choice, never a fallback. The Rust voice is a choice too, until it measures equal or better.
-        .filter(|v| {
-            !matches!(v.engine.as_str(), "none" | crate::kokoro_rust::ENGINE)
-                || engine == Some(v.engine.as_str())
-        })
+        // Silence needs an explicit request. Ready local engines precede network voices.
+        .filter(|v| v.engine != "none" || engine == Some(v.engine.as_str()))
         .filter(|v| {
             v.speaks(lang)
                 && engine.is_none_or(|e| v.engine == e)
@@ -251,7 +248,7 @@ pub fn choose(
         return Ok(v.clone());
     }
     // Also when every voice of the language is local and none is installed (the MMS languages): say what to install.
-    if (local_only || fits.iter().all(|v| v.engine == crate::mms::ENGINE)) && !fits.is_empty() {
+    if (local_only || fits.iter().all(|v| !v.network)) && !fits.is_empty() {
         let alts = fits
             .iter()
             .filter(|v| v.available())
@@ -266,9 +263,9 @@ pub fn choose(
         } else if fits.iter().any(|v| v.engine == crate::mms::ENGINE) {
             format!("Install the local voice of '{lang}' once: `scriptvox setup voice-mms --lang {lang}` (about 145 MB for the language, and the plugin's packages once).")
         } else if fits.iter().any(|v| !v.network) {
-            "Install the local voice once: `scriptvox setup voice-local` (about 180 MB; includes GPL-3.0 parts in a separate process). Or run without --local-only (Edge is a network option).".to_string()
+            "Install the local voice once: `scriptvox setup voice-local` (about 180 MB; includes GPL-3.0 parts in a separate process).".to_string()
         } else {
-            format!("No local voice for '{lang}' in v0.1. Edge is a network option: run without --local-only.")
+            format!("This selection needs the network. Run `scriptvox voices --lang {lang}` and choose a ready local voice. Edge is a network option: run without --local-only.")
         };
         return Err(needs_input("tts.engine", "dependency", &action, alts));
     }
@@ -947,8 +944,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rust_voice_is_never_the_default_and_answers_when_asked() {
-        // Not installed in tests, so `--tts kokoro-rust` says what to install; with no engine named it is never picked.
+    fn uninstalled_rust_voice_is_not_the_default() {
         assert_ne!(
             choose("en", None, None, false).unwrap().engine,
             crate::kokoro_rust::ENGINE

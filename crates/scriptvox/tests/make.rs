@@ -437,10 +437,11 @@ fn missing_or_empty_media_folder_has_a_fix() {
     let Some(ff) = ready() else { return };
     let e = Env::new(&ff);
     std::fs::create_dir_all(e.dir.path().join("empty")).unwrap();
-    for dir in ["nope", "empty"] {
+    // A missing folder is a usage error (2) as in every command; an empty one is not.
+    for (dir, exit) in [("nope", 2), ("empty", 1)] {
         // STUB_MODE=flaky: the check must fail before TTS (else exit 5).
         let (code, v) = e.make("Hello.", "flaky", &["--media", dir]);
-        assert_eq!(code, 1, "{dir}: {v}");
+        assert_eq!(code, exit, "{dir}: {v}");
         assert!(v["error"]["fix"].is_string(), "{v}");
     }
 }

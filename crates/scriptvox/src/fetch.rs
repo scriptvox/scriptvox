@@ -621,7 +621,7 @@ pub fn run(a: Args) -> Envelope {
 fn check(a: &Args) -> Result<(Window, Option<String>), Fail> {
     if !ready() {
         return Err(Fail::new(
-            Exit::Usage,
+            Exit::NeedsInput,
             "SVX_FETCH_SETUP",
             "fetch is off.",
             "Run `scriptvox setup fetch` one time and read the notice.",
@@ -728,7 +728,7 @@ pub fn music(
             Exit::Error,
             "SVX_CACHE_MISS",
             "The music of this address is not in the cache.",
-            "Use `scriptvox make --from <video>` to fetch it again.",
+            "Use `scriptvox remake <video>` to fetch it again.",
         ));
     }
     // A file of an earlier try that did not reach the store would stop the move of the new one.
@@ -1016,7 +1016,7 @@ fn finish(
     let made = if work {
         let mut args: Vec<String> = Vec::new();
         for (file, start) in f.files.iter().zip(&f.starts) {
-            if let Some((from, to)) = window {
+            if let Some((from, to)) = window.filter(|_| !sound_only) {
                 // Input options: the times are read from the start of each file.
                 args.extend(["-ss".into(), format!("{:.3}", (from - start).max(0.0))]);
                 if let Some(to) = to {
@@ -1028,6 +1028,14 @@ fn finish(
         let sound = f.files.len() - 1;
         if sound_only {
             args.extend(["-vn".into(), "-map".into(), format!("{sound}:a:0")]);
+            // Output seeking discards audio packets before the start even between picture keyframes.
+            if let Some((from, to)) = window {
+                let start = f.starts[sound];
+                args.extend(["-ss".into(), format!("{:.3}", (from - start).max(0.0))]);
+                if let Some(to) = to {
+                    args.extend(["-to".into(), format!("{:.3}", (to - start).max(0.0))]);
+                }
+            }
         } else if sound > 0 {
             args.extend(["-map", "0:v:0", "-map", "1:a:0"].map(String::from));
         }

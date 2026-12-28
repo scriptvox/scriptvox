@@ -1035,7 +1035,7 @@ fn plan_and_local_only_send_nothing_also_with_the_approval() {
         &id,
         "--local-only",
     ]);
-    assert_eq!(code, 2, "{v}");
+    assert_eq!(code, 10, "{v}");
     assert!(
         v["error"]["message"]
             .as_str()
@@ -1052,7 +1052,7 @@ fn plan_and_local_only_send_nothing_also_with_the_approval() {
     let (code, v) = h.run(&[&args[..], &["--approve", &id, "--plan"]].concat());
     assert_eq!(stop_id(code, &v), id);
     let (code, v) = h.run(&[&args[..], &["--approve", &id, "--local-only"]].concat());
-    assert_eq!(code, 2, "{v}");
+    assert_eq!(code, 10, "{v}");
     assert_eq!(s.lock().unwrap().requests, 0);
 }
 

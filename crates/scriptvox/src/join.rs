@@ -90,6 +90,15 @@ pub fn graph(
 }
 
 pub fn run(mut a: Args) -> Envelope {
+    if let Some(out) = &a.out {
+        if let Err(e) = crate::fs_safe::check_output(out) {
+            return fail(
+                Exit::Usage,
+                format!("Cannot write --out {}: {e}", out.display()),
+                "Choose a writable output folder.",
+            );
+        }
+    }
     // Before the HDR step, which swaps an input for a copy.
     let own = a.out.as_deref().and_then(|o| {
         a.inputs

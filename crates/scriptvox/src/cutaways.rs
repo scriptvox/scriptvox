@@ -241,7 +241,9 @@ pub fn run(a: Args) -> Envelope {
     if a.plan_only {
         let mut env = Envelope::ok("plan");
         env.plan_id = Some(plan_id);
-        env.next = vec![approve_line];
+        if cost > 0. {
+            env.next = vec![approve_line];
+        }
         env.metrics.insert("cost_usd".into(), json!(cost));
         return env.with("stages", json!(stages));
     }

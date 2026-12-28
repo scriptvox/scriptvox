@@ -28,7 +28,7 @@ Pick one way. These do not mix with each other, except as the table says.
 |---|---|---|
 | Delete any words | copy `transcript.file`, delete items from its `words`, then `edit talk.mp4 --keep-words t.json` | No time arithmetic. Measured: 346 of 351 kept words heard again. One join read wrong ("their water" as "the rainwater"), so check a cut inside a sentence |
 | Keep whole sentences | `edit talk.mp4 --keep "3.0-9.5,14.2-51.1"` | The parts must be in time order: a new order stops at exit 2. For a new order, cut each part as a file and `join` them |
-| Retakes | `edit talk.mp4 --cut-retakes --plan --json`, read it, then run without `--plan` | Finds a sentence said again within 10 s, with near-same words. Read each `retake_differs`: a number, a name or a "not" may differ, so ask which take is right. Takes in different words are not found: use `--keep-words` |
+| Retakes | Review removals with `edit talk.mp4 --cut-retakes --plan --json` before running without `--plan` | Finds a sentence said again within 10 s, with near-same words. Read each `retake_differs`: a number, a name or a "not" may differ, so ask which take is right. Takes in different words are not found: use `--keep-words` |
 | Ums | `edit talk.mp4 --cut-fillers --json` | Read `fillers.skipped`: a filler said fast between words stays |
 | Long pauses | `edit talk.mp4 --cut-silence --min-silence 0.6 --pad 0.15 --json` | Those are the defaults. A longer `--pad` keeps more air |
 

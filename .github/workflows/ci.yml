@@ -19,6 +19,12 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    # The test files take 20 min one after the other, so four machines share them. Part 0 has the unit tests, the lint
+    # and the Python tests too.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -41,11 +47,26 @@ jobs:
       # No `cargo fmt` here: it reads every `mod` line, also those behind a feature that this tree does not have, and
       # stops on the missing files. The format is checked before each commit where the code is written.
       - name: Lint
+        if: matrix.part == 0
         run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Tests
+        env:
+          PART: ${{ matrix.part }}
         run: |
           mkdir -p target/test-config target/test-data
-          SCRIPTVOX_CONFIG="$PWD/target/test-config" SCRIPTVOX_DATA="$PWD/target/test-data" cargo test --locked -q
-          uv run --quiet --frozen --project python pytest -q python/tests
-          python3 services/gen/test_engines.py
+          export SCRIPTVOX_CONFIG="$PWD/target/test-config" SCRIPTVOX_DATA="$PWD/target/test-data"
+          files=$(ls crates/scriptvox/tests/*.rs | awk -v p="$PART" 'NR % 4 == p { sub(/.*\//, ""); sub(/\.rs$/, ""); print }')
+          bad=0
+          cargo test --locked -q --no-run || exit 1
+          for f in $files; do
+            echo "== $f"
+            timeout 900 cargo test --locked -q --test "$f" || { bad=1; echo "FAILED group: $f"; }
+          done
+          if [ "$PART" = 0 ]; then
+            cargo test --locked -q --no-fail-fast --lib --bins || bad=1
+            cargo test --locked -q --doc || bad=1
+            uv run --quiet --frozen --project python pytest -q python/tests || bad=1
+            python3 services/gen/test_engines.py || bad=1
+          fi
+          exit $bad

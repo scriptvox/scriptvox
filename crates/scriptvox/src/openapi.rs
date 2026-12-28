@@ -123,6 +123,27 @@ fn op(&(_, path, scope, id, summary, body): &Route) -> Value {
         o["requestBody"] = json!({"required": true,
             "content": {"application/json": {"schema": {"$ref": format!("#/components/schemas/{b}")}}}});
     }
+    let schema = match id {
+        "token_add" => Some(
+            json!({"type":"object","additionalProperties":false,"required":["scopes"],
+            "properties":{"name":{"type":"string","maxLength":64},"scopes":{"type":"array","minItems":1,
+            "items":{"type":"string","enum":crate::serve::SCOPES}}}}),
+        ),
+        "tool" => Some(
+            json!({"type":"object","description":"MCP arguments for this tool. See GET /v1/tools for the input schema.","additionalProperties":true}),
+        ),
+        "chat" => Some(json!({"oneOf":[
+            {"type":"object","required":["message"],"properties":{"message":{"type":"string","minLength":1,"maxLength":4000},
+            "run":{"type":"string"},"messages":{"type":"array","maxItems":200,"items":{"type":"object"}},"approve":{"type":"string"}}},
+            {"type":"object","required":["confirm"],"properties":{"confirm":{"type":"string"}}}
+        ]})),
+        "run_timeline" | "run_captions_edit" => Some(edit_schema(id == "run_captions_edit")),
+        _ => None,
+    };
+    if let Some(schema) = schema {
+        o["requestBody"] =
+            json!({"required":true,"content":{"application/json":{"schema":schema}}});
+    }
     if id == "run" {
         o["requestBody"]["content"]["application/json"]["schema"] = json!({"oneOf": [
             {"$ref": "#/components/schemas/Brief"},
@@ -166,6 +187,24 @@ pub fn spec() -> Value {
     })
 }
 
+/// Field names and container types are shared with the edit handlers.
+pub(crate) fn edit_schema(captions: bool) -> Value {
+    let sec = json!({"type":"number","minimum":0,"exclusiveMaximum":100000});
+    let ids = json!({"type":"array","items":{"type":"integer","minimum":1,"maximum":if captions{9999}else{999}}});
+    let map = |value: Value| json!({"type":"object","propertyNames":{"pattern":if captions{"^[1-9][0-9]{0,3}$"}else{"^[1-9][0-9]{0,2}$"}},"additionalProperties":value});
+    let properties = if captions {
+        json!({"text":map(json!({"type":"string","minLength":1,"maxLength":2000})),
+        "time":map(json!({"type":"array","minItems":2,"maxItems":2,"items":sec})),
+        "split":map(sec),"merge":ids,"remove":ids})
+    } else {
+        json!({"order":ids,"remove":ids,"seconds":map(sec.clone()),"text":map(json!({"type":"string","maxLength":4000})),
+        "prompt":map(json!({"type":"string","minLength":1,"maxLength":2000})),
+        "take":map(json!({"type":"integer","minimum":1,"maximum":9})),
+        "trim":map(json!({"type":"array","minItems":1,"maxItems":2,"prefixItems":[sec,{"anyOf":[sec,{"type":"null"}]}]}))})
+    };
+    json!({"type":"object","additionalProperties":false,"minProperties":1,"properties":properties})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,6 +225,13 @@ mod tests {
     #[test]
     fn every_ref_resolves_and_every_route_is_there() {
         let doc = spec();
+        for path in ["/v1/tokens", "/v1/tools/{name}", "/v1/chat"] {
+            assert!(
+                doc["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"]
+                    .is_object(),
+                "{path}"
+            );
+        }
         let mut all = vec![];
         refs(&doc, &mut all);
         assert!(all.len() > 20, "{}", all.len());

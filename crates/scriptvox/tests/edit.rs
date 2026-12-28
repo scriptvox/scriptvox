@@ -260,6 +260,8 @@ fn cut_silence_removes_the_pause_and_reframe_makes_it_tall() {
     // A look on a part (eval 8 Dec, sentence 55): mono from 1 s to the end; early the frame keeps its colour.
     let (code, v) = run(&["--look", "mono@0:01-end", "--out", "mono.mp4"]);
     assert_eq!(code, Some(0), "{v}");
+    // A whole-frame mean mixes complementary bars into grey. Even the raw
+    // colour fixture has only 8 levels of spread on some FFmpeg builds.
     let spread = |t: &str| {
         let o = std::process::Command::new(&ff)
             .current_dir(d.path())
@@ -270,16 +272,35 @@ fn cut_silence_removes_the_pause_and_reframe_makes_it_tall() {
                 t,
                 "-i",
                 "mono.mp4",
-                "-vf",
-                "scale=1:1:flags=area",
+                "-frames:v",
+                "1",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "-",
             ])
-            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
             .output()
             .unwrap();
-        let p = o.stdout;
-        (p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2])) as i32
+        assert_eq!(
+            o.stdout.len(),
+            640 * 360 * 3,
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        o.stdout
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| u64::from(p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2])))
+            .sum::<u64>()
+            / (640 * 360)
     };
-    assert!(spread("0.5") > 8 && spread("2.0") <= 4);
+    let (early, late) = (spread("0.5"), spread("2.0"));
+    assert!(
+        early > 80 && late <= 4,
+        "mean pixel spread before {early}, after {late}"
+    );
     // Fades to and from black (eval 8 Dec, sentence 54): the mean of the first and last frames is near black, the
     // middle is not; a fade longer than half the result is refused.
     let (code, v) = run(&["--fade", "0.5", "--out", "fade.mp4"]);
@@ -515,11 +536,36 @@ fn edit_exits_3_and_keeps_the_file_when_sound_and_picture_drift() {
             serde_json::from_slice::<Value>(&o.stdout).unwrap(),
         )
     };
+    for (name, gap) in [("trim.mp4", 0.053), ("tail.mp4", 0.9)] {
+        av_source(&ff, &d.path().join(name), 3.0, 3.0 - gap, -6);
+        let (code, v) = run(name);
+        assert_eq!(code, Some(0), "{v}");
+        assert!(v["findings"].to_string().contains("audio_pad"), "{v}");
+    }
+    let (code, v) = rv(&ff, d.path(), &["edit", "trim.mp4", "--layout", "stack"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert!(
+        v["layout"]["panels"].to_string().contains("trim.mp4") && !v.to_string().contains("pad-"),
+        "{v}"
+    );
+    let (code, v) = rv(&ff, d.path(), &["edit", "trim.mp4", "--tilt", "5"]);
+    assert_eq!(code, Some(0), "{v}");
     let (code, v) = run("short.mp4");
     assert_eq!(code, Some(3), "{v}");
     assert_eq!(v["ok"], false, "{v}");
     assert!(
         v["error"]["message"].as_str().unwrap().contains("av_drift"),
+        "{v}"
+    );
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("short.mp4 ends 2.0 s early"),
+        "{v}"
+    );
+    assert!(
+        v["error"]["fix"].as_str().unwrap().contains("--keep"),
         "{v}"
     );
     let kept = v["artifacts"]["video"].as_str().unwrap();
@@ -1693,24 +1739,13 @@ fn dub_runs_lines_as_one_make_and_keeps_the_source_size() {
         "--json",
     ]);
     assert_eq!(code, Some(0), "{v}");
-    let brief: Value = serde_json::from_str(
-        &std::fs::read_to_string(p.join(".scriptvox/dub/src-brief.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        (
-            &brief["caption_size"],
-            &brief["caption_box"],
-            &brief["caption_outline"]
-        ),
-        (
-            &serde_json::json!("120%"),
-            &serde_json::json!(0.0),
-            &serde_json::json!(4.0)
-        ),
-        "{brief}"
-    );
+    let styled_id = v["plan_id"].clone();
+    let path = p.join(".scriptvox/dub/src-brief.json");
+    let old = std::fs::read_to_string(&path).unwrap();
+    assert!(!old.contains("120%"));
     let (code, v) = run(&["dub", "src.mp4", "--lines", "l.json", "--plan", "--json"]);
+    assert_ne!(styled_id, v["plan_id"]);
+    assert_eq!(old, std::fs::read_to_string(path).unwrap());
     assert_eq!(code, Some(0), "{v}");
     assert_eq!(v["command"], "dub");
     assert!(v["plan_id"].is_string(), "{v}");
@@ -1731,10 +1766,7 @@ fn dub_runs_lines_as_one_make_and_keeps_the_source_size() {
         .find(|f| f["gate"] == "source_size")
         .unwrap();
     assert_eq!(gate["status"], "pass", "{v}");
-    assert!(
-        gate["detail"].as_str().unwrap().contains("(640, 360)"),
-        "{v}"
-    );
+    assert!(gate["detail"].as_str().unwrap().contains("640x360"), "{v}");
     assert_eq!(v["metrics"]["lines"][0]["start"], 1.0, "{v}");
 }
 
@@ -1965,10 +1997,31 @@ fn an_edit_does_not_write_through_a_link_in_its_work_folder() {
     assert_eq!(code, Some(2), "{v}");
     std::fs::remove_file(&work).unwrap();
     std::fs::create_dir_all(p.join("scriptvox-out")).unwrap();
-    std::os::unix::fs::symlink(&victim, p.join("scriptvox-out/a-edit.synced.srt")).unwrap();
-    let (code, v) = rv(&ff, &p, &args);
-    assert_eq!(code, Some(2), "{v}");
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+    let outside = d.path().join("absent");
+    let out = "scriptvox-out/a-edit.mp4";
+    let named = [&args[..], &["--out", out]].concat();
+    for ext in ["synced.srt", "mp4", "srt", "vtt"] {
+        let link = p.join(out).with_extension(ext);
+        for target in [&victim, &outside] {
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            for (flags, explicit) in [(&named[..], true), (&args[..], false)] {
+                let (code, v) = rv(&ff, &p, flags);
+                assert_eq!(std::fs::read(&victim).unwrap(), b"keep", "{ext}: {v}");
+                assert!(outside.symlink_metadata().is_err(), "{ext}: {v}");
+                assert_eq!(std::fs::read_link(&link).unwrap(), *target, "{ext}: {v}");
+                if explicit {
+                    assert_eq!(code, Some(2), "{ext}: {v}");
+                } else {
+                    assert!(matches!(code, Some(0 | 2)), "{ext}: {v}");
+                    if ext != "mp4" {
+                        assert!(p.join(out).symlink_metadata().is_err(), "{ext}: {v}");
+                    }
+                }
+            }
+            std::fs::remove_file(link.as_path()).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -2403,7 +2456,7 @@ fn keep_at_copy_copies_and_falls_back() {
         String::from_utf8_lossy(&o.stdout)
     );
     assert!(String::from_utf8_lossy(&o.stdout).contains("not a media file"));
-    // With another option it is refused.
+    // An invalid fade value is still refused.
     let o = common::bin()
         .current_dir(d.path())
         .env("SCRIPTVOX_FFMPEG", &ff)
@@ -2419,6 +2472,56 @@ fn keep_at_copy_copies_and_falls_back() {
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn copy_then_edit_pairs_change_the_kept_frames() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    common::ffmpeg(&ff, p, &[
+        "-f","lavfi","-i","color=c=red:s=320x240:r=30:d=8,drawbox=c=lime:t=fill:enable='between(t,2,4)',drawbox=c=blue:t=fill:enable='between(t,4,6)'",
+        "-f","lavfi","-i","sine=d=8","-c:v","libx264","-g","30","-bf","2","-c:a","aac","pair.mp4"
+    ]);
+    for (flags, t) in [
+        (&["--look", "mono"][..], 1.0),
+        (&["--fade", "0.5"], 0.0),
+        (&["--duration", "6"], 2.4),
+        (&["--speed", "0-2@0.5"], 2.4),
+        (&["--speed", "reverse"], 1.0),
+        (&["--lower-third", "Mona|Editor"], 1.0),
+        (&["--progress"], 1.0),
+    ] {
+        let base = [
+            "edit", "pair.mp4", "--keep", "2-6@copy", "--out", "both.mp4",
+        ];
+        let (code, v) = rv(&ff, p, &[&base[..], flags].concat());
+        assert_eq!(code, Some(0), "{flags:?} {v}");
+        assert_eq!(v["smart_cut"]["used"], true, "{flags:?} {v}");
+        assert_eq!(v["smart_cut"]["frames"], 120, "{v}");
+        let frame = common::frame(&ff, &p.join("both.mp4"), t, (320, 240));
+        let [r, g, b, _] = frame[320 * 20 + 20];
+        match flags[0] {
+            "--look" => assert!(r > 80 && r.abs_diff(g) < 5 && g.abs_diff(b) < 5),
+            "--fade" => assert!(r.max(g).max(b) < 10),
+            "--speed" if flags[1] == "reverse" => assert!(b > 200 && g < 30),
+            "--progress" => assert!(
+                g > 200
+                    && frame[239 * 320..239 * 320 + 60]
+                        .iter()
+                        .any(|px| px[0] > 200)
+            ),
+            "--lower-third" => assert!(
+                g > 200
+                    && frame[120 * 320..]
+                        .iter()
+                        .filter(|px| px[1] < 200 || px[0] > 100)
+                        .count()
+                        > 100
+            ),
+            _ => assert!(g > 200 && b < 30, "{flags:?} {v}"),
+        }
+    }
 }
 
 // Licence backlog row 11: `--caption-size large@auto` works on the input as it is, and needs the face finder.
@@ -2694,4 +2797,271 @@ fn edit_caption_look_and_unknown_name() {
     let (code, v) = rv(&ff, d.path(), &["clips", "a.mp4", "--captions", "glitter"]);
     assert_eq!(code, Some(2), "{v}");
     assert!(v["error"]["fix"].as_str().unwrap().contains("punch"), "{v}");
+}
+
+#[test]
+fn edit_plan_names_and_hook_times() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    av_source(&ff, &p.join("in.mp4"), 2., 2., -6);
+    let run = |flags: &[&str]| rv(&ff, p, &[&["edit", "in.mp4"][..], flags].concat());
+    for flags in [
+        &["--look", "mono", "--plan"][..],
+        &["--keep", "0-1@copy", "--plan"],
+        &["--tilt", "5", "--plan"],
+        &["--layout", "stack", "--plan"],
+        &["--look", "mono", "--out", "nested/out.mp4", "--plan"],
+        &["--keep", "0-1", "--plan"],
+    ] {
+        let (code, v) = run(flags);
+        assert_eq!(code, Some(0), "{v}");
+        assert_eq!(
+            v["plan"]["stages"][0],
+            flags[0].trim_start_matches("--"),
+            "{v}"
+        );
+        for dir in ["scriptvox-out", ".scriptvox", "nested"] {
+            assert!(
+                !p.join(dir).exists(),
+                "{flags:?} created {dir}: {:?}",
+                std::fs::read_dir(p.join(dir)).unwrap().collect::<Vec<_>>()
+            );
+        }
+    }
+    for flags in [
+        &["--hook", "Buy now@1-2.1", "--plan"][..],
+        &["--hook", "Buy now@1-2.1", "--out", "tail.mp4"],
+        &["--hook", "First@0-1;Last@1-3", "--out", "list.mp4"],
+    ] {
+        let (code, v) = run(flags);
+        assert_eq!(code, Some(0), "{v}");
+        assert!(
+            v["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["gate"] == "hook_end" && f["status"] == "warn"),
+            "{v}"
+        );
+    }
+    let (code, v) = run(&["--look", "mono", "--plan", "--out", "nested/../in.mp4"]);
+    assert_eq!(code, Some(2), "{v}");
+    assert!(!p.join("nested").exists());
+    for hook in [
+        "No time;Second@0-1;Last@-1",
+        "Buy now@99-101",
+        "Start@2-3",
+        "First@0-1;Late@3-5",
+    ] {
+        let (code, v) = run(&["--hook", hook]);
+        assert_eq!(code, Some(2), "{v}");
+        assert!(
+            v["error"]["message"].as_str().unwrap().contains("--hook"),
+            "{v}"
+        );
+    }
+    for flags in [
+        &["--stabilize", "--look", "mono"][..],
+        &["--tilt", "5", "--progress"],
+        &["--loop", "2", "--loudness"],
+    ] {
+        let (code, v) = run(flags);
+        assert_eq!(code, Some(2), "{v}");
+        assert!(
+            v["error"]["message"].as_str().unwrap().contains(flags[0]),
+            "{v}"
+        );
+    }
+    for (flags, name) in [
+        (["--look", "mono"], "in-edit.mp4"),
+        (["--tilt", "5"], "in-edit-1.mp4"),
+    ] {
+        let (code, v) = run(&flags);
+        assert_eq!(code, Some(0), "{v}");
+        assert!(p.join("scriptvox-out").join(name).is_file(), "{v}");
+    }
+}
+
+#[test]
+fn edit_reports_bad_inputs_before_rendering() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    common::ffmpeg(
+        &ff,
+        p,
+        &["-f", "lavfi", "-i", "color=s=320x180:d=2", "in.mp4"],
+    );
+    common::ffmpeg(&ff, p, &["-f", "lavfi", "-i", "sine=d=1", "sound.wav"]);
+    std::fs::write(p.join("bad.srt"), "no timing here").unwrap();
+    for (flags, word) in [
+        (&["--captions"][..], "no sound"),
+        (&["--cut-silence"], "no sound"),
+        (&["--captions-file", "missing.srt"], "missing.srt"),
+        (&["--captions-file", "bad.srt"], "bad.srt"),
+        (&["--sfx", "pop@50"], "after the end"),
+        (&["--cut-fillers"], "no sound"),
+        (&["--loudness"], "no sound"),
+        (&["--keep", "3-4"], "after the end"),
+        (&["--keep", "3-4@copy"], "after the end"),
+        (&["--hook", ""], "--hook"),
+        (&["--lower-third", " "], "--lower-third"),
+        (&["--logo", "sound.wav"], "--logo"),
+        (&["--logo", "in.mp4"], "in.mp4 is a video"),
+        (&["--logo", "missing.png"], "--logo"),
+        (&["--duration", "10"], "speed stays"),
+        (&["--look", "mono", "--out", "in.mp4/sub.mp4"], "--out"),
+        (&[], "--stabilize"),
+    ] {
+        let (code, v) = rv(&ff, p, &[&["edit", "in.mp4"][..], flags].concat());
+        assert_eq!(code, Some(2), "{v}");
+        let (plan_code, plan) = rv(&ff, p, &[&["edit", "in.mp4", "--plan"][..], flags].concat());
+        assert_eq!(plan_code, code, "{plan}");
+        assert_eq!(plan["error"], v["error"], "{plan}");
+        assert!(v["error"].to_string().contains(word), "{v}");
+    }
+    let args = [
+        "edit",
+        "in.mp4",
+        "--reframe",
+        "9:16",
+        "--track",
+        "--local-only",
+    ];
+    let (code, v) = rv(&ff, p, &args);
+    assert_eq!(code, Some(10), "{v}");
+    let (preview, plan) = rv(&ff, p, &[&args[..], &["--plan"]].concat());
+    assert_eq!(preview, code, "{plan}");
+    assert_eq!(plan["error"], v["error"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn edit_and_join_refuse_a_read_only_output_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    clip(&ff, p, "one.mp4");
+    clip(&ff, p, "two.mp4");
+    let dir = p.join("locked");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // A privileged test process can write even with all write bits cleared.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    for args in [
+        &["edit", "one.mp4", "--look", "mono", "--plan"][..],
+        &["edit", "one.mp4", "--look", "mono"],
+        &["join", "one.mp4", "two.mp4", "--transition", "cut"],
+    ] {
+        let (code, v) = rv(&ff, p, &[args, &["--out", "locked/sub/out.mp4"]].concat());
+        assert_eq!(code, Some(2), "{v}");
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("locked/sub/out.mp4"),
+            "{v}"
+        );
+        assert!(
+            v["error"]["fix"].as_str().unwrap().contains("writable"),
+            "{v}"
+        );
+        assert!(!dir.join("sub").exists());
+    }
+}
+
+#[test]
+fn missing_media_folder_and_snapshot_range_have_fixes() {
+    let Some(ff) = common::ready() else { return };
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    for (args, word) in [
+        (&["analyze", "."][..], "clips"),
+        (&["analyze", ".", "--beats"], "--beats"),
+        (&["analyze", ".", "--transcript"], "--transcript"),
+        (&["media", "add", "missing"], "folder"),
+    ] {
+        let (code, v) = rv(&ff, p, args);
+        assert_eq!(code, Some(2), "{v}");
+        assert!(
+            v["error"]["fix"].is_string() && v["error"].to_string().contains(word),
+            "{v}"
+        );
+    }
+    clip(&ff, p, "in.mp4");
+    let (code, v) = rv(&ff, p, &["media", "add", "in.mp4"]);
+    assert_eq!(code, Some(2), "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("in.mp4 is a file"),
+        "{v}"
+    );
+    assert!(
+        v["error"]["fix"].as_str().unwrap().contains("folder"),
+        "{v}"
+    );
+    for extra in [&["--plan"][..], &[]] {
+        let (code, v) = rv(
+            &ff,
+            p,
+            &[&["edit", "in.mp4", "--look", "mono@50-60"][..], extra].concat(),
+        );
+        assert_eq!(code, Some(0), "{v}");
+        assert!(
+            v["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["gate"] == "look_time" && f["status"] == "warn"),
+            "{v}"
+        );
+    }
+    let (code, v) = rv(&ff, p, &["snapshot", "in.mp4", "--at", "3"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert_eq!(v["frames"][0]["t"], 2.96);
+    common::ffmpeg(
+        &ff,
+        p,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=320x240:r=60:d=1,drawbox=c=blue:t=fill:enable='eq(n,59)'",
+            "last.mp4",
+        ],
+    );
+    let (code, v) = rv(&ff, p, &["snapshot", "last.mp4", "--at", "1"]);
+    assert_eq!(code, Some(0), "{v}");
+    let image = p.join(v["artifacts"]["image"].as_str().unwrap());
+    assert!(common::frame(&ff, &image, 0., (360, 270))[0][2] > 200);
+    for at in ["--at=-3", "--at=3.001", "--at=99", "--at=0,99"] {
+        let (code, v) = rv(&ff, p, &["snapshot", "in.mp4", at]);
+        assert_eq!(code, Some(2), "{v}");
+        assert!(v["error"].to_string().contains("--at"), "{v}");
+    }
+    let (code, v) = rv(
+        &ff,
+        p,
+        &[
+            "check",
+            "in.mp4",
+            "--hear",
+            "--script",
+            "Welcome to the show",
+        ],
+    );
+    assert_eq!(code, Some(2), "{v}");
+    assert!(
+        v["error"]["fix"]
+            .as_str()
+            .unwrap()
+            .contains("--script <file>"),
+        "{v}"
+    );
 }

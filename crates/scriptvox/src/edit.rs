@@ -676,7 +676,7 @@ fn take_diff(first: &str, then: &str) -> Option<Vec<String>> {
 }
 
 /// Each sentence with a later take close by. In a chain of takes only the last stays.
-/// ponytail: by words, so two meant sentences that look alike are found too; `--plan` and `retake_differs` show them.
+/// ponytail: by words, so two meant sentences that look alike are found too; `retake_differs` warns about them.
 fn retakes(said: &[Sentence]) -> Vec<Retake> {
     let mut out = Vec::new();
     for (i, s) in said.iter().enumerate() {
@@ -1345,6 +1345,63 @@ const REVERSE_MAX_S: f64 = 60.0;
 /// Raw frames of a reversed part: 60 s of 1080p at 30 fps is 5.6 GB.
 const REVERSE_MAX_BYTES: f64 = 6e9;
 
+fn check_timing(
+    a: &Args,
+    kept: f64,
+    sfx: &[crate::edit_sfx::Cue],
+    look_at: Option<(f64, f64)>,
+    warnings: &mut Vec<serde_json::Value>,
+) -> Option<Envelope> {
+    if let Some((start, _)) = look_at.filter(|(start, _)| *start >= kept) {
+        warnings.push(json!({"gate":"look_time","status":"warn",
+            "detail":format!("--look starts at {start:.2} s, outside the edited video ({kept:.2} s). No frames changed colour."),
+            "fix":"Start the look before the end of the edited video."}));
+    }
+    if let Some(c) = sfx.iter().find(|c| c.at > kept) {
+        return Some(fail(
+            Exit::Usage,
+            format!(
+                "--sfx {}@{}: the time is after the end of the video ({kept:.2} s)",
+                c.name, c.at
+            ),
+            &format!("Give a time from 0 to {kept:.2}."),
+        ));
+    }
+    if let Some(d) = a.fade {
+        if !(0.2..=3.0).contains(&d) || 2.0 * d > kept {
+            return Some(fail(
+                Exit::Usage,
+                format!("--fade {d} is 0.2 to 3 s, and both fades fit in the result ({kept:.2} s)"),
+                "Give --fade 0.5, or a shorter fade for a short video.",
+            ));
+        }
+    }
+    if let Some(h) = &a.hook {
+        let entries = hook_list(h)
+            .unwrap_or_else(|| a.hook_at.map(|at| (h.clone(), at)).into_iter().collect());
+        for (text, (start, end)) in entries {
+            if start >= kept {
+                return Some(fail(
+                    Exit::Usage,
+                    format!("--hook '{text}' starts outside the result ({kept:.2} s)"),
+                    "Give a start before the end of the edited video.",
+                ));
+            }
+            if end > kept {
+                warnings.push(json!({"gate":"hook_end","status":"warn","detail":format!("--hook '{text}' ends at {kept:.2} s because the result ends before {end:.2} s.")}));
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn preview(a: &Args) -> Envelope {
+    let mut env = Envelope::ok("edit").with("plan", json!({"input":a.input,"output":a.out}));
+    env.next
+        .push("Run the same edit without --plan to write the result.".into());
+    env
+}
+
 pub fn run(mut a: Args) -> Envelope {
     // `--captions punch`: a caption look (`caption_look.rs`).
     if let Some(c) = a.captions.as_mut() {
@@ -1363,30 +1420,128 @@ pub fn run(mut a: Args) -> Envelope {
     }
     // Every edit writes work files here, and text of a caption file is one of them: no link on the way.
     let stem = a.input.file_stem().unwrap_or_default().to_owned();
+    if let Some(c) = a
+        .captions
+        .as_deref()
+        .filter(|c| !matches!(*c, "boxed" | "karaoke" | "pop" | "reveal"))
+    {
+        return fail(
+            Exit::Usage,
+            format!("unknown caption style {c}"),
+            &format!(
+                "Use --captions karaoke, pop or reveal, or a look: {}.",
+                crate::caption_look::names()
+            ),
+        );
+    }
+    // Reserve the video and its companion files together, even for dangling links.
+    let mut companions = Vec::new();
+    if a.alpha {
+        companions.push("webm");
+    }
+    if a.captions_sync {
+        companions.push("synced.srt");
+    }
+    if a.captions.is_some()
+        || a.captions_file.is_some()
+        || a.speed.is_some()
+        || a.duration.is_some()
+        || a.speed_ranges.is_some()
+    {
+        companions.extend(["srt", "vtt"]);
+    }
+    if a.music.is_some() {
+        companions.push("credits.txt");
+    }
+    if a.out
+        .as_ref()
+        .is_none_or(|p| p.starts_with("scriptvox-out"))
+        && Path::new("scriptvox-out").is_symlink()
+    {
+        return fail(
+            Exit::Usage,
+            "scriptvox-out is a link",
+            "Use a real output directory.",
+        );
+    }
     let made = a.out.clone().unwrap_or_else(|| {
-        PathBuf::from("scriptvox-out").join(format!("{}-edit.mp4", stem.to_string_lossy()))
+        let stem = stem.to_string_lossy();
+        let (kind, ext) = if a.alpha {
+            ("alpha", "mov")
+        } else {
+            ("edit", "mp4")
+        };
+        (0..)
+            .map(|n| {
+                let suffix = if n == 0 {
+                    String::new()
+                } else {
+                    format!("-{n}")
+                };
+                PathBuf::from("scriptvox-out").join(format!("{stem}-{kind}{suffix}.{ext}"))
+            })
+            .find(|p| {
+                p.symlink_metadata().is_err()
+                    && companions
+                        .iter()
+                        .all(|ext| p.with_extension(ext).symlink_metadata().is_err())
+            })
+            .unwrap()
     });
     let safe = crate::fs_safe::no_links(
         std::path::Path::new("."),
         &PathBuf::from(".scriptvox/edit").join(&stem),
         true,
     )
-    .and_then(|()| match a.out {
-        Some(_) => Ok(()),
-        None => crate::fs_safe::plain_file(&made),
-    })
-    .and_then(|()| match a.captions_sync {
-        true => crate::fs_safe::plain_file(&made.with_extension("synced.srt")),
-        false => Ok(()),
+    .and_then(|()| crate::fs_safe::plain_file(&made))
+    .and_then(|()| {
+        companions
+            .iter()
+            .try_for_each(|ext| crate::fs_safe::plain_file(&made.with_extension(ext)))
     });
     if let Err(e) = safe {
         return fail(
             Exit::Usage,
-            e.to_string(),
+            format!("--out is unsafe: {e}"),
             "Look at where the link goes, remove it, and run the edit again.",
         );
     }
+    if a.out.is_some() {
+        let check = crate::fs_safe::check_output(&made).and_then(|()| {
+            if let Some(folder) = made
+                .parent()
+                .filter(|p| !a.plan && !p.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(folder)?;
+            }
+            Ok(())
+        });
+        if let Err(e) = check {
+            return fail(
+                Exit::Usage,
+                format!("Cannot write --out {}: {e}", made.display()),
+                "Choose a writable output folder.",
+            );
+        }
+    }
+    a.out = Some(made);
     // `--keep "0:10-0:25@copy"`: the source's own packets between keyframes (`smartcut.rs`, licence backlog row 9).
+    // Combined cuts are checked with the other options first. The packet copy
+    // runs after the preview boundary, before any result filters.
+    let copy_first = a.keep.as_deref().is_some_and(|k| k.ends_with("@copy"))
+        && (a.look.is_some()
+            || a.fade.is_some()
+            || a.duration.is_some()
+            || a.speed_ranges.is_some()
+            || a.lower_third.is_some()
+            || a.progress);
+    if copy_first {
+        a.keep = a
+            .keep
+            .as_deref()
+            .and_then(|k| k.strip_suffix("@copy"))
+            .map(str::to_owned);
+    }
     let mut smart_note = None;
     if let Some(k) = a
         .keep
@@ -1439,10 +1594,26 @@ pub fn run(mut a: Args) -> Envelope {
             .out
             .clone()
             .unwrap_or_else(|| PathBuf::from("scriptvox-out").join(format!("{stem}-edit.mp4")));
+        let before = ff.duration(&a.input).unwrap_or(0.0);
+        if let Some((start, end)) = ranges.iter().find(|r| r.0 >= before) {
+            return fail(
+                Exit::Usage,
+                format!("--keep {start}-{end} starts after the end ({before:.2} s)"),
+                "Choose a range inside the video.",
+            );
+        }
+        if a.plan {
+            return preview(&a).with(
+                "parts",
+                json!(ranges
+                    .iter()
+                    .map(|&(x, y)| (x, y.min(before)))
+                    .collect::<Vec<_>>()),
+            );
+        }
         if let Some(p) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
             let _ = std::fs::create_dir_all(p);
         }
-        let before = ff.duration(&a.input).unwrap_or(0.0);
         let work = PathBuf::from(".scriptvox/edit")
             .join(&stem)
             .join("smartcut");
@@ -1463,6 +1634,15 @@ pub fn run(mut a: Args) -> Envelope {
     }
     // A list stays whole here and is placed entry by entry where the captions are drawn.
     if let Some(h) = a.hook.take() {
+        if h.contains(';') && h.split(';').any(|p| hook_place(p).1.is_some()) {
+            if let Some(part) = h.split(';').find(|p| hook_place(p).1.is_none()) {
+                return fail(
+                    Exit::Usage,
+                    format!("--hook needs a time for '{part}'"),
+                    "Give every headline a time, e.g. One@0-1;Two@1-2.",
+                );
+            }
+        }
         (a.hook, a.hook_at) = match hook_list(&h) {
             Some(_) => (Some(h), None),
             None => {
@@ -1634,11 +1814,15 @@ pub fn run(mut a: Args) -> Envelope {
                 .iter()
                 .filter_map(|b| Some(PathBuf::from(b.rsplit_once('@')?.0))),
         );
-    let own = a.out.as_deref().and_then(|o| {
-        reads
-            .into_iter()
-            .find(|i| crate::engine_ffmpeg::same_file(o, i))
-    });
+    let same_file = if a.plan {
+        crate::engine_ffmpeg::same_file_read_only
+    } else {
+        crate::engine_ffmpeg::same_file
+    };
+    let own = a
+        .out
+        .as_deref()
+        .and_then(|o| reads.into_iter().find(|i| same_file(o, i)));
     if let Some(i) = own {
         return fail(
             Exit::Usage,
@@ -1662,45 +1846,115 @@ pub fn run(mut a: Args) -> Envelope {
     if let Some(env) = crate::media_gate::refuse("edit", media) {
         return env;
     }
-    let hdr = match crate::engine_ffmpeg::sdr_input(&mut a.input, a.use_system) {
-        Ok(h) => h,
-        Err(e) => {
-            return fail(
-                Exit::Error,
-                e,
-                "Check the file, and that the disk has room.",
-            )
+    let original = a.input.clone();
+    let hdr = if a.plan && !a.enhance && !a.alpha && a.background.is_none() {
+        None
+    } else {
+        match crate::engine_ffmpeg::sdr_input(&mut a.input, a.use_system) {
+            Ok(h) => h,
+            Err(e) => {
+                return fail(
+                    Exit::Error,
+                    e,
+                    "Check the file, and that the disk has room.",
+                )
+            }
         }
     };
-    // The layout works alone (`edit_layout.rs`), as do the small operations (`edit_small.rs`).
-    if let crate::edit_matte::Step::Done(mut env) = crate::edit_layout::step(&a) {
-        env.findings.extend(hdr);
-        return *env;
+    // Apply silence in the local audio filters. Keep the original input for
+    // metadata, provider requests, approvals and retries.
+    let mut source_gap = None;
+    let mut padded = None;
+    if a.input.is_file() {
+        if let Ok(ff) = Ffmpeg::locate(a.use_system, true) {
+            if let Some(logo) = &a.logo {
+                // By its bytes: ffprobe reads no size from a PNG that is named .jpg.
+                let picture = match crate::media_gate::check(logo).map(|p| p.kind) {
+                    Ok(crate::media_gate::Kind::Picture) => true,
+                    Ok(crate::media_gate::Kind::Clip) if ff.shown_size(logo).is_some() => {
+                        return fail(
+                            Exit::Usage,
+                            format!("--logo {} is a video", logo.display()),
+                            "Save a still frame as a PNG and give that file to --logo.",
+                        )
+                    }
+                    _ => false,
+                };
+                if !picture {
+                    return fail(
+                        Exit::Usage,
+                        format!("--logo {} has no picture", logo.display()),
+                        "Give a PNG logo.",
+                    );
+                }
+            }
+            if (a.cut_fillers
+                || a.cut_silence
+                || a.cut_retakes
+                || a.loudness
+                || (a.captions.is_some() && a.captions_file.is_none() && a.words.is_none()))
+                && a.lipsync.is_none()
+                && !ff.has_stream(&a.input, "audio")
+            {
+                return fail(
+                    Exit::Usage,
+                    format!("{}: the video has no sound", a.input.display()),
+                    "Give a video with sound or use --captions-file for timed words.",
+                );
+            }
+            if let (Some(v), Some(sound), fps) = crate::gates::probe_durations(&ff, &a.input) {
+                let gap = v - sound;
+                if gap > 1.0 {
+                    source_gap = Some((original, gap));
+                }
+                if !a.plan && gap > 1.0 / fps + 0.001 && gap <= 1.0 {
+                    padded = Some((v, gap));
+                }
+            }
+        }
     }
-    if let crate::edit_matte::Step::Done(mut env) = crate::edit_small::step(&a) {
-        env.findings.extend(hdr);
-        return *env;
-    }
-    // The matte or upscale row first, on the file itself: every other step then works on the new picture.
-    let cost = match crate::edit_matte::step(&mut a) {
-        crate::edit_matte::Step::Next(c) => c,
-        crate::edit_matte::Step::Done(mut env) => {
+    let pad_to = padded.map(|(v, _)| v);
+    let dispatch = move || {
+        // The layout works alone (`edit_layout.rs`), as do the small operations (`edit_small.rs`).
+        if let crate::edit_matte::Step::Done(mut env) = crate::edit_layout::step(&a, pad_to) {
             env.findings.extend(hdr);
             return *env;
         }
+        if let crate::edit_matte::Step::Done(mut env) = crate::edit_small::step(&a, pad_to) {
+            env.findings.extend(hdr);
+            return *env;
+        }
+        // The matte or upscale row first, on the file itself: every other step then works on the new picture.
+        let cost = match crate::edit_matte::step(&mut a, pad_to) {
+            crate::edit_matte::Step::Next(c) => c,
+            crate::edit_matte::Step::Done(mut env) => {
+                env.findings.extend(hdr);
+                return *env;
+            }
+        };
+        let mut env = run_sdr(a, pad_to.is_some(), copy_first, source_gap);
+        if let Some(n) = smart_note {
+            env = env.with("smart_cut", n);
+        }
+        if let Some(c) = cost {
+            env.metrics.insert("cost_usd".into(), json!(c));
+        }
+        env.findings.extend(hdr);
+        env
     };
-    let mut env = run_sdr(a);
-    if let Some(n) = smart_note {
-        env = env.with("smart_cut", n);
+    let mut env = dispatch();
+    if let Some((_, gap)) = padded.filter(|_| env.ok) {
+        env.findings.push(json!({"gate":"audio_pad","status":"warn","detail":format!("Source audio ended {gap:.3} s early. Added silence.")}));
     }
-    if let Some(c) = cost {
-        env.metrics.insert("cost_usd".into(), json!(c));
-    }
-    env.findings.extend(hdr);
     env
 }
 
-fn run_sdr(mut a: Args) -> Envelope {
+fn run_sdr(
+    mut a: Args,
+    pad_audio: bool,
+    copy_first: bool,
+    source_gap: Option<(PathBuf, f64)>,
+) -> Envelope {
     if a.cut_still {
         if a.cut_silence {
             return fail(
@@ -1789,7 +2043,7 @@ fn run_sdr(mut a: Args) -> Envelope {
         && a.hook.is_none()
         && a.label.is_none()
         && a.lower_third.is_none();
-    if let Some(voice) = a.lipsync.take() {
+    if let Some(voice) = a.lipsync.take().filter(|_| !a.plan) {
         let Some(row) = crate::generators::all()
             .into_iter()
             // Free rows only: `edit` has no plan, and a paid row needs one. A paid row runs through `generate`.
@@ -1842,7 +2096,8 @@ fn run_sdr(mut a: Args) -> Envelope {
         a.input = synced;
     }
     let clip = a.from.is_some() || a.to.is_some();
-    if !a.cut_silence
+    if !only_lipsync
+        && !a.cut_silence
         && a.reframe.is_none()
         && !clip
         && a.captions.is_none()
@@ -1870,7 +2125,7 @@ fn run_sdr(mut a: Args) -> Envelope {
         return fail(
             Exit::Usage,
             "nothing to do",
-            "Give --cut-silence, --cut-fillers, --reframe 9:16, --from/--to, --keep, --keep-words, --cut-retakes, --bleep, --clean-voice, --zoom, --broll, --blur, --background, --alpha, --enhance, --captions, --hook, --lower-third, --progress, --loudness, --look, --fade, --music, --sfx, or a mix. Alone: --remove-bars, --hold, --loop, --loop-to, --deinterlace, --tilt.",
+            "Give --speed, --duration, --lipsync, --label, --cut-silence, --cut-fillers, --reframe 9:16, --from/--to, --keep, --keep-words, --cut-retakes, --bleep, --clean-voice, --zoom, --broll, --blur, --background, --alpha, --enhance, --captions, --hook, --lower-third, --progress, --loudness, --look, --fade, --music, --sfx, or a mix. Alone: --layout, --stabilize. Small operations: --remove-bars, --hold, --loop, --loop-to, --deinterlace, --tilt.",
         );
     }
     // `replace`: the file is the whole sound, a voice-over in place of the video's own (eval 8 Dec, sentence 68).
@@ -1939,6 +2194,7 @@ fn run_sdr(mut a: Args) -> Envelope {
                 )];
                 return env;
             }
+            Ok(_) if a.plan => None,
             Ok(t) => match crate::music_lib::get(&t, &crate::music_lib::dir(), false) {
                 Ok(p) => Some((t, std::path::absolute(&p).unwrap_or(p))),
                 Err(e) => {
@@ -1954,7 +2210,7 @@ fn run_sdr(mut a: Args) -> Envelope {
     let local_music = a
         .music
         .as_deref()
-        .filter(|_| music_url.is_none() && library.is_none());
+        .filter(|m| music_url.is_none() && !crate::music_lib::is_library(m));
     let mut music = match local_music.map(crate::audio::pick_music) {
         None => None,
         Some(Ok(m)) => Some(m),
@@ -2017,20 +2273,6 @@ fn run_sdr(mut a: Args) -> Envelope {
         Some(Ok(k)) => Some(k),
         None => None,
     };
-    if let Some(c) = a
-        .captions
-        .as_deref()
-        .filter(|c| !matches!(*c, "boxed" | "karaoke" | "pop" | "reveal"))
-    {
-        return fail(
-            Exit::Usage,
-            format!("unknown caption style {c}"),
-            &format!(
-                "Use --captions karaoke, pop or reveal, or a look: {}.",
-                crate::caption_look::names()
-            ),
-        );
-    }
     if let Some(c) = &a.accent {
         if crate::captions::contrast_on_black(c).is_none_or(|k| k < 3.0)
             || crate::captions::ass_colour(c).is_none()
@@ -2045,8 +2287,15 @@ fn run_sdr(mut a: Args) -> Envelope {
     for (what, h) in [
         ("hook", &a.hook),
         ("label", &a.label),
-        ("lower third", &a.lower_third),
+        ("lower-third", &a.lower_third),
     ] {
+        if h.as_deref().is_some_and(|s| s.trim().is_empty()) {
+            return fail(
+                Exit::Usage,
+                format!("--{what} needs text"),
+                "Give at least one word.",
+            );
+        }
         if let Some(bad) = h
             .as_deref()
             .and_then(|h| crate::textlint::check(h).into_iter().next())
@@ -2138,6 +2387,24 @@ fn run_sdr(mut a: Args) -> Envelope {
             "Add --reframe 9:16.",
         );
     }
+    if a.track {
+        if let Err((exit, e)) = crate::judge::need_vision() {
+            return fail(
+                exit,
+                e,
+                "Set up a vision service or drop --track for a centre crop.",
+            );
+        }
+    }
+    if let Some(file) = &a.captions_file {
+        if let Err(e) = read_caption_file(file) {
+            return fail(
+                Exit::Usage,
+                format!("--captions-file: {e}"),
+                "Give a readable SRT or JSON file with timed words.",
+            );
+        }
+    }
     if !a.input.is_file() {
         return fail(
             Exit::Usage,
@@ -2165,56 +2432,28 @@ fn run_sdr(mut a: Args) -> Envelope {
     };
     // `--keep ...-end`: to the end of the video.
     for p in keep_parts.iter_mut().flatten() {
+        if p.0 >= total {
+            return fail(
+                Exit::Usage,
+                format!("--keep {}-{} starts after the end ({total:.2} s)", p.0, p.1),
+                "Choose a range inside the video.",
+            );
+        }
         p.1 = p.1.min(total);
     }
-    let stem = a
-        .input
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("video")
-        .to_string();
-    let work = PathBuf::from(".scriptvox/edit").join(&stem);
-    let _ = std::fs::create_dir_all(&work);
-    let mut sync_info = None;
-    if let (true, Some(file)) = (a.captions_sync, a.captions_file.clone()) {
-        match sync_captions(&ff, &a, &file, total, &work) {
-            Ok((synced, info)) => {
-                a.captions_file = Some(synced);
-                sync_info = Some(info);
-            }
-            Err(e) => return fail(
+    let reframe_size = if let Some(shape) = &a.reframe {
+        let Some((w, h)) = crate::make::frame(shape) else {
+            return fail(
                 Exit::Usage,
-                e,
-                "Give an SRT file of this video's speech, with the video's sound; or drop @sync.",
-            ),
-        }
-    }
-    // The one download, before the encode, so a refused address leaves no half-made video. `fetch::music` keeps the
-    // file in the store: a second edit with the same address and cut sends no request.
-    let mut music_info = None;
-    if let Some(url) = &music_url {
-        match crate::fetch::music(
-            url,
-            a.music_cut.0.as_deref(),
-            a.music_cut.1.as_deref(),
-            &work,
-            false,
-            &ff,
-        ) {
-            Ok((path, pick)) => {
-                // The mix runs inside the work folder.
-                music = Some(crate::audio::Music::File(
-                    std::path::absolute(&path).unwrap_or(path),
-                ));
-                music_info = Some(pick);
-            }
-            Err(f) => return Envelope::fail_code("edit", f.exit, f.code, f.message, f.fix),
-        }
-    }
-    // A clip is read with -ss/-to on the input: frame-exact on a re-encode, and every filter sees clip time from 0.
-    // Only --track needs the clip as its own file (it samples frames from a path): one extra encode there.
-    let mut seek: Vec<String> = Vec::new();
-    let total = if clip {
+                format!("unknown frame {shape}"),
+                "Use --reframe 9:16, 16:9, 1:1, 4:5, 3:4, 4:3, 2:3 or 21:9.",
+            );
+        };
+        Some((w, h))
+    } else {
+        None
+    };
+    let clip_bounds = if clip {
         // On the frame grid: picture ends on a frame and the sound on the asked time, which differ by up to a frame
         // (25 fps talk: video 58.84 s, audio 58.90 s, gate av_drift failed).
         let rate = ff.frame_rate(&a.input).unwrap_or(30.0).max(1.0);
@@ -2230,272 +2469,12 @@ fn run_sdr(mut a: Args) -> Envelope {
                 "Give a longer part.",
             );
         }
-        if !a.track {
-            seek = vec![
-                "-ss".into(),
-                format!("{s:.3}"),
-                "-to".into(),
-                format!("{e:.3}"),
-            ];
-            e - s
-        } else {
-            let part = work.join(format!("clip-{s:.2}-{e:.2}.mp4"));
-            let args: Vec<String> = vec![
-                "-ss".into(),
-                format!("{s:.3}"),
-                "-to".into(),
-                format!("{e:.3}"),
-                "-i".into(),
-                a.input.display().to_string(),
-                "-c:v".into(),
-                "libx264".into(),
-                "-crf".into(),
-                "16".into(),
-                "-preset".into(),
-                "fast".into(),
-                "-c:a".into(),
-                "aac".into(),
-                "-b:a".into(),
-                "192k".into(),
-                part.display().to_string(),
-            ];
-            if let Err(e) = ff.run(Path::new("."), &args, None) {
-                return fail(Exit::Error, e, "Check the input video plays.");
-            }
-            a.input = part;
-            e - s
-        }
+        Some((s, e))
     } else {
-        total
+        None
     };
-    let rb = ff.readback(&a.input).ok();
-    let fps = rb.as_ref().map_or(30.0, |r| r.fps).max(1.0);
-    let mut vf: Vec<String> = Vec::new();
-    // A variable-rate clip (phones, screen recordings): its nominal rate says nothing about its frames, and the cut's
-    // `setpts=N/FRAME_RATE` would squeeze the picture, then `-shortest` the sound (8 s became 2.3 s, 5 Nov 2026). Make
-    // it constant first, at its real rate.
-    let fps = match ff.frame_rate(&a.input) {
-        Ok(avg) if crate::engine_ffmpeg::variable_rate(fps, avg) => {
-            let real = avg.round().clamp(15.0, 60.0);
-            vf.push(format!("fps={real}"));
-            real
-        }
-        _ => fps,
-    };
-    let mut af: Vec<String> = Vec::new();
-    let mut hum = None;
-    // First, so the noise is learned over the whole recording and not across a cut.
-    if let Some(level) = &a.clean_voice {
-        let Some(f) = clean_filter(level, noise_floor(&ff, &a.input)) else {
-            return fail(
-                Exit::Usage,
-                format!("unknown --clean-voice {level}"),
-                "Use light, medium or strong.",
-            );
-        };
-        if !ff.has_stream(&a.input, "audio") {
-            return fail(Exit::Usage, "the video has no sound", "Drop --clean-voice.");
-        }
-        // Mains hum and rumble first: what is found gets its own narrow filter (`edit-hum-rumble.md`).
-        hum = crate::hum::read(&ff, &a.input).map(|pcm| crate::hum::find(&pcm));
-        af.extend(hum.iter().flat_map(crate::hum::Report::filters));
-        af.push(f);
-    }
-    let mut kept = total;
-    let mut cuts = 0;
-    let silence_log = |min: f64| {
-        ff.command()
-            .args(["-hide_banner", "-nostdin"])
-            .args(&seek)
-            // The input was checked at the start of `edit`.
-            .args(crate::media_gate::input(&a.input).unwrap_or_default())
-            .args([
-                "-vn",
-                "-af",
-                &format!("silencedetect=n={}dB:d={min}", a.noise_db),
-                "-f",
-                "null",
-                "-",
-            ])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
-    };
-    let mut filler_info = None;
-    let mut still_info = None;
-    if a.cut_fillers {
-        let mut sound = seek.clone();
-        sound.extend(["-i".into(), a.input.display().to_string()]);
-        let lang = a.lang.as_deref();
-        let prompt = if lang == Some("ar") {
-            FILLER_PROMPT_AR
-        } else {
-            FILLER_PROMPT_EN
-        };
-        let words = match hear(&ff, sound, &work, lang, Some(prompt), "fillers") {
-            Ok(w) => w,
-            Err((exit, e, fix)) => return fail(exit, e, fix),
-        };
-        // Silences of 0.1 s or more: the sound islands a filler cut snaps to.
-        let quiet = silence_log(0.1).map_or(vec![], |l| parse_silences(&l, total));
-        let (mut parts, cut, skipped) = filler_keep(&words, total, a.pad, &quiet);
-        let mut info =
-            json!({"heard": words.len(), "cut": cut.len(), "skipped": skipped, "words": cut});
-        if a.cut_silence {
-            let pauses = match silence_log(a.min_silence) {
-                Ok(l) if l.contains("Audio:") => parse_silences(&l, total),
-                _ => vec![],
-            };
-            info["pauses"] = json!(pauses.len());
-            parts = overlap(&parts, &keep_segments(&pauses, total, a.pad), 0.05);
-        }
-        filler_info = Some(info);
-        keep_parts = Some(parts);
-    }
-    let mut word_info = None;
-    if let Some(file) = &a.keep_words {
-        if a.keep.is_some() || a.cut_fillers || a.cut_silence || clip {
-            return fail(
-                Exit::Usage,
-                "--keep-words does not mix with --keep, --cut-fillers, --cut-silence or --from/--to",
-                "Use one way to choose the parts.",
-            );
-        }
-        let kept = match read_words(file) {
-            Ok(k) => k,
-            Err(e) => {
-                return fail(
-                    Exit::Usage,
-                    e,
-                    "Copy the `transcript.file` of `analyze --transcript` and delete words from its `words` list.",
-                )
-            }
-        };
-        // The same transcript as `analyze`, from its cache: what is gone is what the file no longer holds.
-        let all = match crate::analyze::transcribe_terms(
-            &ff,
-            &a.input,
-            a.lang.as_deref(),
-            total,
-            a.terms.as_ref(),
-        ) {
-            Ok((doc, _)) => crate::analyze::timed_words(&doc).unwrap_or_default(),
-            Err(mut env) => {
-                env.command = "edit".into();
-                return *env;
-            }
-        };
-        match word_parts(&all, &kept, total, a.pad) {
-            Ok((parts, gone)) => {
-                word_info = Some(json!({"heard": all.len(), "kept": all.len() - gone.len(),
-                    "removed": gone, "parts": parts}));
-                keep_parts = Some(parts);
-            }
-            Err(e) => {
-                return fail(
-                    Exit::Usage,
-                    e,
-                    "Use the transcript of this video, and leave at least one word.",
-                )
-            }
-        }
-    }
-    // Before any encode: a run that hides nothing must write nothing.
-    let bleep = match wanted {
-        None => None,
-        Some(wanted) => {
-            if !ff.has_stream(&a.input, "audio") {
-                return fail(Exit::Usage, "the video has no sound", "Drop --bleep.");
-            }
-            let times = a.bleep.as_deref().and_then(bleep_times);
-            let heard = match &a.words {
-                _ if times.is_some() => vec![],
-                Some(file) => match read_words(file) {
-                    Ok(w) => w,
-                    Err(e) => {
-                        return fail(
-                            Exit::Usage,
-                            e,
-                            "Give the `transcript.file` of `analyze --transcript`, or JSON with `words`: text, start and end.",
-                        )
-                    }
-                },
-                // The same transcript as `analyze`, from its cache.
-                None => match crate::analyze::transcribe_terms(
-                    &ff,
-                    &a.input,
-                    a.lang.as_deref(),
-                    total,
-                    a.terms.as_ref(),
-                ) {
-                    Ok((doc, _)) => crate::analyze::timed_words(&doc).unwrap_or_default(),
-                    Err(mut env) => {
-                        env.command = "edit".into();
-                        return *env;
-                    }
-                },
-            };
-            let (runs, not_heard) = bleep_hits(&heard, &wanted);
-            if let Some(t) = times {
-                if let Some(&(_, e)) = t.iter().find(|p| p.1 > total + 0.05) {
-                    return fail(
-                        Exit::Usage,
-                        format!("--bleep runs to {e:.2} s, past the end ({total:.2} s)"),
-                        "Give times inside the video.",
-                    );
-                }
-                let matches: Vec<Bleeped> = t
-                    .iter()
-                    .map(|&(start, end)| Bleeped {
-                        word: format!("{start}-{end}"),
-                        start,
-                        end,
-                    })
-                    .collect();
-                let pad = a.bleep_pad.map_or((0.0, 0.0), |p| (p, p));
-                let windows = bleep_windows(&matches, total, pad);
-                Some(Bleep {
-                    wanted,
-                    heard,
-                    matches,
-                    not_heard: vec![],
-                    windows,
-                    pad,
-                })
-            } else {
-                if runs.is_empty() {
-                    return fail(
-                    Exit::GateFailed,
-                    format!(
-                        "none of the --bleep words was heard in {} words: {}",
-                        heard.len(),
-                        not_heard.join(", ")
-                    ),
-                    "Nothing was written. `scriptvox analyze <video> --transcript` shows how the speech row spells each word: give that spelling, or the right times in a --words file.",
-                );
-                }
-                let ms = |t: f64| (t * 1000.0).round() / 1000.0;
-                let matches: Vec<Bleeped> = runs
-                    .iter()
-                    .map(|&(first, last, entry)| Bleeped {
-                        word: wanted[entry].0.clone(),
-                        start: ms(heard[first].start),
-                        end: ms(heard[last].end),
-                    })
-                    .collect();
-                let pad = a.bleep_pad.map_or(BLEEP_PAD, |p| (p, p));
-                let windows = bleep_windows(&matches, total, pad);
-                Some(Bleep {
-                    wanted,
-                    heard,
-                    matches,
-                    not_heard,
-                    windows,
-                    pad,
-                })
-            }
-        }
-    };
-    let mut zooms = match parse_zooms(&a.zoom, total) {
+    let clip_seconds = clip_bounds.map_or(total, |(s, e)| e - s);
+    let mut zooms = match parse_zooms(&a.zoom, clip_seconds) {
         Ok(z) => z,
         Err(e) => {
             return fail(
@@ -2520,7 +2499,7 @@ fn run_sdr(mut a: Args) -> Envelope {
         );
     }
     let src_size = ff.shown_size(&a.input).unwrap_or((0, 0));
-    let blurs = match parse_blur(&a.blur, src_size, total) {
+    let blurs = match parse_blur(&a.blur, src_size, clip_seconds) {
         Ok(b) => b,
         Err(e) => return fail(Exit::Usage, e, "Give --blur like 100,80,320,120@12-15: x, y, width, height in pixels of the source, then the seconds."),
     };
@@ -2538,7 +2517,7 @@ fn run_sdr(mut a: Args) -> Envelope {
             "Blur first, then cut the result.",
         );
     }
-    let brolls = match parse_broll(&a.broll, total) {
+    let brolls = match parse_broll(&a.broll, clip_seconds) {
         Ok(b) => b,
         Err(e) => {
             return fail(
@@ -2640,8 +2619,41 @@ fn run_sdr(mut a: Args) -> Envelope {
             "Give --captions, or drop --text.",
         );
     }
+    let clean = if let Some(level) = &a.clean_voice {
+        let Some(f) = clean_filter(
+            level,
+            if a.plan {
+                None
+            } else {
+                noise_floor(&ff, &a.input)
+            },
+        ) else {
+            return fail(
+                Exit::Usage,
+                format!("unknown --clean-voice {level}"),
+                "Use light, medium or strong.",
+            );
+        };
+        if !ff.has_stream(&a.input, "audio") {
+            return fail(
+                Exit::Usage,
+                format!("{}: the video has no sound", a.input.display()),
+                "Drop --clean-voice.",
+            );
+        }
+        Some(f)
+    } else {
+        None
+    };
+    if wanted.is_some() && !ff.has_stream(&a.input, "audio") {
+        return fail(
+            Exit::Usage,
+            format!("{}: the video has no sound", a.input.display()),
+            "Drop --bleep.",
+        );
+    }
     let mut retake_info = None;
-    let mut retake_warns = vec![];
+    let mut edit_warnings = vec![];
     if a.cut_retakes {
         if a.keep.is_some() || a.keep_words.is_some() || a.cut_fillers || a.cut_silence || clip {
             return fail(
@@ -2667,7 +2679,7 @@ fn run_sdr(mut a: Args) -> Envelope {
             serde_json::from_value(doc["sentences"].clone()).unwrap_or_default();
         let found = retakes(&said);
         for r in found.iter().filter(|r| !r.differs.is_empty()) {
-            retake_warns.push(json!({"gate": "retake_differs", "status": "warn",
+            edit_warnings.push(json!({"gate": "retake_differs", "status": "warn",
                 "detail": format!("the takes at {:.1} s differ: {}", r.start, r.differs.join(", ")),
                 "fix": "Say which take you want. If both are meant, drop --cut-retakes and use --keep-words."}));
         }
@@ -2681,19 +2693,405 @@ fn run_sdr(mut a: Args) -> Envelope {
             .cloned()
             .collect();
         let parts = word_parts(&all, &kept, total, a.pad);
-        if a.plan {
-            let mut env = Envelope::ok("edit")
-                .with("retakes", json!(found))
-                .with("parts", json!(parts.map_or(vec![], |p| p.0)));
-            env.findings = retake_warns;
-            return env;
-        }
         retake_info = Some(json!(found));
         match parts {
             Ok((p, _)) => keep_parts = Some(p),
             Err(e) => return fail(Exit::Usage, e, "Check the sound of the video."),
         }
     }
+    let mut word_info = None;
+    if let Some(file) = &a.keep_words {
+        if a.keep.is_some() || a.cut_fillers || a.cut_silence || clip {
+            return fail(
+                Exit::Usage,
+                "--keep-words does not mix with --keep, --cut-fillers, --cut-silence or --from/--to",
+                "Use one way to choose the parts.",
+            );
+        }
+        let kept = match read_words(file) {
+            Ok(k) => k,
+            Err(e) => {
+                return fail(
+                    Exit::Usage,
+                    e,
+                    "Copy the `transcript.file` of `analyze --transcript` and delete words from its `words` list.",
+                )
+            }
+        };
+        // The same transcript as `analyze`, from its cache: what is gone is what the file no longer holds.
+        let all = match crate::analyze::transcribe_terms(
+            &ff,
+            &a.input,
+            a.lang.as_deref(),
+            total,
+            a.terms.as_ref(),
+        ) {
+            Ok((doc, _)) => crate::analyze::timed_words(&doc).unwrap_or_default(),
+            Err(mut env) => {
+                env.command = "edit".into();
+                return *env;
+            }
+        };
+        match word_parts(&all, &kept, total, a.pad) {
+            Ok((parts, gone)) => {
+                word_info = Some(json!({"heard": all.len(), "kept": all.len() - gone.len(),
+                    "removed": gone, "parts": parts}));
+                keep_parts = Some(parts);
+            }
+            Err(e) => {
+                return fail(
+                    Exit::Usage,
+                    e,
+                    "Use the transcript of this video, and leave at least one word.",
+                )
+            }
+        }
+    }
+    let check_duration = |kept: f64, target: f64| {
+        let s = kept / target;
+        if !(0.5..=2.0).contains(&s) {
+            return Some(fail(
+                Exit::Usage,
+                format!(
+                    "{kept:.2} s in {target:.2} s needs {s:.2}x, and the speed stays within 0.5 to 2"
+                ),
+                &format!(
+                    "Give --duration from {:.1} to {:.1}, or cut first.",
+                    kept / 2.0,
+                    kept * 2.0
+                ),
+            ));
+        }
+        None
+    };
+    if a.plan {
+        let mut kept = keep_parts
+            .as_ref()
+            .map_or(clip_seconds, |parts| parts.iter().map(|(x, y)| y - x).sum());
+        if let Some(spec) = a.speed_ranges.as_deref().filter(|s| *s != "reverse") {
+            let ranges = match crate::edit_speed::parse(spec, kept) {
+                Ok(r) => r,
+                Err(e) => return fail(Exit::Usage, e, crate::edit_speed::FIX),
+            };
+            kept = crate::edit_speed::map(&crate::edit_speed::steps(&ranges), kept);
+        } else if let Some(target) = a.duration {
+            if let Some(e) = check_duration(kept, target) {
+                return e;
+            }
+            kept = target;
+        } else if let Some(speed) = a.speed {
+            kept /= speed;
+        }
+        if let Some(e) = check_timing(&a, kept, &sfx, look_at, &mut edit_warnings) {
+            return e;
+        }
+        let mut env = preview(&a);
+        if let Some(parts) = &keep_parts {
+            env = env.with("parts", json!(parts));
+        }
+        if let Some(retakes) = retake_info {
+            env = env.with("retakes", retakes);
+        }
+        env.findings = edit_warnings;
+        return env;
+    }
+    let stem = a
+        .input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("video")
+        .to_string();
+    let work = PathBuf::from(".scriptvox/edit").join(&stem);
+    let _ = std::fs::create_dir_all(&work);
+    struct CopyWork(PathBuf);
+    impl Drop for CopyWork {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _copy_work;
+    let mut smart_cut = None;
+    let mut copied_from = None;
+    let mut copied_cuts = 0;
+    let mut total = total;
+    if let Some(parts) = keep_parts.as_deref().filter(|_| copy_first) {
+        let dir = work.join(format!("copy-{}", std::process::id()));
+        if let Err(e) = std::fs::create_dir(&dir) {
+            return fail(
+                Exit::Error,
+                format!("Cannot create {}: {e}", dir.display()),
+                "Choose a writable project folder.",
+            );
+        }
+        _copy_work = CopyWork(dir.clone());
+        let cut = dir.join("kept.mp4");
+        match crate::smartcut::run(&ff, &a.input, parts, &cut, &dir) {
+            Ok(info) => {
+                copied_from = Some(total);
+                total = ff
+                    .duration(&cut)
+                    .unwrap_or_else(|_| parts.iter().map(|(s, e)| e - s).sum());
+                smart_cut = Some(info);
+                copied_cuts = parts.len().saturating_sub(1);
+                a.input = cut;
+                keep_parts = None;
+            }
+            Err(reason) => {
+                smart_cut = Some(
+                    json!({"used":false,"reason":reason,"note":"encoded the normal way instead"}),
+                );
+            }
+        }
+    }
+    let mut sync_info = None;
+    if let (true, Some(file)) = (a.captions_sync, a.captions_file.clone()) {
+        match sync_captions(&ff, &a, &file, total, &work) {
+            Ok((synced, info)) => {
+                a.captions_file = Some(synced);
+                sync_info = Some(info);
+            }
+            Err(e) => return fail(
+                Exit::Usage,
+                e,
+                "Give an SRT file of this video's speech, with the video's sound; or drop @sync.",
+            ),
+        }
+    }
+    // The one download, before the encode, so a refused address leaves no half-made video. `fetch::music` keeps the
+    // file in the store: a second edit with the same address and cut sends no request.
+    let mut music_info = None;
+    if let Some(url) = &music_url {
+        match crate::fetch::music(
+            url,
+            a.music_cut.0.as_deref(),
+            a.music_cut.1.as_deref(),
+            &work,
+            false,
+            &ff,
+        ) {
+            Ok((path, pick)) => {
+                // The mix runs inside the work folder.
+                music = Some(crate::audio::Music::File(
+                    std::path::absolute(&path).unwrap_or(path),
+                ));
+                music_info = Some(pick);
+            }
+            Err(f) => return Envelope::fail_code("edit", f.exit, f.code, f.message, f.fix),
+        }
+    }
+    // A clip is read with -ss/-to on the input: frame-exact on a re-encode, and every filter sees clip time from 0.
+    // Only --track needs the clip as its own file (it samples frames from a path): one extra encode there.
+    let mut seek: Vec<String> = Vec::new();
+    let total = if let Some((s, e)) = clip_bounds {
+        if !a.track {
+            seek = vec![
+                "-ss".into(),
+                format!("{s:.3}"),
+                "-to".into(),
+                format!("{e:.3}"),
+            ];
+            e - s
+        } else {
+            let part = work.join(format!("clip-{s:.2}-{e:.2}.mp4"));
+            let args: Vec<String> = vec![
+                "-ss".into(),
+                format!("{s:.3}"),
+                "-to".into(),
+                format!("{e:.3}"),
+                "-i".into(),
+                a.input.display().to_string(),
+                "-c:v".into(),
+                "libx264".into(),
+                "-crf".into(),
+                "16".into(),
+                "-preset".into(),
+                "fast".into(),
+                "-c:a".into(),
+                "aac".into(),
+                "-b:a".into(),
+                "192k".into(),
+                part.display().to_string(),
+            ];
+            if let Err(e) = ff.run(Path::new("."), &args, None) {
+                return fail(Exit::Error, e, "Check the input video plays.");
+            }
+            a.input = part;
+            e - s
+        }
+    } else {
+        total
+    };
+    let rb = ff.readback(&a.input).ok();
+    let fps = rb.as_ref().map_or(30.0, |r| r.fps).max(1.0);
+    let mut vf: Vec<String> = Vec::new();
+    // A variable-rate clip (phones, screen recordings): its nominal rate says nothing about its frames, and the cut's
+    // `setpts=N/FRAME_RATE` would squeeze the picture, then `-shortest` the sound (8 s became 2.3 s, 5 Nov 2026). Make
+    // it constant first, at its real rate.
+    let fps = match ff.frame_rate(&a.input) {
+        Ok(avg) if crate::engine_ffmpeg::variable_rate(fps, avg) => {
+            let real = avg.round().clamp(15.0, 60.0);
+            vf.push(format!("fps={real}"));
+            real
+        }
+        _ => fps,
+    };
+    let mut af: Vec<String> = Vec::new();
+    if pad_audio {
+        af.push(format!("apad=whole_dur={total}"));
+    }
+    let mut hum = None;
+    // First, so the noise is learned over the whole recording and not across a cut.
+    if let Some(f) = clean {
+        // Mains hum and rumble first: what is found gets its own narrow filter (`edit-hum-rumble.md`).
+        hum = crate::hum::read(&ff, &a.input).map(|pcm| crate::hum::find(&pcm));
+        af.extend(hum.iter().flat_map(crate::hum::Report::filters));
+        af.push(f);
+    }
+    let mut kept = total;
+    let mut cuts = copied_cuts;
+    let silence_log = |min: f64| {
+        ff.command()
+            .args(["-hide_banner", "-nostdin"])
+            .args(&seek)
+            // The input was checked at the start of `edit`.
+            .args(crate::media_gate::input(&a.input).unwrap_or_default())
+            .args([
+                "-vn",
+                "-af",
+                &format!("silencedetect=n={}dB:d={min}", a.noise_db),
+                "-f",
+                "null",
+                "-",
+            ])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let mut filler_info = None;
+    let mut filler_warnings = Vec::new();
+    let mut still_info = None;
+    if a.cut_fillers {
+        let mut sound = seek.clone();
+        sound.extend(["-i".into(), a.input.display().to_string()]);
+        let lang = a.lang.as_deref();
+        let prompt = if lang == Some("ar") {
+            FILLER_PROMPT_AR
+        } else {
+            FILLER_PROMPT_EN
+        };
+        let words = match hear(&ff, sound, &work, lang, Some(prompt), "fillers") {
+            Ok(w) => w,
+            Err((exit, e, fix)) => return fail(exit, e, fix),
+        };
+        // Silences of 0.1 s or more: the sound islands a filler cut snaps to.
+        let quiet = silence_log(0.1).map_or(vec![], |l| parse_silences(&l, total));
+        let (mut parts, cut, skipped) = filler_keep(&words, total, a.pad, &quiet);
+        let mut info =
+            json!({"heard": words.len(), "cut": cut.len(), "skipped": skipped.len(), "words": cut});
+        if a.cut_silence {
+            let pauses = match silence_log(a.min_silence) {
+                Ok(l) if l.contains("Audio:") => parse_silences(&l, total),
+                _ => vec![],
+            };
+            info["pauses"] = json!(pauses.len());
+            parts = overlap(&parts, &keep_segments(&pauses, total, a.pad), 0.05);
+        }
+        filler_warnings = skipped;
+        filler_info = Some(info);
+        keep_parts = Some(parts);
+    }
+    // Before any encode: a run that hides nothing must write nothing.
+    let bleep = match wanted {
+        None => None,
+        Some(wanted) => {
+            let times = a.bleep.as_deref().and_then(bleep_times);
+            let heard = match &a.words {
+                _ if times.is_some() => vec![],
+                Some(file) => match read_words(file) {
+                    Ok(w) => w,
+                    Err(e) => {
+                        return fail(
+                            Exit::Usage,
+                            e,
+                            "Give the `transcript.file` of `analyze --transcript`, or JSON with `words`: text, start and end.",
+                        )
+                    }
+                },
+                // The same transcript as `analyze`, from its cache.
+                None => match crate::analyze::transcribe_terms(
+                    &ff,
+                    &a.input,
+                    a.lang.as_deref(),
+                    total,
+                    a.terms.as_ref(),
+                ) {
+                    Ok((doc, _)) => crate::analyze::timed_words(&doc).unwrap_or_default(),
+                    Err(mut env) => {
+                        env.command = "edit".into();
+                        return *env;
+                    }
+                },
+            };
+            let (runs, not_heard) = bleep_hits(&heard, &wanted);
+            if let Some(t) = times {
+                if let Some(&(_, e)) = t.iter().find(|p| p.1 > total + 0.05) {
+                    return fail(
+                        Exit::Usage,
+                        format!("--bleep runs to {e:.2} s, past the end ({total:.2} s)"),
+                        "Give times inside the video.",
+                    );
+                }
+                let matches: Vec<Bleeped> = t
+                    .iter()
+                    .map(|&(start, end)| Bleeped {
+                        word: format!("{start}-{end}"),
+                        start,
+                        end,
+                    })
+                    .collect();
+                let pad = a.bleep_pad.map_or((0.0, 0.0), |p| (p, p));
+                let windows = bleep_windows(&matches, total, pad);
+                Some(Bleep {
+                    wanted,
+                    heard,
+                    matches,
+                    not_heard: vec![],
+                    windows,
+                    pad,
+                })
+            } else {
+                if runs.is_empty() {
+                    return fail(
+                    Exit::GateFailed,
+                    format!(
+                        "none of the --bleep words was heard in {} words: {}",
+                        heard.len(),
+                        not_heard.join(", ")
+                    ),
+                    "Nothing was written. `scriptvox analyze <video> --transcript` shows how the speech row spells each word: give that spelling, or the right times in a --words file.",
+                );
+                }
+                let ms = |t: f64| (t * 1000.0).round() / 1000.0;
+                let matches: Vec<Bleeped> = runs
+                    .iter()
+                    .map(|&(first, last, entry)| Bleeped {
+                        word: wanted[entry].0.clone(),
+                        start: ms(heard[first].start),
+                        end: ms(heard[last].end),
+                    })
+                    .collect();
+                let pad = a.bleep_pad.map_or(BLEEP_PAD, |p| (p, p));
+                let windows = bleep_windows(&matches, total, pad);
+                Some(Bleep {
+                    wanted,
+                    heard,
+                    matches,
+                    not_heard,
+                    windows,
+                    pad,
+                })
+            }
+        }
+    };
     if a.cut_still {
         let mut args: Vec<String> = vec!["-hide_banner".into(), "-nostdin".into()];
         args.extend(seek.clone());
@@ -2790,14 +3188,7 @@ fn run_sdr(mut a: Args) -> Envelope {
     }
     let mut size = rb.as_ref().map(|r| (r.width, r.height));
     let mut tracked: Option<serde_json::Value> = None;
-    if let Some(shape) = &a.reframe {
-        let Some((w, h)) = crate::make::frame(shape) else {
-            return fail(
-                Exit::Usage,
-                format!("unknown frame {shape}"),
-                "Use --reframe 9:16, 16:9, 1:1, 4:5, 3:4, 4:3, 2:3 or 21:9.",
-            );
-        };
+    if let Some((w, h)) = reframe_size {
         // The crop runs before the silence cut, so `t` in a tracked crop is the time in the input.
         let crop = if let Some(c) = &pad_colour {
             format!("scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x{c},setsar=1")
@@ -2833,21 +3224,10 @@ fn run_sdr(mut a: Args) -> Envelope {
     }
     // Last, so cuts and a tracked crop still read the input's own times.
     if let Some(target) = a.duration {
-        let s = kept / target;
-        if !(0.5..=2.0).contains(&s) {
-            return fail(
-                Exit::Usage,
-                format!(
-                    "{kept:.2} s in {target:.2} s needs {s:.2}x, and the speed stays within 0.5 to 2"
-                ),
-                &format!(
-                    "Give --duration from {:.1} to {:.1}, or cut first.",
-                    kept / 2.0,
-                    kept * 2.0
-                ),
-            );
+        if let Some(e) = check_duration(kept, target) {
+            return e;
         }
-        a.speed = Some(s);
+        a.speed = Some(kept / target);
     }
     let mut speed_steps = Vec::new();
     let mut speed_info = None;
@@ -2951,6 +3331,9 @@ fn run_sdr(mut a: Args) -> Envelope {
             .to_string()
     };
     let mut args = seek.clone();
+    if let Some(e) = check_timing(&a, kept, &sfx, look_at, &mut edit_warnings) {
+        return e;
+    }
     args.extend(["-i".into(), abs(&a.input)]);
     let burned =
         a.captions.is_some() || a.hook.is_some() || a.label.is_some() || a.lower_third.is_some();
@@ -2983,6 +3366,7 @@ fn run_sdr(mut a: Args) -> Envelope {
             &a,
             &second,
             bleep.as_ref(),
+            kept,
         ) {
             Ok(v) => caption_info = a.captions.is_some().then_some(v),
             Err((exit, e, fix)) => return fail(exit, e, fix),
@@ -3008,15 +3392,6 @@ fn run_sdr(mut a: Args) -> Envelope {
             .and_then(|c: &serde_json::Value| serde_json::from_value(c["emphasis_at"].clone()).ok())
             .unwrap_or_default();
         zooms = emphasis_zooms(&at);
-    }
-    if let Some(d) = a.fade {
-        if !(0.2..=3.0).contains(&d) || 2.0 * d > kept {
-            return fail(
-                Exit::Usage,
-                format!("--fade {d} is 0.2 to 3 s, and both fades fit in the result ({kept:.2} s)"),
-                "Give --fade 0.5, or a shorter fade for a short video.",
-            );
-        }
     }
     // Before the zoom and the bar, so the bar keeps its own colour. On a part: a graded copy over the picture there.
     match (look, look_at) {
@@ -3193,18 +3568,6 @@ fn run_sdr(mut a: Args) -> Envelope {
     // After the cuts, the speed and the bed, so each time is a time of the result.
     let mut sfx_info = None;
     if !sfx.is_empty() {
-        let got = ff.duration(&out).unwrap_or(kept);
-        if let Some(c) = sfx.iter().find(|c| c.at > got) {
-            let _ = std::fs::remove_file(&out);
-            return fail(
-                Exit::Usage,
-                format!(
-                    "--sfx {}@{}: the time is after the end of the video ({got:.2} s)",
-                    c.name, c.at
-                ),
-                &format!("Give a time from 0 to {got:.2}."),
-            );
-        }
         match crate::edit_sfx::add(&ff, &out, &sfx, a.sfx_level.as_deref()) {
             Ok(v) => sfx_info = Some(v),
             Err(e) => {
@@ -3219,6 +3582,9 @@ fn run_sdr(mut a: Args) -> Envelope {
     }
     let loud = master(&ff, &out);
     let mut env = Envelope::ok("edit");
+    if let Some(info) = smart_cut {
+        env = env.with("smart_cut", info);
+    }
     // The edit's own sync check: a cut that shifts sound against picture shows here, not only in a later `check`.
     // Only av_drift: the other gates judge a made video, and a talk with a still camera is not a slideshow.
     if !ff.has_stream(&out, "video") {
@@ -3229,7 +3595,20 @@ fn run_sdr(mut a: Args) -> Envelope {
         );
     }
     match crate::gates::check(&ff, &out) {
-        Ok(found) => {
+        Ok(mut found) => {
+            if let Some((input, gap)) = source_gap {
+                if let Some(f) = found
+                    .iter_mut()
+                    .find(|f| f.gate == "av_drift" && f.status == "fail")
+                {
+                    f.detail = format!(
+                        "The sound in {} ends {gap:.1} s early. Result: {}",
+                        input.display(),
+                        f.detail
+                    );
+                    f.fix = Some("Restore the missing sound in the source or trim the picture with --keep to the end of its sound.".into());
+                }
+            }
             env.findings = found
                 .iter()
                 .filter(|f| f.gate == "av_drift")
@@ -3473,7 +3852,8 @@ fn run_sdr(mut a: Args) -> Envelope {
         }
         env = env.with("clean_voice", v);
     }
-    env.findings.extend(retake_warns);
+    env.findings.extend(filler_warnings);
+    env.findings.extend(edit_warnings);
     if let Some(b) = &bleep {
         if !b.not_heard.is_empty() {
             env.findings.push(json!({"gate": "bleep_not_heard", "status": "warn",
@@ -3503,7 +3883,7 @@ fn run_sdr(mut a: Args) -> Envelope {
     );
     env.metrics.insert(
         "seconds_before".into(),
-        json!((total * 100.0).round() / 100.0),
+        json!((copied_from.unwrap_or(total) * 100.0).round() / 100.0),
     );
     // The file's real length: `kept` is the plan, and a cut lands on frames.
     env.metrics
@@ -3778,6 +4158,7 @@ fn replace_sound(ff: &Ffmpeg, out: &Path, work: &Path, file: &Path) -> Result<f6
 
 /// Speech to text (a speech to text row) on the sound that `input` (FFmpeg input and sound filter arguments)
 /// gives, then the same captions as `make` in `work/captions.ass` for a `(w, h)` picture.
+#[allow(clippy::too_many_arguments)]
 fn write_captions(
     ff: &Ffmpeg,
     input: Vec<String>,
@@ -3786,6 +4167,7 @@ fn write_captions(
     a: &Args,
     second: &[String],
     bleep: Option<&Bleep>,
+    result_seconds: f64,
 ) -> Result<serde_json::Value, (Exit, String, &'static str)> {
     let style = a.captions.as_deref().unwrap_or("karaoke");
     let (lang, accent) = (a.lang.as_deref(), a.accent.as_deref());
@@ -3990,10 +4372,24 @@ fn write_captions(
         match hook_list(hook) {
             Some(list) => {
                 for (text, at) in &list {
-                    ass = crate::make::hook_ass(&ass, text, (family, font), size, w, Some(*at));
+                    let span = if at.0 < 0.0 {
+                        ((result_seconds + at.0).max(0.0), result_seconds)
+                    } else {
+                        (at.0, at.1.min(result_seconds))
+                    };
+                    ass = crate::make::hook_ass(&ass, text, (family, font), size, w, Some(span));
                 }
             }
-            None => ass = crate::make::hook_ass(&ass, hook, (family, font), size, w, a.hook_at),
+            None => {
+                ass = crate::make::hook_ass(
+                    &ass,
+                    hook,
+                    (family, font),
+                    size,
+                    w,
+                    a.hook_at.map(|(x, y)| (x, y.min(result_seconds))),
+                )
+            }
         }
     }
     if let Some(label) = a.label.as_deref().filter(|l| !l.trim().is_empty()) {
@@ -4216,7 +4612,7 @@ const SOFT_PAUSE_S: f64 = 0.2;
 const FILLER_MAX_S: f64 = 0.8;
 const FILLER_LAG_S: f64 = 0.4;
 
-/// The parts to keep without the fillers, each filler cut, and how many were skipped (no clear sound of their own).
+/// The parts to keep without the fillers, each filler cut, and warnings for words skipped (no clear sound of their own).
 /// Whisper's time for a filler is often the pause before it (4 Nov 2026: all 5 fillers of a talk sat in the
 /// pause, the sound started at their end), so the cut snaps to the sound: the short island between two silences of
 /// `quiet` that overlaps most with the word's time plus `FILLER_LAG_S`. The cut takes the island and its pauses, less
@@ -4226,7 +4622,11 @@ pub fn filler_keep(
     total: f64,
     pad: f64,
     quiet: &[(f64, f64)],
-) -> (Vec<(f64, f64)>, Vec<serde_json::Value>, usize) {
+) -> (
+    Vec<(f64, f64)>,
+    Vec<serde_json::Value>,
+    Vec<serde_json::Value>,
+) {
     let r = |t: f64| (t * 100.0).round() / 100.0;
     // Sound islands, each with the silence before and after: (silence start, sound start, sound end, silence end).
     let mut islands = Vec::new();
@@ -4239,7 +4639,7 @@ pub fn filler_keep(
     }
     let mut cuts: Vec<(f64, f64)> = Vec::new();
     let mut said = Vec::new();
-    let mut skipped = 0;
+    let mut skipped = Vec::new();
     for w in words {
         let bare: String = w.text.chars().filter(|c| c.is_alphabetic()).collect();
         let soft = SOFT_FILLERS.contains(&bare.as_str());
@@ -4255,7 +4655,7 @@ pub fn filler_keep(
         let Some((_, &(s0, a, b, e1))) = best.filter(|(o, x)| {
             *o >= 0.1 && !(soft && (x.1 - x.0 < SOFT_PAUSE_S || x.3 - x.2 < SOFT_PAUSE_S))
         }) else {
-            skipped += 1;
+            skipped.push(json!({"gate":"filler_skipped","status":"warn","start":r(w.start),"end":r(w.end),"detail":format!("Kept '{}' at {:.2} s because there was no clear pause around it.", w.text,w.start)}));
             continue;
         };
         let (lo, hi) = ((s0 + pad).min(a), (e1 - pad).max(b).min(total));
@@ -4519,7 +4919,7 @@ mod tests {
             w("we", 1.8, 2.04),
         ];
         let (keep, cut, skipped) = filler_keep(&words, 3.0, 0.15, &quiet);
-        assert_eq!((cut.len(), skipped), (1, 0));
+        assert_eq!((cut.len(), skipped.len()), (1, 0));
         assert_eq!(
             (cut[0]["start"].as_f64(), cut[0]["end"].as_f64()),
             (Some(1.06), Some(1.33))
@@ -4530,7 +4930,9 @@ mod tests {
         assert_eq!(both, vec![(0.0, 0.73), (1.56, 2.1), (2.8, 3.0)]);
         // No short sound near it (one long island): the filler stays and is counted.
         let (keep, cut, skipped) = filler_keep(&words, 3.0, 0.15, &[]);
-        assert_eq!((keep, cut.len(), skipped), (vec![(0.0, 3.0)], 0, 1));
+        assert_eq!((keep, cut.len(), skipped.len()), (vec![(0.0, 3.0)], 0, 1));
+        assert_eq!(skipped[0]["start"], 0.52);
+        assert_eq!(skipped[0]["status"], "warn");
         // Arabic: a drawn-out sound goes, "أم" (or) and "يعني" inside a sentence stay, "يعني" between pauses goes.
         assert!(
             hesitation("اااا") && hesitation("أممم،") && hesitation("ممم") && hesitation("Ummm...")
@@ -4552,7 +4954,7 @@ mod tests {
         assert_eq!(keep, vec![(0.0, 1.05), (2.25, 3.0)]);
         // The same "يعني" with only 0.12 s of pause before it stays.
         let (_, cut, skipped) = filler_keep(&ar, 3.0, 0.15, &[(1.38, 1.5), (1.8, 2.4)]);
-        assert_eq!((cut.len(), skipped), (0, 2));
+        assert_eq!((cut.len(), skipped.len()), (0, 2));
     }
 
     #[test]

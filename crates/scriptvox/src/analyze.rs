@@ -225,7 +225,7 @@ pub fn run(a: Args) -> Envelope {
             "Give a new file name: --like does not write over a brief.",
         );
     }
-    let ff = match Ffmpeg::locate(a.use_system, true) {
+    let ff = match Ffmpeg::locate(a.use_system, !a.plan) {
         Ok(f) => f,
         Err(e) => return crate::engine_ffmpeg::locate_failure("analyze", e),
     };
@@ -324,8 +324,10 @@ pub fn run(a: Args) -> Envelope {
         .and_then(|s| s.to_str())
         .unwrap_or("video");
     let strip = PathBuf::from("scriptvox-out").join(format!("{stem}.shots.png"));
-    let _ = std::fs::create_dir_all("scriptvox-out");
-    if crate::gates::snapshot(&ff, &a.input, &pick, None, &strip).is_ok() {
+    if !a.plan {
+        let _ = std::fs::create_dir_all("scriptvox-out");
+    }
+    if !a.plan && crate::gates::snapshot(&ff, &a.input, &pick, None, &strip).is_ok() {
         env.artifacts.insert(
             "shots_image".into(),
             json!(std::path::absolute(&strip).unwrap_or(strip)),
@@ -397,7 +399,7 @@ pub fn run(a: Args) -> Envelope {
         };
         env = env.with("beats", beats);
     }
-    if let Some(ask) = &a.song {
+    if let Some(ask) = a.song.as_ref().filter(|_| !a.plan) {
         if !has_audio {
             return fail(Exit::Usage, "the file has no audio track", "Drop --song.");
         }
@@ -412,6 +414,9 @@ pub fn run(a: Args) -> Envelope {
             }
             Err((exit, msg, fix)) => return fail(exit, msg, fix),
         }
+    }
+    if a.plan && a.like.is_some() && !a.style && a.concepts.is_none() {
+        return env.with("stages", json!(["like"]));
     }
     if let Some(path) = &a.like {
         let list = per_shot.filter(|_| a.per_shot);

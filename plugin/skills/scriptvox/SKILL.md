@@ -2,7 +2,7 @@
 name: scriptvox
 description: Agent first. You make and edit the whole video with the scriptvox CLI or its MCP tools, JSON in and out; the person only says what they need. Narrated, captioned short videos (MP4) in English, Arabic, Spanish, French, German, Portuguese, Indonesian and about 60 more languages with a local voice, from your own clips, stock footage, a saved persona or a built-in background. Use when the user asks for a video, a short, a reel, a voice-over video, captions, or a change to a video scriptvox made.
 ---
-<!-- scriptvox-skill-version: 0.2.0 -->
+<!-- scriptvox-skill-version: 0.2.1 -->
 
 # scriptvox
 
@@ -72,7 +72,7 @@ Agent tools: `persona add` (one person in many videos), `rank duel` and `rank pi
 - `scriptvox resume`: Make a child run from a finished or failed run, with a new brief or flags
 - `scriptvox templates`: List the video templates
 - `scriptvox skills`: The skills for coding agents (Claude Code, Codex, Cursor, Gemini CLI, opencode, Pi, Hermes): install them, or print the main one
-- `scriptvox schema`: Print a JSON Schema: brief, result or event; or `openapi`, the OpenAPI 3.1 document of the planned HTTP server
+- `scriptvox schema`: Print a JSON Schema: brief, result or event; or `openapi`, the OpenAPI 3.1 document of the HTTP server (`scriptvox serve`)
 - `scriptvox check`: Run the quality gates on a run or an MP4 (black, slideshow, silence, loudness, A/V drift)
 - `scriptvox snapshot`: Write one PNG an agent can read: frames at `--at` times, or a `--sheet N` contact sheet
 - `scriptvox providers`: List the HTTP providers with their output terms and key status. `providers test <row>` runs the row's smallest call. Each video row in `generators` has `takes_start_picture`: only a row with `true` can make a scene that starts from a picture (a brief with `character`, or a scene with `generate.image` or `first_frame`)

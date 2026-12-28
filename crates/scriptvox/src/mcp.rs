@@ -72,9 +72,7 @@ type Row = (&'static str, bool, bool, bool, bool, bool, &'static str);
 const ANNOTATIONS: [Row; 48] = [
     // Both call the user's text row; a paid row stops for the approval. Neither replaces a file.
     ("research", false, false, false, true, true, "research.json or --out, a new file"),
-    // Reads a public page through the browser part; it changes nothing outside, so read only (the --shot picture is a
-    // new file of its own). Its opt-in `setup fetch` still comes from the person: `gate` refuses it here.
-    ("browse", true, false, false, true, false, "nothing; with --shot a new PNG under scriptvox-out/browse/"),
+    ("browse", false, false, false, true, false, "nothing; with --shot a new PNG under scriptvox-out/browse/"),
     ("write", false, false, false, true, true, "brief.json or --out, a new file"),
     ("connect", false, false, true, true, false, "generators.toml in the config folder"),
     ("models", false, false, false, true, false, "scan: models-found.json, the scanned files are only read. add: generators.toml, and the model and sd.cpp in the data folder"),
@@ -278,7 +276,7 @@ const ANNOTATIONS: [Row; 48] = [
     ("tools", true, false, true, false, false, "nothing"),
     (
         "doctor",
-        true,
+        false,
         false,
         true,
         true,
@@ -488,11 +486,20 @@ fn input_schema(sub: &clap::Command, tool: &str) -> Value {
             continue;
         }
         let mut schema = arg_schema(a);
+        if (tool, id) == ("batch", "rows") {
+            schema = json!({"oneOf":[schema,{"type":"array","items":{"type":"object"}}]});
+        }
         // Said once, in the description of `scriptvox_guide`, not in every tool.
         if SPEND_FLAGS.contains(&id) {
             schema.as_object_mut().map(|o| o.remove("description"));
         }
-        props.insert(id.to_string(), schema);
+        let field = match a.get_long() {
+            Some(
+                long @ ("caption-size" | "caption-box" | "caption-outline" | "caption-colour"),
+            ) => long.replace('-', "_"),
+            _ => id.to_string(),
+        };
+        props.insert(field, schema);
     }
     let subs: Vec<String> = sub
         .get_subcommands()
@@ -502,7 +509,7 @@ fn input_schema(sub: &clap::Command, tool: &str) -> Value {
     if !subs.is_empty() {
         props.insert(
             "subcommand".into(),
-            json!({"type": "string", "enum": subs, "description": "Which part of this command. Its own flags go in `args`."}),
+            json!({"type": "string", "enum": subs, "description": "Subcommand. Give flags in `args`."}),
         );
     }
     // The child has no stdin here: the plugin's input goes as the JSON object itself.
@@ -512,10 +519,10 @@ fn input_schema(sub: &clap::Command, tool: &str) -> Value {
             json!({"type": "object", "description": "Required. The plugin's input, a JSON object (see input_schema in scriptvox_plugins)."}),
         );
     }
-    if tool == "setup" || tool == "models" {
+    if matches!(tool, "setup" | "models" | "doctor") {
         props.insert(
             "yes".into(),
-            json!({"type": "boolean", "description": "The user agreed to the size that the dry run showed."}),
+            json!({"type": "boolean", "description": "User approved the install or change after setup --dry-run."}),
         );
     }
     json!({"type": "object", "properties": props, "additionalProperties": false})
@@ -542,7 +549,7 @@ pub(crate) fn typed_args(tool: &str, input: &Value) -> Result<Vec<String>, Strin
                     .map_or(vec![], |a| a.iter().map(text).collect())
             }
             "subcommand" => head.push(text(v)),
-            "yes" if tool == "setup" || tool == "models" => {
+            "yes" if matches!(tool, "setup" | "models" | "doctor") => {
                 if v == &json!(true) {
                     flags.push("--yes".to_string());
                 }
@@ -550,7 +557,19 @@ pub(crate) fn typed_args(tool: &str, input: &Value) -> Result<Vec<String>, Strin
             _ => {
                 let a = sub
                     .get_arguments()
-                    .find(|a| a.get_id().as_str() == key && !hidden_arg(a))
+                    .find(|a| {
+                        !hidden_arg(a)
+                            && (a.get_id().as_str() == key
+                                || (matches!(
+                                    key.as_str(),
+                                    "caption_size"
+                                        | "caption_colour"
+                                        | "caption_box"
+                                        | "caption_outline"
+                                ) && a
+                                    .get_long()
+                                    .is_some_and(|long| long.replace('-', "_") == *key)))
+                    })
                     .ok_or_else(|| {
                         // The fields too: a small model (real chat run 3 Dec, Qwen3-4B) sent `run` to `status`
                         // five times when the answer named only the wrong field.
@@ -566,6 +585,7 @@ pub(crate) fn typed_args(tool: &str, input: &Value) -> Result<Vec<String>, Strin
                         format!("{tool} has no field {key}; its fields: {}", ids.join(", "))
                     })?;
                 let vals: Vec<String> = match v {
+                    Value::Array(_) if tool == "batch" && key == "rows" => vec![v.to_string()],
                     Value::Array(l) => l.iter().map(text).collect(),
                     other => vec![text(other)],
                 };
@@ -613,7 +633,7 @@ pub fn tool_list() -> Vec<Value> {
                 .or(sub.get_about())
                 .map_or(String::new(), |h| h.to_string());
             let help = help.split("\n\n").next().unwrap_or_default();
-            let mut description = format!("{help} Whole help: scriptvox_guide, topic help-{name}.");
+            let mut description = format!("{help} Full help: scriptvox_guide help-{name}.");
             if *name == "plan" {
                 description.insert_str(
                     0,
@@ -921,9 +941,9 @@ pub(crate) fn outside_roots(
     let readable = |p: &std::path::Path| in_any(p, &roots.read) || in_any(p, &roots.write);
     let say = |what: &str, p: &std::path::Path| {
         Some(format!(
-            "{} is outside the {what} folders of this server: {:?}. The user sets them with `scriptvox mcp --read-root --write-root`.",
+            "{} is outside the {what} folders of this server: {:?}. Choose a path in these folders.",
             p.display(),
-            if what == "write" { &roots.write } else { &roots.read }
+            if what == "write" { roots.write.clone() } else { [roots.read.as_slice(),roots.write.as_slice()].concat() }
         ))
     };
     let writes = ANNOTATIONS
@@ -1030,7 +1050,7 @@ pub(crate) fn outside_roots(
         // An inline brief or patch (`make '{...}'`): the same check as a brief file, from the working folder.
         if let Some(doc) = value
             .trim_start()
-            .starts_with('{')
+            .starts_with(['{', '['])
             .then(|| serde_json::from_str::<Value>(value).ok())
             .flatten()
         {
@@ -1159,6 +1179,20 @@ pub(crate) fn gate(cmd: &str, args: &[String]) -> Result<Vec<String>, String> {
             "timeout is at most {MCP_PLUGIN_TIMEOUT_S} s here; run `scriptvox plugin` in a terminal for longer."
         ));
     }
+    let doctor_args;
+    let args = if cmd == "doctor" {
+        if args.iter().any(|a| a == "--fix") && !args.iter().any(|a| a == "--yes") {
+            return Err("Run scriptvox_setup with dry_run first. Ask the user before downloading tools, then pass yes with fix.".into());
+        }
+        doctor_args = args
+            .iter()
+            .filter(|a| *a != "--yes")
+            .cloned()
+            .collect::<Vec<_>>();
+        &doctor_args[..]
+    } else {
+        args
+    };
     let setup;
     let args = if gated_download(cmd, args) {
         match setup_args(args) {
@@ -1214,6 +1248,7 @@ fn call(name: &str, args: &[String]) -> (String, bool) {
     };
     let exe = std::env::current_exe().unwrap_or_else(|_| "scriptvox".into());
     let mut child = std::process::Command::new(exe);
+    crate::plan::inherit_local_only(&mut child);
     // The real guard under roots: the child reads, writes and takes no saved persona outside them.
     let roots = ROOTS.get_or_init(Roots::default);
     if !roots.read.is_empty() || !roots.write.is_empty() {
@@ -1451,6 +1486,22 @@ mod tests {
         assert_eq!(gen["own"]["type"], "boolean");
         assert_eq!(gen["generated"]["type"], "boolean");
         assert_eq!(gen["consent"]["type"], "string");
+        for tool in ["edit", "dub", "clips"] {
+            for field in [
+                "caption_size",
+                "caption_colour",
+                "caption_box",
+                "caption_outline",
+            ] {
+                assert!(props(tool).get(field).is_some(), "{tool} {field}");
+                let args = typed_args(tool, &json!({(field):1})).unwrap();
+                assert!(args.contains(&format!("--{}", field.replace('_', "-"))));
+            }
+        }
+        assert!(props("check")["script"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("file"));
         let edit = props("edit");
         assert_eq!(edit["cut_silence"]["type"], "boolean");
         assert_eq!(edit["min_silence"]["type"], "number");
@@ -1806,6 +1857,41 @@ mod tests {
         assert!(row("cancel").2 && row("edit").2);
         // A read only row overwrites nothing.
         assert!(ANNOTATIONS.iter().all(|r| !(r.1 && r.2)));
+    }
+
+    #[test]
+    fn batch_rows_are_one_argument() {
+        let args = typed_args(
+            "batch",
+            &json!({"brief":"b.json","rows":[{"x":1},{"x":2}],"plan":true}),
+        )
+        .unwrap();
+        assert_eq!(args.iter().filter(|v| *v == "--rows").count(), 1);
+        assert!(args.contains(&r#"[{"x":1},{"x":2}]"#.to_string()));
+    }
+    #[test]
+    fn doctor_consent_and_write_hints() {
+        for tool in ["doctor", "browse"] {
+            assert_eq!(
+                annotations(tool).unwrap()["annotations"]["readOnlyHint"],
+                false
+            );
+        }
+        assert!(gate("doctor", &["--fix".into()]).is_err());
+        let args = typed_args("doctor", &json!({"fix":true,"yes":true})).unwrap();
+        assert_eq!(gate("doctor", &args).unwrap(), ["--fix"]);
+        assert!(gate("doctor", &[]).is_ok());
+    }
+
+    #[test]
+    fn read_error_lists_both_roots() {
+        let d = tempfile::tempdir().unwrap();
+        let roots = Roots {
+            read: vec![d.path().join("one")],
+            write: vec![d.path().join("two")],
+        };
+        let msg = outside_roots("status", &[], d.path(), &roots).unwrap();
+        assert!(msg.contains("one") && msg.contains("two") && !msg.contains("scriptvox mcp"));
     }
 
     #[test]

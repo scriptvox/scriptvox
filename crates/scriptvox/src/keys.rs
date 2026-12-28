@@ -212,6 +212,24 @@ pub fn all_values() -> Vec<String> {
         .collect()
 }
 
+pub fn remove(provider: &str) -> std::io::Result<bool> {
+    let text = match std::fs::read_to_string(file()) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let mut saved: BTreeMap<String, String> = toml::from_str(&text)
+        .map_err(|_| std::io::Error::other("Check the format of keys.toml."))?;
+    if saved.remove(provider).is_none() {
+        return Ok(false);
+    }
+    write_private(
+        &file(),
+        &toml::to_string(&saved).map_err(std::io::Error::other)?,
+    )?;
+    Ok(true)
+}
+
 /// Writes `provider = value` into keys.toml, user-only, through a temp file.
 pub fn set(provider: &str, value: &str) -> std::io::Result<PathBuf> {
     // A file that cannot be read would count as empty, and the write below would erase every other key.

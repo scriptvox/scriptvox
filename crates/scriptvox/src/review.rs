@@ -370,7 +370,12 @@ fn write_page(out: Option<PathBuf>, limit: usize, edit: bool, live: bool) -> Env
             Ok(())
         };
         if let Err(e) = chain.and_then(|_| std::fs::create_dir_all(d)) {
-            return Envelope::fail("review", Exit::Error, format!("{}: {e}", d.display()), None);
+            return Envelope::fail(
+                "review",
+                Exit::Error,
+                format!("{}: {e}", d.display()),
+                Some("Give --out a file in a writable folder.".into()),
+            );
         }
     }
     if let Err(e) = crate::fs_safe::plain_file(&out)
@@ -380,7 +385,7 @@ fn write_page(out: Option<PathBuf>, limit: usize, edit: bool, live: bool) -> Env
             "review",
             Exit::Error,
             format!("{}: {e}", out.display()),
-            None,
+            Some("Give --out a file in an existing writable folder.".into()),
         );
     }
     let mut env = Envelope::ok("review").with("runs", json!(runs.len()));
@@ -491,7 +496,7 @@ table{{border-collapse:collapse;width:100%}}td,th{{padding:6px 8px;border-top:1p
             "review",
             Exit::Error,
             format!("{}: {e}", out.display()),
-            None,
+            Some("Give --out a file in an existing writable folder.".into()),
         );
     }
     let mut env = Envelope::ok("review").with("projects", json!(listed));

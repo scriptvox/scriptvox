@@ -241,6 +241,9 @@ pub fn plan_with(
     plan_only: bool,
     approved: Option<&str>,
 ) -> Result<Budget, Box<Envelope>> {
+    if crate::plan::local_only() && (!row.local() || row.paid()) {
+        return Err(Box::new(crate::plan::offline_stop(command)));
+    }
     let cost = row.worst(in_chars, max_tokens) * max_calls as f64;
     let id = crate::plan::plan_id(&json!({
         "command": command, "row": row.name, "base": row.base, "model": row.model,

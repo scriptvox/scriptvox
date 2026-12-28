@@ -384,6 +384,13 @@ fn connect(a: &Args) -> Result<Envelope, Refusal> {
         .trim_end_matches("/v1")
         .trim_end_matches('/')
         .to_string();
+    if crate::plan::local_only() && !crate::http_rows::loopback(&base) {
+        return Err((
+            Exit::NeedsInput,
+            crate::plan::LOCAL_ONLY_STOP.into(),
+            "Give a loopback URL or run without --local-only.".into(),
+        ));
+    }
     if !crate::generators::speech_base_ok(&base) {
         return Err((Exit::Usage, format!("{base} is not allowed"), "Use https://, or http:// only on 127.0.0.1 or localhost. A key must not cross a network in clear text.".to_string()));
     }

@@ -806,21 +806,8 @@ fn usable(doc: &Value) -> (Vec<Value>, usize) {
 /// The text row for this command, and the voice engine whose rate sets the word target.
 fn row_and_engine(a: &Args, lang: &str) -> Result<(text_rows::TextRow, String), Box<Envelope>> {
     let row = text_rows::pick("write", a.text_row.as_deref())?;
-    if a.local_only && !row.local() {
-        return Err(Box::new(Envelope::fail(
-            "write",
-            Exit::Usage,
-            format!(
-                "{}: the text row {} is at {}.",
-                crate::plan::LOCAL_ONLY_STOP,
-                row.name,
-                row.host()
-            ),
-            Some(
-                "Use a text row on this machine with --text-row, or run without --local-only."
-                    .into(),
-            ),
-        )));
+    if a.local_only && (!crate::http_rows::loopback(&row.base) || row.paid()) {
+        return Err(Box::new(crate::plan::offline_stop("write")));
     }
     // The voice that `make` would pick on this machine for this language: its rate sets the word target.
     let engine = a.tts.clone().unwrap_or_else(|| {

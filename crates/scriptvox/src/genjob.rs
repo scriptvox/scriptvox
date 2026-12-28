@@ -776,7 +776,7 @@ pub fn run_priced(
         return done.map(|p| (p, 0.0));
     }
     // The last guard: every row that is not local goes through here.
-    if crate::plan::local_only() {
+    if crate::plan::local_only() && !g.runs_locally() {
         return Err(err(
             Exit::NeedsInput,
             format!(

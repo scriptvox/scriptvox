@@ -4,6 +4,9 @@
 /*BOOT*/
 // A full-frame panel (the accent, or `color`) wipes in from the reading side, holds the `text` for `hold` seconds, and wipes out the same way.
 if (/^#[0-9a-fA-F]{6}$/.test(D.color || "")) document.getElementById("p").style.background = D.color;
+const rgb = getComputedStyle(document.getElementById("p")).backgroundColor.match(/\d+/g).slice(0, 3).map(v => { const c = Number(v) / 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; });
+const lum = .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
+document.getElementById("t").style.color = lum > .179 ? "#000" : "#fff";
 document.getElementById("t").textContent = D.text || "";
 const hold = Number(D.hold ?? 1.6);
 onFrame((t) => { const a = 1 - ease(t / 0.4), b = ease((t - 0.4 - hold) / 0.4);

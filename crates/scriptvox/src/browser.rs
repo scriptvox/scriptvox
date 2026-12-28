@@ -333,6 +333,12 @@ mod tests {
 
     #[test]
     fn every_template_is_a_whole_page_with_the_boot_and_no_html_from_data() {
+        assert!(template("3d").unwrap().contains("z-index:1"));
+        assert!(template("3d")
+            .unwrap()
+            .contains("-webkit-text-stroke:.08em #111"));
+        assert!(template("counter").unwrap().contains("background:rgba"));
+        assert!(template("wipe-panel").unwrap().contains("lum > .179"));
         for (n, _) in TEMPLATES {
             let page = template(n).unwrap();
             assert!(

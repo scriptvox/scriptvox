@@ -111,11 +111,13 @@ pub fn sheet(
         .collect();
     let file = Path::new(".scriptvox/dub").join(format!("{}-lines.json", stem(input)));
     let _ = std::fs::create_dir_all(".scriptvox/dub");
-    if let Err(e) = std::fs::write(
-        &file,
-        serde_json::to_string_pretty(&json!({"lines": lines})).unwrap_or_default(),
-    ) {
-        return fail(Exit::Error, e.to_string(), "Check the folder is writable.");
+    let body = serde_json::to_string_pretty(&json!({"lines": lines})).unwrap_or_default();
+    if let Err(e) = save_sheet(&file, &body) {
+        return fail(
+            Exit::Error,
+            format!("{}: {e}", file.display()),
+            "Keep the previous sheet under another name and check folder access.",
+        );
     }
     let keep = keep_terms(terms);
     let mut env = Envelope::ok("dub")
@@ -136,6 +138,33 @@ pub fn sheet(
         input.display()
     )];
     env
+}
+
+// Agents use this scratch sheet in translate and write --remix. Never replace an edited sheet.
+fn save_sheet(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    match std::fs::File::create_new(file) {
+        Ok(mut f) => f.write_all(text.as_bytes()),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::AlreadyExists
+                && !file.is_symlink()
+                && file.is_file()
+                && std::fs::read_to_string(file)? == text =>
+        {
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[test]
+fn timed_sheet_never_overwrites_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lines.json");
+    save_sheet(&path, "original").unwrap();
+    save_sheet(&path, "original").unwrap();
+    assert!(save_sheet(&path, "other").is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "original");
 }
 
 fn keep_terms(terms: Option<&crate::say::Terms>) -> Vec<String> {
@@ -203,11 +232,14 @@ pub struct Brief<'a> {
 
 /// Writes the brief for `make`: same lines and settings, same file, same plan.
 pub fn brief(b: &Brief) -> Result<PathBuf, Box<Envelope>> {
+    build_brief(b, false)
+}
+pub fn build_brief(b: &Brief, inline: bool) -> Result<PathBuf, Box<Envelope>> {
     let stop = |exit, msg: String, fix: &str| Box::new(fail(exit, msg, fix));
     if let Some((e, fix)) = b.caption_style.check(None) {
         return Err(stop(Exit::Usage, e, fix));
     }
-    let ff = Ffmpeg::locate(b.use_system, true)
+    let ff = Ffmpeg::locate(b.use_system, !inline)
         .map_err(|e| Box::new(crate::engine_ffmpeg::locate_failure("dub", e)))?;
     let video = std::fs::canonicalize(b.input).map_err(|e| {
         stop(
@@ -216,7 +248,7 @@ pub fn brief(b: &Brief) -> Result<PathBuf, Box<Envelope>> {
             "Give a video file.",
         )
     })?;
-    let text = std::fs::read_to_string(b.lines).map_err(|e| {
+    let text = crate::translate::read_lines(b.lines).map_err(|e| {
         stop(
             Exit::Usage,
             format!("{}: {e}", b.lines.display()),
@@ -326,6 +358,9 @@ pub fn brief(b: &Brief) -> Result<PathBuf, Box<Envelope>> {
         }
     }
     let text = serde_json::to_string_pretty(&body).unwrap_or_default();
+    if inline {
+        return Ok(PathBuf::from(text));
+    }
     let file = Path::new(".scriptvox/dub").join(format!("{}-brief.json", stem(b.input)));
     std::fs::create_dir_all(".scriptvox/dub")
         .and_then(|()| std::fs::write(&file, text))
@@ -473,10 +508,13 @@ pub fn finish(mut env: Envelope, input: &Path, lipsync: bool, use_system: bool) 
         ff.duration(input).unwrap_or(0.0),
         ff.duration(&video).unwrap_or(0.0),
     );
+    let size = |s: Option<(u32, u32)>| {
+        s.map_or_else(|| "unknown".to_string(), |(w, h)| format!("{w}x{h}"))
+    };
     let same = got == want && (from - to).abs() < 0.3;
     env.findings.push(
         json!({"gate": "source_size", "status": if same { "pass" } else { "fail" },
-        "detail": format!("source {want:?} {from:.2} s, dub {got:?} {to:.2} s")}),
+        "detail": format!("source {} {from:.2} s, dub {} {to:.2} s",size(want),size(got))}),
     );
     if !same {
         env.ok = false;

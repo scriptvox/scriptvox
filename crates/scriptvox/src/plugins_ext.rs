@@ -426,7 +426,7 @@ pub fn exec(
         .rev()
         .collect();
     let bad = |why: &str| {
-        err(Exit::Error, format!("plugin {} gave no good scriptvox.result/v1 envelope on stdout ({why}; exit {status}). stderr: {tail}", p.name),
+        err(Exit::Error, format!("plugin {} gave no good scriptvox.result/v1 envelope on stdout ({why}; {status}). stderr: {tail}", p.name),
             "Ask the plugin's author; a plugin prints exactly one JSON envelope.")
     };
     if stdout.len() as u64 > MAX_OUT {

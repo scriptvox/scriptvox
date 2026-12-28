@@ -168,7 +168,34 @@ fn a_hold_adds_its_seconds_and_a_loop_plays_every_frame_again() {
     assert_eq!(code, Some(0), "{v}");
     let after = v["metrics"]["seconds_after"].as_f64().unwrap();
     assert!((9.95..10.05).contains(&after), "{v}");
-    // The sound of a play is some ms longer than its picture, so each seam holds the last frame for that time.
+    clip(
+        &ff,
+        p,
+        "testsrc2=s=320x180:r=30:d=0.5",
+        &["-t", "0.5"],
+        "tiny.mp4",
+    );
+    for n in [3, 4] {
+        let (code, v) = rv(
+            &ff,
+            p,
+            &[
+                "edit",
+                "tiny.mp4",
+                "--loop",
+                &n.to_string(),
+                "--out",
+                "short.mp4",
+            ],
+        );
+        assert_eq!(code, Some(0), "{v}");
+        assert_eq!(frames(&ff, &p.join("short.mp4")), 15 * n);
+        // The frame count above is exact. The sound may end one AAC frame later (Homebrew's FFmpeg on a Mac: 1.53 s).
+        assert!(
+            (v["metrics"]["seconds_after"].as_f64().unwrap() - 0.5 * n as f64).abs() < 0.045,
+            "{v}"
+        );
+    }
     let got = frames(&ff, &p.join("t.mp4"));
     assert!((246..=250).contains(&got), "{got}");
     // Errors, each with a fix.

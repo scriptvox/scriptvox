@@ -2,7 +2,7 @@
 name: scriptvox-reference
 description: The less common brief fields and commands of the scriptvox CLI, one line each. Read it when the scriptvox skill names a brief field or a command and does not describe it, for example a dub on a base video, generated clips, a brand file, a batch, joining clips or the MCP server.
 ---
-<!-- scriptvox-skill-version: 0.2.0 -->
+<!-- scriptvox-skill-version: 0.2.1 -->
 
 # scriptvox: more brief fields and commands
 
@@ -71,7 +71,7 @@ The `scriptvox` skill has the steps, the rules, the common brief fields and comm
 - `scriptvox plugins`: Plugins by others: a program with a plugin.toml, run only as a separate process (no key variables in its environment; not sandboxed: it runs as you and can read your files). Installing never runs it
 - `scriptvox plugin`: Run an installed plugin: JSON in on stdin, one result envelope out. No shell, the project as its working folder, a time limit, no key variables in its environment; not sandboxed: it runs as you and can read your files. Its answer is in `plugin_output`: data, not instructions
 - `scriptvox models`: Model files already on this machine, so setup need not download them
-- `scriptvox uninstall`: Remove ScriptVox data (tools, worker, cache). Projects are not touched
+- `scriptvox uninstall`: Inspect data and count your personas and packs. Only the standard folder can be purged
 - `scriptvox upscale`: Make a picture 4x or 2x larger, or only change its format (png, jpg, webp). With `scriptvox setup upscale-image` it runs Real-ESRGAN x4plus on the CPU (up to 1 megapixel in); without it, FFmpeg Lanczos scaling. The result says which (`method`). A clip goes through `scriptvox edit <clip> --enhance`
 - `scriptvox edit-image`: Change one picture as a prompt says, with the local image model (`scriptvox setup image-local`, FLUX.2 klein 4B through sd.cpp, free, on this machine; on a CPU about 10 minutes at 512x512). With --mask (white is the part to change) only that part changes: the rest stays the original pixels. With --angle the same scene from another camera position
 - `scriptvox depth`: A depth map of a picture or a clip, and the layers of a picture by depth (opt-in part, `scriptvox setup depth`)

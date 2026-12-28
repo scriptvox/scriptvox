@@ -110,8 +110,17 @@ fn new_text(client: &str, old: &str, doc: &Value, entry: &Value) -> Result<Optio
         if !t.is_empty() && !t.ends_with('\n') {
             t.push('\n');
         }
+        let env = entry
+            .get("env")
+            .map(|e| {
+                format!(
+                    "[mcp_servers.scriptvox.env]\nSCRIPTVOX_DATA = {}\n",
+                    e["SCRIPTVOX_DATA"]
+                )
+            })
+            .unwrap_or_default();
         return Ok(Some(format!(
-            "{t}\n[mcp_servers.scriptvox]\ncommand = {}\nargs = [\"mcp\"]\n",
+            "{t}\n[mcp_servers.scriptvox]\ncommand = {}\nargs = [\"mcp\"]\n{env}",
             entry["command"]
         )));
     }
@@ -225,7 +234,10 @@ pub fn run(client: Option<&str>, config: Option<&Path>, dry_run: bool) -> Envelo
         Err(e) => return not_valid(e),
     };
     let exe = std::env::current_exe().unwrap_or_else(|_| "scriptvox".into());
-    let entry = json!({"command": exe, "args": ["mcp"]});
+    let mut entry = json!({"command": exe, "args": ["mcp"]});
+    if env_path("SCRIPTVOX_DATA").is_some() {
+        entry["env"] = json!({"SCRIPTVOX_DATA":crate::provision::data_dir()});
+    }
     let new = match new_text(client, text, &doc, &entry) {
         Ok(n) => n,
         Err(e) => return not_valid(e),
