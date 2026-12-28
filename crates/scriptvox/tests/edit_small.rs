@@ -190,8 +190,9 @@ fn a_hold_adds_its_seconds_and_a_loop_plays_every_frame_again() {
         );
         assert_eq!(code, Some(0), "{v}");
         assert_eq!(frames(&ff, &p.join("short.mp4")), 15 * n);
+        // The frame count above is exact. The sound may end one AAC frame later (Homebrew's FFmpeg on a Mac: 1.53 s).
         assert!(
-            (v["metrics"]["seconds_after"].as_f64().unwrap() - 0.5 * n as f64).abs() < 0.02,
+            (v["metrics"]["seconds_after"].as_f64().unwrap() - 0.5 * n as f64).abs() < 0.045,
             "{v}"
         );
     }
