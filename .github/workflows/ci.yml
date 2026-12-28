@@ -56,9 +56,13 @@ jobs:
         run: |
           mkdir -p target/test-config target/test-data
           export SCRIPTVOX_CONFIG="$PWD/target/test-config" SCRIPTVOX_DATA="$PWD/target/test-data"
-          files=$(ls crates/scriptvox/tests/*.rs | awk -v p="$PART" 'NR % 4 == p { sub(/.*\//, ""); sub(/\.rs$/, ""); print "--test " $0 }')
+          files=$(ls crates/scriptvox/tests/*.rs | awk -v p="$PART" 'NR % 4 == p { sub(/.*\//, ""); sub(/\.rs$/, ""); print }')
           bad=0
-          cargo test --locked -q --no-fail-fast $files || bad=1
+          cargo test --locked -q --no-run || exit 1
+          for f in $files; do
+            echo "== $f"
+            timeout 900 cargo test --locked -q --test "$f" || { bad=1; echo "FAILED group: $f"; }
+          done
           if [ "$PART" = 0 ]; then
             cargo test --locked -q --no-fail-fast --lib --bins || bad=1
             cargo test --locked -q --doc || bad=1

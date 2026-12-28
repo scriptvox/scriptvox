@@ -2319,7 +2319,7 @@ fn write_from_text_makes_episodes_with_one_cast() {
                     && v["error"]["message"]
                         .as_str()
                         .unwrap()
-                        .contains("image row")),
+                        .contains("available image model")),
             "{f}: {v}"
         );
     }

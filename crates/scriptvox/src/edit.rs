@@ -1413,6 +1413,36 @@ pub fn run(mut a: Args) -> Envelope {
             ),
         );
     }
+    // Reserve the video and its companion files together, even for dangling links.
+    let mut companions = Vec::new();
+    if a.alpha {
+        companions.push("webm");
+    }
+    if a.captions_sync {
+        companions.push("synced.srt");
+    }
+    if a.captions.is_some()
+        || a.captions_file.is_some()
+        || a.speed.is_some()
+        || a.duration.is_some()
+        || a.speed_ranges.is_some()
+    {
+        companions.extend(["srt", "vtt"]);
+    }
+    if a.music.is_some() {
+        companions.push("credits.txt");
+    }
+    if a.out
+        .as_ref()
+        .is_none_or(|p| p.starts_with("scriptvox-out"))
+        && Path::new("scriptvox-out").is_symlink()
+    {
+        return fail(
+            Exit::Usage,
+            "scriptvox-out is a link",
+            "Use a real output directory.",
+        );
+    }
     let made = a.out.clone().unwrap_or_else(|| {
         let stem = stem.to_string_lossy();
         let (kind, ext) = if a.alpha {
@@ -1430,9 +1460,10 @@ pub fn run(mut a: Args) -> Envelope {
                 PathBuf::from("scriptvox-out").join(format!("{stem}-{kind}{suffix}.{ext}"))
             })
             .find(|p| {
-                !p.exists()
-                    && !(a.alpha && p.with_extension("webm").exists())
-                    && !(a.captions_sync && p.with_extension("synced.srt").exists())
+                p.symlink_metadata().is_err()
+                    && companions
+                        .iter()
+                        .all(|ext| p.with_extension(ext).symlink_metadata().is_err())
             })
             .unwrap()
     });
@@ -1441,18 +1472,16 @@ pub fn run(mut a: Args) -> Envelope {
         &PathBuf::from(".scriptvox/edit").join(&stem),
         true,
     )
-    .and_then(|()| match a.out {
-        Some(_) => Ok(()),
-        None => crate::fs_safe::plain_file(&made),
-    })
-    .and_then(|()| match a.captions_sync {
-        true => crate::fs_safe::plain_file(&made.with_extension("synced.srt")),
-        false => Ok(()),
+    .and_then(|()| crate::fs_safe::plain_file(&made))
+    .and_then(|()| {
+        companions
+            .iter()
+            .try_for_each(|ext| crate::fs_safe::plain_file(&made.with_extension(ext)))
     });
     if let Err(e) = safe {
         return fail(
             Exit::Usage,
-            e.to_string(),
+            format!("--out is unsafe: {e}"),
             "Look at where the link goes, remove it, and run the edit again.",
         );
     }
@@ -1756,11 +1785,15 @@ pub fn run(mut a: Args) -> Envelope {
                 .iter()
                 .filter_map(|b| Some(PathBuf::from(b.rsplit_once('@')?.0))),
         );
-    let own = a.out.as_deref().and_then(|o| {
-        reads
-            .into_iter()
-            .find(|i| crate::engine_ffmpeg::same_file(o, i))
-    });
+    let same_file = if a.plan {
+        crate::engine_ffmpeg::same_file_read_only
+    } else {
+        crate::engine_ffmpeg::same_file
+    };
+    let own = a
+        .out
+        .as_deref()
+        .and_then(|o| reads.into_iter().find(|i| same_file(o, i)));
     if let Some(i) = own {
         return fail(
             Exit::Usage,
@@ -1804,7 +1837,13 @@ pub fn run(mut a: Args) -> Envelope {
     if a.input.is_file() {
         if let Ok(ff) = Ffmpeg::locate(a.use_system, true) {
             if let Some(logo) = &a.logo {
-                if ff.shown_size(logo).is_none() {
+                // By its bytes: ffprobe reads no size from a PNG that is named .jpg.
+                let picture = match crate::media_gate::check(logo).map(|p| p.kind) {
+                    Ok(crate::media_gate::Kind::Picture) => true,
+                    Ok(crate::media_gate::Kind::Clip) => ff.shown_size(logo).is_some(),
+                    _ => false,
+                };
+                if !picture {
                     return fail(
                         Exit::Usage,
                         format!("--logo {} has no picture", logo.display()),

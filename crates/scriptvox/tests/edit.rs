@@ -1986,10 +1986,31 @@ fn an_edit_does_not_write_through_a_link_in_its_work_folder() {
     assert_eq!(code, Some(2), "{v}");
     std::fs::remove_file(&work).unwrap();
     std::fs::create_dir_all(p.join("scriptvox-out")).unwrap();
-    std::os::unix::fs::symlink(&victim, p.join("scriptvox-out/a-edit.synced.srt")).unwrap();
-    let (code, v) = rv(&ff, &p, &args);
-    assert_eq!(code, Some(2), "{v}");
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+    let outside = d.path().join("absent");
+    let out = "scriptvox-out/a-edit.mp4";
+    let named = [&args[..], &["--out", out]].concat();
+    for ext in ["synced.srt", "mp4", "srt", "vtt"] {
+        let link = p.join(out).with_extension(ext);
+        for target in [&victim, &outside] {
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            for (flags, explicit) in [(&named[..], true), (&args[..], false)] {
+                let (code, v) = rv(&ff, &p, flags);
+                assert_eq!(std::fs::read(&victim).unwrap(), b"keep", "{ext}: {v}");
+                assert!(outside.symlink_metadata().is_err(), "{ext}: {v}");
+                assert_eq!(std::fs::read_link(&link).unwrap(), *target, "{ext}: {v}");
+                if explicit {
+                    assert_eq!(code, Some(2), "{ext}: {v}");
+                } else {
+                    assert!(matches!(code, Some(0 | 2)), "{ext}: {v}");
+                    if ext != "mp4" {
+                        assert!(p.join(out).symlink_metadata().is_err(), "{ext}: {v}");
+                    }
+                }
+            }
+            std::fs::remove_file(link.as_path()).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -2728,16 +2749,24 @@ fn edit_plan_names_and_hook_times() {
         &["--look", "mono", "--plan"][..],
         &["--keep", "0-1@copy", "--plan"],
         &["--tilt", "5", "--plan"],
+        &["--layout", "stack", "--plan"],
+        &["--look", "mono", "--out", "nested/out.mp4", "--plan"],
         &["--keep", "0-1", "--plan"],
     ] {
         let (code, v) = run(flags);
         assert_eq!(code, Some(0), "{v}");
-        assert!(
-            v["plan"]["stages"][0] == flags[0].trim_start_matches("--")
-                && !p.join("scriptvox-out").exists()
-                && !p.join(".scriptvox").exists(),
+        assert_eq!(
+            v["plan"]["stages"][0],
+            flags[0].trim_start_matches("--"),
             "{v}"
         );
+        for dir in ["scriptvox-out", ".scriptvox", "nested"] {
+            assert!(
+                !p.join(dir).exists(),
+                "{flags:?} created {dir}: {:?}",
+                std::fs::read_dir(p.join(dir)).unwrap().collect::<Vec<_>>()
+            );
+        }
     }
     for flags in [
         &["--hook", "Buy now@1-2.1", "--plan"][..],
@@ -2755,6 +2784,9 @@ fn edit_plan_names_and_hook_times() {
             "{v}"
         );
     }
+    let (code, v) = run(&["--look", "mono", "--plan", "--out", "nested/../in.mp4"]);
+    assert_eq!(code, Some(2), "{v}");
+    assert!(!p.join("nested").exists());
     for hook in [
         "No time;Second@0-1;Last@-1",
         "Buy now@99-101",

@@ -652,6 +652,29 @@ pub fn same_file(out: &Path, input: &Path) -> bool {
     if let Some(p) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
         let _ = std::fs::create_dir_all(p);
     }
+    compare_files(out, input)
+}
+
+/// Preview an output without creating its parents. Resolve existing links before
+/// applying `..`, including after a directory that would be created by a render.
+pub(crate) fn same_file_read_only(out: &Path, input: &Path) -> bool {
+    use std::path::Component;
+    if !out.components().any(|c| c == Component::ParentDir) {
+        return compare_files(out, input);
+    }
+    let mut path = std::path::PathBuf::new();
+    for c in out.components() {
+        if c != Component::ParentDir || !path.pop() {
+            path.push(c);
+        }
+        if let Ok(real) = path.canonicalize() {
+            path = real;
+        }
+    }
+    compare_files(&path, input)
+}
+
+fn compare_files(out: &Path, input: &Path) -> bool {
     #[cfg(unix)]
     if let (Ok(a), Ok(b)) = (std::fs::metadata(out), std::fs::metadata(input)) {
         use std::os::unix::fs::MetadataExt;

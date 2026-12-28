@@ -984,10 +984,11 @@ pub fn sidecars(
                 n => video.with_file_name(format!("{stem}-{n}.{ext}")),
             })
             .find(|p| {
-                !keep
-                    || !p.exists()
-                    || std::fs::read(p).is_ok_and(|old| old == new)
-                    || sidecar_is_ours(p)
+                crate::fs_safe::plain_file(p).is_ok()
+                    && (!keep
+                        || !p.exists()
+                        || std::fs::read(p).is_ok_and(|old| old == new)
+                        || sidecar_is_ours(p))
             })
             .unwrap();
         let written = std::fs::write(&to, &new).is_ok();
@@ -1626,6 +1627,25 @@ mod tests {
             assert!(at.ends_with(&format!("name.1.{ext}")), "{at}");
             assert!(std::path::Path::new(at).is_file(), "{at}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn numbered_sidecars_skip_dangling_links() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let outside = dir.join("missing");
+        std::fs::write(
+            dir.join("captions.srt"),
+            "1\n00:00:00,000 --> 00:00:01,000\nHi\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("video.srt"), "keep").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("video-2.srt")).unwrap();
+        let mut env = crate::envelope::Envelope::ok("edit");
+        super::sidecars(dir, &dir.join("video.mp4"), true, &mut env);
+        assert!(dir.join("video-3.srt").is_file());
+        assert!(!outside.exists());
     }
 
     /// A video with no words: its caption files have no cue, and none is copied beside the video.
