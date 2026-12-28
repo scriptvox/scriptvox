@@ -3,7 +3,7 @@
 #   -Dest <folder>     where scriptvox.exe goes (or SCRIPTVOX_BIN_DIR; default %LOCALAPPDATA%\scriptvox\bin)
 #   -BaseUrl <address> the folder address that holds the zip and its .sha256 file (or SCRIPTVOX_BASE_URL):
 #                      a release mirror, or a local test server
-param([string]$From = "", [string]$Version = "0.2.0", [string]$Dest = "", [string]$BaseUrl = "")
+param([string]$From = "", [string]$Version = "0.2.1", [string]$Dest = "", [string]$BaseUrl = "")
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"  # the progress bar of Windows PowerShell 5.1 makes a download very slow
 $name = "scriptvox-$Version-x86_64-pc-windows-gnullvm"

@@ -2,7 +2,7 @@
 name: scriptvox
 description: Agent first. You make and edit the whole video with the scriptvox CLI or its MCP tools, JSON in and out; the person only says what they need. Narrated, captioned short videos (MP4) in English, Arabic, Spanish, French, German, Portuguese, Indonesian and about 60 more languages with a local voice, from your own clips, stock footage, a saved persona or a built-in background. Use when the user asks for a video, a short, a reel, a voice-over video, captions, or a change to a video scriptvox made.
 ---
-<!-- scriptvox-skill-version: 0.2.0 -->
+<!-- scriptvox-skill-version: 0.2.1 -->
 
 # scriptvox
 
