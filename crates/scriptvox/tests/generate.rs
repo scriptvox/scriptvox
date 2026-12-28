@@ -1606,7 +1606,7 @@ fn a_downloaded_transcript_is_read_as_json_and_local_only_sends_nothing() {
         "talk.wav",
         "--local-only",
         "--endpoint",
-        "http://127.0.0.1:9/v1",
+        "http://192.0.2.1:9/v1",
     ]);
     assert_eq!(code, 10, "{v}");
     assert!(

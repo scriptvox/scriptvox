@@ -3539,8 +3539,11 @@ fn captions_match(
     let Ok(root) = std::path::Path::new(".").canonicalize() else {
         return false;
     };
-    if !path.canonicalize().is_ok_and(|p| p.starts_with(root)) {
-        return false;
+    match path.canonicalize() {
+        Ok(p) if p.starts_with(root) => (),
+        // Not read here: the request check refuses a file outside the project by name.
+        Ok(_) => return true,
+        Err(_) => return false,
     }
     if let Some(hash) = recipe["captions_hash"].as_str() {
         return scriptvox::store::hash_file(path).is_ok_and(|h| h == hash);

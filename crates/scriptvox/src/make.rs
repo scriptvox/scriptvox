@@ -3673,7 +3673,7 @@ pub fn run(mut a: Args) -> Envelope {
             };
             made.map_err(|e| {
                 Box::new(match e.code {
-                    CACHE_MISS => Envelope::fail_code("make", Exit::Error, "SVX_CACHE_MISS", e.message, Some("Use `scriptvox make --from <video>` to make it again with provider calls.".into())),
+                    CACHE_MISS => Envelope::fail_code("make", Exit::Error, "SVX_CACHE_MISS", e.message, Some("Use `scriptvox remake <video>` to make it again with provider calls.".into())),
             plan::RESERVE_REFUSED => Envelope::fail_code(
                         "make",
                         Exit::ApprovalNeeded,
@@ -6512,7 +6512,7 @@ fn fetch_stock(
                             "stock clip {} {} is not in the cache",
                             pick.provider, pick.id
                         ),
-                        Some("Use `scriptvox make --from <video>` to fetch it again.".into()),
+                        Some("Use `scriptvox remake <video>` to fetch it again.".into()),
                     )));
                 }
                 None => {

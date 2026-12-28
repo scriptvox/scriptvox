@@ -2811,7 +2811,7 @@ fn run_sdr(
     }
     let _copy_work;
     let mut smart_cut = None;
-    let source_seconds = total;
+    let mut copied_from = None;
     let mut copied_cuts = 0;
     let mut total = total;
     if let Some(parts) = keep_parts.as_deref().filter(|_| copy_first) {
@@ -2827,6 +2827,7 @@ fn run_sdr(
         let cut = dir.join("kept.mp4");
         match crate::smartcut::run(&ff, &a.input, parts, &cut, &dir) {
             Ok(info) => {
+                copied_from = Some(total);
                 total = ff
                     .duration(&cut)
                     .unwrap_or_else(|_| parts.iter().map(|(s, e)| e - s).sum());
@@ -3882,7 +3883,7 @@ fn run_sdr(
     );
     env.metrics.insert(
         "seconds_before".into(),
-        json!((source_seconds * 100.0).round() / 100.0),
+        json!((copied_from.unwrap_or(total) * 100.0).round() / 100.0),
     );
     // The file's real length: `kept` is the plan, and a cut lands on frames.
     env.metrics

@@ -728,7 +728,7 @@ pub fn music(
             Exit::Error,
             "SVX_CACHE_MISS",
             "The music of this address is not in the cache.",
-            "Use `scriptvox make --from <video>` to fetch it again.",
+            "Use `scriptvox remake <video>` to fetch it again.",
         ));
     }
     // A file of an earlier try that did not reach the store would stop the move of the new one.
