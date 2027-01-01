@@ -74,7 +74,7 @@ can say to the user in one line.
 | `seedance-2.6-fal` | about $0.50544/s at 720p | 4 to 30 s, up to 10 references | not run live yet |
 | `seedance-2.6-flash-fal` | about $0.20304/s at 720p | 4 to 30 s, up to 10 references | not run live yet |
 | `flux-3.1-video-fast-fal` | $0.10/s at 720p, $0.11/s with references | 5 to 20 s, up to 8 references | not run live yet |
-| `muse-video-2-fal` | $0.08/s at 720p | 4 to 30 s, up to 20 references | not run live yet |
+| `muse-video-2-fal` | $0.08/s at 720p | 4 to 30 s, 1–20 pictures in reference mode and up to 5 consented voice samples of 30 s each | not run live yet |
 | `happy-wan-fal` | $0.10/s at 720p | 2 to 45 s, up to 50 references | not run live yet |
 | `flux-3.1-fal` | $0.03 at 1k | single still | not run live yet |
 | `nano-banana-3-fal` | variable tokens, give --max-spend | 1K still | not run live yet |

@@ -41,11 +41,16 @@ fn fake_api_log(mp3: Vec<u8>) -> (String, Arc<AtomicUsize>, Arc<Mutex<Vec<Value>
             }
             let mut body = vec![0u8; len];
             let _ = r.read_exact(&mut body);
-            log.lock()
-                .unwrap()
-                .push(serde_json::from_slice(&body).unwrap_or_default());
+            let mut data: Value = serde_json::from_slice(&body).unwrap_or_default();
+            let text = if data["model_id"] == "eleven_v4" {
+                data["text"].as_str().unwrap().to_string()
+            } else {
+                SCRIPT.to_string()
+            };
+            data["_request"] = json!(line);
+            log.lock().unwrap().push(data);
             h.fetch_add(1, Ordering::SeqCst);
-            let chars: Vec<String> = SCRIPT.chars().map(String::from).collect();
+            let chars: Vec<String> = text.chars().map(String::from).collect();
             let starts: Vec<f64> = (0..chars.len()).map(|i| i as f64 * 0.1).collect();
             let ends: Vec<f64> = (0..chars.len()).map(|i| i as f64 * 0.1 + 0.1).collect();
             use base64_lite::encode;
@@ -821,4 +826,53 @@ fn the_spend_cap_of_a_recipe_is_not_used() {
         );
     }
     assert_eq!(hits.load(Ordering::SeqCst), 1, "only the first make called");
+}
+
+#[test]
+fn v4_directs_two_scene_voices_and_captions_only_the_dialogue() {
+    let Some(ff) = ready() else { return };
+    let e = Env::new(&ff);
+    let (base, hits, log) = fake_api_log(std::fs::read(e.dir.path().join("voice.mp3")).unwrap());
+    let voices = ["AAAAAAAAAAAAAAAAAAAA", "BBBBBBBBBBBBBBBBBBBB"];
+    let lines = ["[whispers] Go now.", "[voice breaking] Wait here."];
+    let brief = json!({"tts":"elevenlabs","tts_model":"eleven_v4","scenes":[
+        {"script":lines[0],"voice":voices[0]},
+        {"script":lines[1],"voice":voices[1]}
+    ]});
+    std::fs::write(e.dir.path().join("cast.json"), brief.to_string()).unwrap();
+    let go = |extra: &[&str]| {
+        let o = e
+            .cmd("ok")
+            .env("SCRIPTVOX_WORKER_SRC", root().join("python"))
+            .env("SCRIPTVOX_ELEVENLABS_URL", &base)
+            .env("ELEVENLABS_API_KEY", KEY)
+            .args(["make", "--brief", "cast.json", "--json"])
+            .args(extra)
+            .output()
+            .unwrap();
+        (
+            o.status.code().unwrap(),
+            serde_json::from_slice::<Value>(&o.stdout).unwrap(),
+        )
+    };
+    let (code, v) = go(&[]);
+    assert_eq!(code, 4, "{v}");
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    let (code, v) = go(&["--approve", v["plan_id"].as_str().unwrap()]);
+    assert_eq!(code, 0, "{v}");
+    let bodies = log.lock().unwrap();
+    assert_eq!(bodies.len(), 2);
+    for (i, b) in bodies.iter().enumerate() {
+        assert_eq!(b["model_id"], "eleven_v4");
+        assert_eq!(b["text"], lines[i]);
+        assert!(b["_request"].as_str().unwrap().contains(voices[i]));
+    }
+    let srt = std::fs::read_to_string(v["artifacts"]["captions_srt"].as_str().unwrap()).unwrap();
+    assert!(
+        srt.contains("Go")
+            && srt.contains("Wait")
+            && !srt.contains(['[', ']'])
+            && !srt.contains("breaking"),
+        "{srt}"
+    );
 }

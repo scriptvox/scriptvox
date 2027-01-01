@@ -270,6 +270,13 @@
             }
           ],
           "description": "A turnaround: more pictures of the same person from other angles, made by the image row from the reference\npicture, and a sheet of all of them. A number 1 to 3: side, back, three quarters, in that order. A list of 1 to\n9 angle names: those angles, in your order (left and right are as seen in the picture). Every still and first\nframe then gets the reference and the first 3 views, so put the angles your shots need first. A picture takes at\nmost 4 references in all."
+        },
+        "voice_sample": {
+          "description": "Voice reference on rows that accept one. Requires a consent record for this sample.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -385,6 +392,20 @@
         "prompt": {
           "description": "The shot: subject, action, camera, light, style.",
           "type": "string"
+        },
+        "ref_images": {
+          "description": "Reference pictures after image and before the cast, in order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ref_voices": {
+          "description": "Voice samples before the cast, in order. Each needs a voices add consent record.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "seconds": {
           "description": "Clip length to ask for. Default: the scene narration length, estimated from its words. Up to 30 s above the\nrow's longest clip: a chain of clips, each from the last frame of the one before (needs image to video).",
@@ -1482,6 +1503,13 @@
     },
     "tts": {
       "description": "TTS engine: edge, elevenlabs, kokoro, kokoro-rust, mms (a local voice of one more language, `setup voice-mms`), selfhost (an open voice on your own GPU service), or none: no voice, the script runs\nas captions at reading pace over the picture and any music. `reveal` captions suit it; for words as the main picture add\n`\"caption_at\": \"middle\"` and `\"caption_size\": 160` (at the bottom and normal size they are small, eval 7 Dec).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tts_model": {
+      "description": "With tts elevenlabs, eleven_v4 acts [directions] in each scene and leaves them out of captions.",
       "type": [
         "string",
         "null"

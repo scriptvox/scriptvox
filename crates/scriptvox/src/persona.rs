@@ -25,6 +25,8 @@ pub struct Persona {
     pub name: String,
     pub pictures: Vec<Picture>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_sample: Option<Picture>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<String>,
@@ -37,9 +39,12 @@ impl Persona {
     pub fn hash(&self) -> String {
         use sha2::{Digest, Sha256};
         let shas: Vec<&str> = self.pictures.iter().map(|p| p.sha256.as_str()).collect();
-        let t =
-            json!({"pictures": shas, "voice": self.voice, "look": self.look, "about": self.about})
-                .to_string();
+        let mut data =
+            json!({"pictures": shas, "voice": self.voice, "look": self.look, "about": self.about});
+        if let Some(sample) = &self.voice_sample {
+            data["voice_sample"] = json!(sample.sha256);
+        }
+        let t = data.to_string();
         Sha256::digest(t.as_bytes())
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -49,6 +54,7 @@ impl Persona {
     fn view(&self) -> Value {
         let dir = root().join(&self.name);
         json!({"name": self.name, "sha256": self.hash(), "voice": self.voice, "look": self.look, "about": self.about,
+            "voice_sample": self.voice_sample.as_ref().map(|s|json!({"file":dir.join(&s.file),"sha256":s.sha256})),
             "pictures": self.pictures.iter().map(|p| json!({"file": dir.join(&p.file), "sha256": p.sha256})).collect::<Vec<_>>(),
             "use": {"character": {"persona": self.name}, "media": format!("persona:{}", self.name)}})
     }
@@ -114,7 +120,10 @@ pub fn load(name: &str) -> Result<Persona, String> {
         .map_err(|_| format!("persona \"{name}\" is not saved"))?;
     let p: Persona = serde_json::from_str(&text)
         .map_err(|e| format!("persona \"{name}\": persona.json: {e}"))?;
-    for pic in &p.pictures {
+    if p.pictures.is_empty() || p.name != name {
+        return Err(format!("persona {name}: invalid record"));
+    }
+    for pic in p.pictures.iter().chain(&p.voice_sample) {
         // Fail closed, before any path is built: the name must be `<sha256>.<ext>` as `add` writes it, so a
         // hand-edited persona.json cannot point out of its folder.
         if !stored_name_ok(&pic.file, &pic.sha256) {
@@ -141,6 +150,7 @@ fn fail(msg: impl Into<String>, fix: &str) -> Envelope {
 pub struct AddArgs {
     pub name: String,
     pub pictures: Vec<PathBuf>,
+    pub voice_sample: Option<PathBuf>,
     pub voice: Option<String>,
     pub look: Option<String>,
     pub about: Option<String>,
@@ -197,7 +207,72 @@ pub fn add(a: AddArgs) -> Envelope {
     }
     // The pictures are part of the project, as the files a brief names; each is plain picture data by its first bytes.
     let project = Path::new(".").canonicalize().unwrap_or_default();
-    let dir = root().join(&a.name);
+    let store = root();
+    let dir = store.join(&a.name);
+    if store.is_symlink() || dir.is_symlink() {
+        return fail(
+            "Linked persona folder",
+            "Use a folder inside the persona store.",
+        );
+    }
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return fail(e.to_string(), "Check the persona folder.");
+    }
+    let Ok(store) = store.canonicalize() else {
+        return fail("Cannot resolve persona store", "Check the persona folder.");
+    };
+    if !dir.canonicalize().is_ok_and(|p| p == store.join(&a.name)) {
+        return fail("Persona outside the store", "Check the persona folder.");
+    }
+    let voice_sample = if let Some(sample) = a.voice_sample {
+        if !sample.canonicalize().is_ok_and(|p| p.starts_with(&project)) {
+            return fail(
+                "Voice sample outside the project",
+                "Copy the sample into the project.",
+            );
+        }
+        let (bytes, _) = match crate::generate::voice_reference(&sample, 30) {
+            Ok(data) => data,
+            Err(mut e) => {
+                e.command = "persona".into();
+                return *e;
+            }
+        };
+        use sha2::Digest;
+        let sha256 = sha2::Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let ext = sample
+            .canonicalize()
+            .unwrap_or(sample)
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        let file = format!("{sha256}.{ext}");
+        let saved = {
+            use std::io::Write;
+            let path = dir.join(&file);
+            match std::fs::File::create_new(&path) {
+                Ok(mut f) => f.write_all(&bytes),
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::AlreadyExists
+                        && !path.is_symlink()
+                        && crate::provision::sha256_of(&path).ok().as_ref() == Some(&sha256) =>
+                {
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            }
+        };
+        if let Err(e) = saved {
+            return fail(e.to_string(), "Check the persona folder.");
+        }
+        Some(Picture { file, sha256 })
+    } else {
+        None
+    };
     let mut pics = Vec::new();
     for f in &a.pictures {
         let real = match f.canonicalize() {
@@ -230,9 +305,7 @@ pub fn add(a: AddArgs) -> Envelope {
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
         let name = format!("{sha}.{ext}");
-        if let Err(e) =
-            std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(&real, dir.join(&name)))
-        {
+        if let Err(e) = std::fs::copy(&real, dir.join(&name)) {
             return Envelope::fail(
                 "persona",
                 Exit::Error,
@@ -249,6 +322,7 @@ pub fn add(a: AddArgs) -> Envelope {
     let p = Persona {
         name: a.name,
         pictures: pics,
+        voice_sample,
         voice: a.voice,
         look: a.look,
         about: a.about.filter(|t| !t.trim().is_empty()),
@@ -352,6 +426,10 @@ pub fn merge(v: &mut Value) -> Result<(), String> {
         let file = root().join(&name).join(&p.pictures[0].file);
         let c = c.as_object_mut().ok_or("a character is a JSON object")?;
         c.entry("file").or_insert(json!(file));
+        if let Some(sample) = &p.voice_sample {
+            c.entry("voice_sample")
+                .or_insert_with(|| json!(root().join(&name).join(&sample.file)));
+        }
         if let Some(about) = &p.about {
             c.entry("prompt").or_insert(json!(about));
         }
@@ -414,6 +492,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn saved_persona_without_a_sample_still_loads() {
+        let sha = "a".repeat(64);
+        let old = json!({"name":"amy","pictures":[{"file":format!("{sha}.png"),"sha256":sha}]});
+        let p: Persona = serde_json::from_value(old.clone()).unwrap();
+        assert!(p.voice_sample.is_none());
+        assert_eq!(serde_json::to_value(p).unwrap(), old);
+    }
+
+    #[test]
     fn names_are_checked_before_any_path() {
         assert!(load("../x").unwrap_err().contains("a-z, 0-9"));
         assert!(load("Maya").unwrap_err().contains("a-z, 0-9"));
@@ -448,6 +535,7 @@ mod tests {
                 file: "a.png".into(),
                 sha256: "a".into(),
             }],
+            voice_sample: None,
             voice: Some("kokoro-rust:af_heart".into()),
             look: None,
             about: None,

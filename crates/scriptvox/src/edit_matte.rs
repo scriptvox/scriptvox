@@ -182,6 +182,8 @@ fn ask_row(
     };
     let mut got = crate::generate::run(crate::generate::Args {
         kind: None,
+        ref_image: vec![],
+        ref_voice: vec![],
         last_image: None,
         model: row.name.clone(),
         prompt: String::new(),

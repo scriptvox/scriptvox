@@ -64,6 +64,8 @@ fn gen_args(
     let prompt = c.prompt.clone().unwrap_or_default();
     crate::generate::Args {
         kind: None,
+        ref_image: vec![],
+        ref_voice: vec![],
         last_image: None,
         model,
         prompt: match style {

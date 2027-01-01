@@ -297,6 +297,12 @@ pub struct GenScene {
     /// A first-frame image inside the project, relative to the brief (image to video).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<PathBuf>,
+    /// Reference pictures after image and before the cast, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ref_images: Vec<PathBuf>,
+    /// Voice samples before the cast, in order. Each needs a voices add consent record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ref_voices: Vec<PathBuf>,
     /// Or a prompt for a first frame: an image row makes it, then the clip starts from it (image to video).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_frame: Option<String>,
@@ -346,6 +352,9 @@ pub struct Character {
     /// its voice and look fill the brief's `tts`, `voice` and `look` when the brief has none. A field set here wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
+    /// Voice reference on rows that accept one. Requires a consent record for this sample.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_sample: Option<PathBuf>,
     /// Set by scriptvox when the brief loads: the persona's content hash. A change to the persona changes the plan id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona_sha256: Option<String>,
@@ -392,6 +401,9 @@ pub struct Brief {
     /// `"caption_at": "middle"` and `"caption_size": 160` (at the bottom and normal size they are small, eval 7 Dec).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tts: Option<String>,
+    /// With tts elevenlabs, eleven_v4 acts [directions] in each scene and leaves them out of captions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tts_model: Option<String>,
     /// Voice id from `scriptvox voices`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<String>,
@@ -1194,6 +1206,7 @@ impl Brief {
             return Err("caption_at middle or top needs a video with no hook and no scene card: they use that space".into());
         }
         for c in b.character.iter_mut().chain(b.characters.iter_mut()) {
+            c.voice_sample = c.voice_sample.take().map(|p| base.join(p));
             c.file = c.file.take().map(|f| base.join(f));
             let prompt = c.prompt.as_deref().is_some_and(|t| !t.trim().is_empty());
             if !prompt && c.file.is_none() {
@@ -1293,6 +1306,9 @@ impl Brief {
                 }
                 if let Some(g) = s.generate.as_mut() {
                     g.image = g.image.take().map(|p| base.join(p));
+                    for p in g.ref_images.iter_mut().chain(&mut g.ref_voices) {
+                        *p = base.join(&*p);
+                    }
                     g.last_frame = g.last_frame.take().map(|p| base.join(p));
                 }
             }

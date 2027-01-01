@@ -291,7 +291,7 @@ Then ask your agent for a video. The skill writes a brief, makes a plan, makes t
 | `licenses [--full]` / `bench` | Each part and its licence. How fast this machine renders |
 | `demo` | The test with no key |
 | `timeline` / `captions` | Edit a made video by scene or cue number, JSON in and out; the run is made again |
-| `persona add` / `persona list` | One saved person (pictures, voice, look, words), used by name in any brief |
+| `persona add` / `persona list` | Save pictures and a consented voice sample for [Muse dialogue](docs/specs/talking-scenes.md). For Eleven v4 narration, set a voice per scene and add bracketed directions |
 | `rank` / `rank duel` / `rank pick` | Which row is best for you, from your own picks: two voices read one line, you pick |
 | `upscale` | A picture 4x or 2x larger: Real-ESRGAN on the CPU after `setup upscale-image`, else Lanczos |
 | `edit-image` | Change a picture as a prompt says, with the local image model; with `--mask` only the white part changes; with `--angle` the same scene from another camera |

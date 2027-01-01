@@ -1476,3 +1476,42 @@ fn batch_describe_names_the_keys_and_makes_nothing() {
     );
     assert_eq!(code, 2);
 }
+
+#[test]
+fn edge_captions_keep_literal_brackets() {
+    let Some(ff) = ready() else { return };
+    let e = Env::new(&ff);
+    let (code, v) = e.make(
+        "See [sic] and [1] in this sentence.",
+        "ok",
+        &["--tts", "edge"],
+    );
+    assert_eq!(code, 0, "{v}");
+    let srt = std::fs::read_to_string(v["artifacts"]["captions_srt"].as_str().unwrap()).unwrap();
+    assert!(srt.contains("[sic]") && srt.contains("[1]"), "{srt}");
+}
+
+#[test]
+fn resume_drops_v4_when_a_brief_or_patch_selects_edge() {
+    let d = tempfile::tempdir().unwrap();
+    let parent = d.path().join(".scriptvox/runs/parent");
+    std::fs::create_dir_all(&parent).unwrap();
+    let req = serde_json::json!({"script":"Read these words.","aspect":"9:16","local_only":false,"plan_only":false,"use_system":false,
+        "tts":"elevenlabs","tts_model":"eleven_v4","voice":"AAAAAAAAAAAAAAAAAAAA","takes":1,"parallel":1});
+    std::fs::write(parent.join("request.json"), req.to_string()).unwrap();
+    std::fs::write(
+        d.path().join("edge.json"),
+        r#"{"tts":"edge","script":"Read these words."}"#,
+    )
+    .unwrap();
+    for (flag, revision) in [("--brief", "edge.json"), ("--patch", r#"{"tts":"edge"}"#)] {
+        let o = bin()
+            .current_dir(d.path())
+            .args(["resume", "parent", flag, revision, "--plan", "--json"])
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert!(o.status.success(), "{v}");
+        assert!(v["stages"].to_string().contains("edge"), "{v}");
+    }
+}
