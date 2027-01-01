@@ -186,6 +186,8 @@ fn made_cover(c: &Cover, aspect: &str, out: &Path) -> Result<MadeCover, Box<Enve
         consent: None,
         test_pattern: false,
         seed: None,
+        ref_image: vec![],
+        ref_voice: vec![],
         last_image: None,
     });
     if c.plan_only || !env.ok {

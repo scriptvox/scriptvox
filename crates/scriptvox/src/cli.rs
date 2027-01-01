@@ -1637,6 +1637,12 @@ pub enum Cmd {
         /// like that person, in its own scene.
         #[arg(long)]
         image: Option<PathBuf>,
+        /// Reference pictures in order, after --image if supplied. Repeat for each picture.
+        #[arg(long)]
+        ref_image: Vec<PathBuf>,
+        /// Voice samples in speaker order (record consent with voices add first). Repeat per voice.
+        #[arg(long)]
+        ref_voice: Vec<PathBuf>,
         /// Clip length in seconds; the nearest length the model allows is used. Up to 30 s above the row's longest
         /// clip, a video row with image to video makes a chain: each clip starts from the last frame of the one before.
         #[arg(long)]
@@ -1699,6 +1705,9 @@ pub enum PersonaCmd {
         /// A picture of the person (PNG, JPEG or WebP, at most 10 MB). The first is the reference picture.
         #[arg(long = "picture", required = true)]
         pictures: Vec<PathBuf>,
+        /// A voice reference for talking scenes. Record consent with voices add before saving.
+        #[arg(long)]
+        voice_sample: Option<PathBuf>,
         /// The voice as engine:id, for example kokoro-rust:af_heart.
         #[arg(long)]
         voice: Option<String>,

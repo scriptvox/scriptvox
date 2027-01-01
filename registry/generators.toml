@@ -672,13 +672,16 @@ t2v = "meta/muse-video-2/text-to-video"
 i2v = "meta/muse-video-2/image-to-video"
 r2v = "meta/muse-video-2/reference-to-video"
 max_references = 20
+max_voice_references = 5
+max_voice_seconds = 30
 reference_field = "reference_image_urls"
 durations = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
 aspects = ["16:9", "9:16", "1:1"]
 usd_per_s = 0.08
 unverified = true
 price = "exact"
-price_source = "https://fal.ai/models/meta/muse-video-2/text-to-video"
+# List price. Ignore the $0.04/s offer ending 1 Jan 2027.
+price_source = "https://fal.ai/muse-video-2"
 price_checked = "2026-12-28"
 output = "video.url"
 hosts = ["fal.media"]

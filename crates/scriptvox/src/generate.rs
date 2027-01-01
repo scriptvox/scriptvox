@@ -5,7 +5,7 @@
 use crate::envelope::Envelope;
 use crate::exit::Exit;
 use crate::plan::{self, Plan, Stage};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 pub struct Args {
@@ -30,6 +30,8 @@ pub struct Args {
     pub seed: Option<u64>,
     /// The picture the clip ends on (G074): needs `image` and a row with `takes_last_frame`.
     pub last_image: Option<PathBuf>,
+    pub ref_image: Vec<PathBuf>,
+    pub ref_voice: Vec<PathBuf>,
     /// A song (`music.gen` rows): the words to sing and how closely to follow the guide tune given as `audio`.
     pub song: Option<SongIn>,
     /// A swap or motion row: whose face `image` is, as for `presenter` and `face swap` (`faces::consent_of`).
@@ -166,6 +168,25 @@ fn file_uri(
     types: &[(&str, &str)],
     max: usize,
 ) -> Result<(String, String), Box<Envelope>> {
+    let (bytes, mime) = file_bytes(p, types, max, false)?;
+    let hash = blake3::hash(&bytes).to_hex()[..16].to_string();
+    Ok((data_uri(&bytes, mime), hash))
+}
+
+fn data_uri(bytes: &[u8], mime: &str) -> String {
+    use base64::Engine;
+    format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
+
+fn file_bytes<'a>(
+    p: &Path,
+    types: &[(&str, &'a str)],
+    max: usize,
+    voice_reference: bool,
+) -> Result<(Vec<u8>, &'a str), Box<Envelope>> {
     let bad = |exit: Exit, msg: String, fix: &str| Box::new(fail(exit, msg, fix));
     let cwd = std::env::current_dir()
         .map_err(|e| bad(Exit::Error, e.to_string(), "Check the folder."))?;
@@ -199,14 +220,26 @@ fn file_uri(
             "Use a supported file type.",
         ));
     };
-    let bytes = std::fs::read(&full)
-        .map_err(|e| bad(Exit::Error, e.to_string(), "Check the image file."))?;
-    if bytes.len() > max {
-        return Err(bad(
+    use std::io::Read;
+    let read_error = |e: std::io::Error| bad(Exit::Error, e.to_string(), "Check the file.");
+    let file = std::fs::File::open(&full).map_err(read_error)?;
+    let too_large = || {
+        bad(
             Exit::Usage,
             format!("{} is over {} MB", p.display(), max / 1_000_000),
             "Use a smaller file.",
-        ));
+        )
+    };
+    if file.metadata().map_err(read_error)?.len() > max as u64 {
+        return Err(too_large());
+    }
+    // Bound the read even if the file grows after the size check.
+    let mut bytes = Vec::new();
+    file.take(max as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(read_error)?;
+    if bytes.len() > max {
+        return Err(too_large());
     }
     // The name is not proof: the first bytes must be a picture for a picture, and not a picture for a sound.
     let is = crate::media_gate::sniff(&bytes[..bytes.len().min(512)]);
@@ -231,15 +264,141 @@ fn file_uri(
             crate::media_gate::ACCEPTED,
         ));
     }
-    let hash = blake3::hash(&bytes).to_hex()[..16].to_string();
-    use base64::Engine;
-    Ok((
-        format!(
-            "data:{mime};base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(&bytes)
-        ),
-        hash,
-    ))
+    let digest = blake3::hash(&bytes).to_hex();
+    if voice_reference {
+        if !is.is_ok_and(|k| k.kind == crate::media_gate::Kind::Sound && k.format == ext) {
+            return Err(bad(
+                Exit::Usage,
+                "Invalid voice sample format".into(),
+                "Use a sound file with the matching extension.",
+            ));
+        }
+        if crate::voices::consent_for_hash(&digest).is_none() {
+            let action = format!("Record permission with scriptvox voices add --sample '{}' --consent <proof>, or --own for your own voice.",p.display());
+            let mut env = bad(
+                Exit::NeedsInput,
+                "Voice reference has no consent record".into(),
+                &action,
+            );
+            env.needs_input =
+                vec![json!({"kind":"consent","field":"consent","human_action":action})];
+            return Err(env);
+        }
+    }
+    Ok((bytes, mime))
+}
+
+/// Validate the exact bytes that will leave the project, including consent by content.
+pub(crate) fn voice_reference(
+    p: &Path,
+    seconds: usize,
+) -> Result<(Vec<u8>, &'static str), Box<Envelope>> {
+    let sample = file_bytes(
+        p,
+        &[
+            ("mp3", "audio/mpeg"),
+            ("wav", "audio/wav"),
+            ("flac", "audio/flac"),
+            ("ogg", "audio/ogg"),
+        ],
+        25_000_000,
+        true,
+    )?;
+    check_voice_duration(p, &sample.0, seconds)?;
+    Ok(sample)
+}
+
+fn check_voice_duration(p: &Path, bytes: &[u8], seconds: usize) -> Result<(), Box<Envelope>> {
+    let bad = |why: String| {
+        Box::new(fail(
+            Exit::Usage,
+            why,
+            format!("Give an MP3, WAV, FLAC or Ogg audio sample up to {seconds} seconds long."),
+        ))
+    };
+    let ff = crate::engine_ffmpeg::Ffmpeg::locate(false, false)
+        .map_err(|e| Box::new(crate::engine_ffmpeg::locate_failure("generate", e)))?;
+    // ffprobe needs a seekable file. Never reopen the source after consent.
+    let nonce = getrandom::u64().map_err(|e| bad(e.to_string()))?;
+    let dir = std::env::temp_dir().join(format!("scriptvox-voice-{nonce:x}"));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&dir).map_err(|e| bad(e.to_string()))?;
+    let copy = dir.join("sample");
+    let length = std::fs::write(&copy, bytes)
+        .map_err(|e| e.to_string())
+        .and_then(|_| ff.duration(&copy));
+    let _ = std::fs::remove_file(&copy);
+    let _ = std::fs::remove_dir(&dir);
+    let length = length.map_err(bad)?;
+    if !(length > 0. && length <= seconds as f64) {
+        return Err(bad(format!(
+            "{} is {length:.2} s, limit {seconds} s",
+            p.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Add the ordered files before any generated cast pictures. Only submit sends them.
+pub(crate) fn references(
+    row: &crate::generators::Generator,
+    input: &mut Value,
+    images: &[PathBuf],
+    voices: &[PathBuf],
+    cast: usize,
+) -> Result<(), Box<Envelope>> {
+    let count = images.len() + cast;
+    let bad = |msg: String| {
+        Box::new(fail(
+            Exit::Usage,
+            msg,
+            "Check the reference limits in scriptvox providers.",
+        ))
+    };
+    if row.r2v.is_none()
+        || count == 0
+        || count > row.max_references
+        || voices.len() > row.max_voice_references
+    {
+        return Err(bad(format!(
+            "{} takes 1 to {} reference images and up to {} voice samples, got {count} and {}",
+            row.name,
+            row.max_references,
+            row.max_voice_references,
+            voices.len()
+        )));
+    }
+    if !images.is_empty() {
+        input[row.reference_key()] = json!(images
+            .iter()
+            .map(|p| image_uri(p).map(|v| v.0))
+            .collect::<Result<Vec<_>, _>>()?);
+    }
+    if !voices.is_empty() {
+        input["reference_audio_urls"] = json!(voices
+            .iter()
+            .map(|p| voice_reference(p, row.max_voice_seconds)
+                .map(|(bytes, mime)| data_uri(&bytes, mime)))
+            .collect::<Result<Vec<_>, _>>()?);
+    }
+    Ok(())
+}
+
+/// Keep file data out of plans and bind approval to content, role and order.
+pub(crate) fn reference_id(row: &crate::generators::Generator, input: &Value) -> Value {
+    let mut id = input.clone();
+    for k in [row.reference_key(), "reference_audio_urls"] {
+        if let Some(items) = id.get_mut(k).and_then(Value::as_array_mut) {
+            for item in items {
+                if let Some(data) = item.as_str() {
+                    *item = json!(format!("blake3:{}", blake3::hash(data.as_bytes())));
+                }
+            }
+        }
+    }
+    id
 }
 
 /// The smallest call a row can do. The prompt or test file by kind, the row's shortest length, and the same plan and
@@ -361,6 +520,8 @@ pub fn provider_test(
     let aspect = g.aspects.first().cloned().unwrap_or_else(|| "16:9".into());
     let terms = json!(g.terms);
     let mut env = run(Args {
+        ref_image: vec![],
+        ref_voice: vec![],
         last_image: None,
         song: None,
         generated: false,
@@ -504,6 +665,9 @@ fn cheaper_commands(
     let Some(cap) = a.max_spend else {
         return vec![];
     };
+    if !a.ref_image.is_empty() || !a.ref_voice.is_empty() {
+        return vec![];
+    }
     let mut fits: Vec<(f64, f64, &crate::generators::Generator)> = rows
         .iter()
         .filter(|o| {
@@ -701,7 +865,15 @@ fn run_row(a: Args) -> Envelope {
         },
         None => (None, None),
     };
-    let (image, image_hash) = match &a.image {
+    let direct = !a.ref_image.is_empty() || !a.ref_voice.is_empty();
+    if direct && a.last_image.is_some() {
+        return fail(
+            Exit::Usage,
+            "Reference video cannot use --last-image",
+            "Drop --last-image.",
+        );
+    }
+    let (image, image_hash) = match a.image.as_ref().filter(|_| !direct) {
         Some(p) => match image_uri(p) {
             Ok((u, h)) => (Some(u), Some(h)),
             Err(env) => return *env,
@@ -808,6 +980,13 @@ fn run_row(a: Args) -> Envelope {
             "detail": format!("--seconds {s} was asked; {} gives {seconds} s at most", g.name),
             "fix": "Pick a row with that length: `scriptvox providers --json` lists `durations` for each row."})
     });
+    if direct && chain.is_some() {
+        return fail(
+            Exit::Usage,
+            "References need one clip",
+            "Choose a duration within the row limit.",
+        );
+    }
     let audio_for_guide = audio.clone();
     let input = g.with_seed(
         g.request(&crate::generators::GenInput {
@@ -861,8 +1040,15 @@ fn run_row(a: Args) -> Envelope {
         } else {
             0.0
         };
-    let references =
-        usize::from(a.image.is_some() && (g.takes_reference || g.usd_per_reference > 0.0));
+    let references = if direct {
+        let pics: Vec<_> = a.image.iter().chain(&a.ref_image).cloned().collect();
+        if let Err(e) = references(g, &mut input, &pics, &a.ref_voice, 0) {
+            return *e;
+        }
+        pics.len()
+    } else {
+        usize::from(a.image.is_some() && (g.takes_reference || g.usd_per_reference > 0.0))
+    };
     // A user's row with no known price costs at most what the user allows: no cap, no call.
     let one = if g.unknown_price() {
         a.max_spend.unwrap_or_default()
@@ -877,7 +1063,11 @@ fn run_row(a: Args) -> Envelope {
     };
     let cost = one + later * (segments - 1) as f64;
     // The plan id covers everything that decides the cost and the clip; the image by its hash, not its bytes.
-    let mut id_input = input.clone();
+    let mut id_input = if direct {
+        reference_id(g, &input)
+    } else {
+        input.clone()
+    };
     // Files count by their hash in the plan id, never by their bytes.
     let last_field = g.takes_last_frame.clone().unwrap_or_default();
     for (k, h) in [
@@ -1152,6 +1342,36 @@ fn run_row(a: Args) -> Envelope {
 #[cfg(test)]
 mod song_tests {
     use super::*;
+
+    #[test]
+    fn duration_checks_the_read_bytes_after_source_replacement() {
+        let Ok(ff) = crate::engine_ffmpeg::Ffmpeg::locate(false, false) else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("voice.wav");
+        let write = |seconds| {
+            assert!(std::process::Command::new(&ff.ffmpeg)
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("sine=duration={seconds}:sample_rate=8000")
+                ])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success());
+        };
+        write(31);
+        let bytes = std::fs::read(&path).unwrap();
+        write(1);
+        assert!(check_voice_duration(&path, &std::fs::read(&path).unwrap(), 30).is_ok());
+        assert!(check_voice_duration(&path, &bytes, 30).is_err());
+    }
 
     fn row(prefix: Option<&str>) -> crate::generators::Generator {
         let text = include_str!("../../../registry/generators.toml");

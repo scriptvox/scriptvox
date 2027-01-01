@@ -1421,13 +1421,7 @@ fn upload_frames(g: &Generator, input: &Value, base: &str, key: &str) -> Result<
     let mut body = input.clone();
     let local = crate::generators::loopback_base_ok(base);
     let storage = if local { base } else { "https://rest.fal.ai" };
-    for field in [Some(g.image_key()), g.takes_last_frame.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        let Some(data) = body[field].as_str() else {
-            continue;
-        };
+    let upload = |data: &str| -> Result<Value, String> {
         let (mime, encoded) = data
             .strip_prefix("data:")
             .and_then(|s| s.split_once(";base64,"))
@@ -1436,7 +1430,11 @@ fn upload_frames(g: &Generator, input: &Value, base: &str, key: &str) -> Result<
             "image/jpeg" => "jpg",
             "image/png" => "png",
             "image/webp" => "webp",
-            _ => return Err("invalid frame type".into()),
+            "audio/mpeg" => "mp3",
+            "audio/wav" => "wav",
+            "audio/flac" => "flac",
+            "audio/ogg" => "ogg",
+            _ => return Err("invalid reference type".into()),
         };
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(encoded)
@@ -1484,7 +1482,22 @@ fn upload_frames(g: &Generator, input: &Value, base: &str, key: &str) -> Result<
         if !response.status().is_success() {
             return Err(format!("PUT HTTP {}", response.status().as_u16()));
         }
-        body[field] = file.into();
+        Ok(file.into())
+    };
+    for field in [Some(g.image_key()), g.takes_last_frame.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(data) = body[field].as_str() {
+            body[field] = upload(data)?;
+        }
+    }
+    for field in [g.reference_key(), "reference_audio_urls"] {
+        if let Some(items) = body.get_mut(field).and_then(Value::as_array_mut) {
+            for item in items {
+                *item = upload(item.as_str().ok_or("invalid reference")?)?;
+            }
+        }
     }
     Ok(body)
 }
@@ -1504,6 +1517,14 @@ fn submit(
     est: Option<f64>,
 ) -> Result<Job, JobErr> {
     let references = input[g.reference_key()].as_array().map_or(0, Vec::len);
+    let voices = input["reference_audio_urls"].as_array().map_or(0, Vec::len);
+    if voices > g.max_voice_references || (voices > 0 && references == 0) {
+        return Err(err(
+            Exit::Usage,
+            "invalid voice references",
+            "Check the pictures and voice sample count.",
+        ));
+    }
     let endpoint = if g.r2v.is_some() && references > 0 {
         if references > g.max_references || image {
             return Err(err(
@@ -1531,11 +1552,14 @@ fn submit(
             "Pick another row (scriptvox providers).",
         )
     })?;
-    let mut uploaded = if g.gateway == "fal" && g.fal_upload && image {
+    let mut uploaded = if g.gateway == "fal" && ((g.fal_upload && image) || voices > 0) {
         Some(upload_frames(g, input, base, key).map_err(|why| {
             err(
                 Exit::ProviderRetryable,
-                format!("fal picture upload failed ({why}). No generation submitted."),
+                format!(
+                    "fal {} upload failed ({why}). No generation submitted.",
+                    if voices > 0 { "reference" } else { "picture" }
+                ),
                 "Check the connection and try again.",
             )
         })?)

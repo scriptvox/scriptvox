@@ -42,6 +42,30 @@ const SCENE_BREATH_S: f64 = 0.25;
 /// The file in a run folder that holds its [`Pace`].
 pub const PACE_FILE: &str = "pace.json";
 
+/// Eleven v4 reads bracketed directions but they are not spoken dialogue.
+fn without_directions(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, tag)) = rest.split_once('[') {
+        let Some((_, tail)) = tag.split_once(']') else {
+            break;
+        };
+        out.push_str(before);
+        rest = tail;
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn dialogue(text: &str, acting: bool) -> String {
+    let words = pauses::strip(text);
+    if acting {
+        without_directions(&words)
+    } else {
+        words
+    }
+}
+
 /// The speech parts of a brief with `scenes`: one part per scene (and per pause tag in it), so a change in one scene
 /// leaves the cache keys of the others as they are. `None` is the old one-part reading: when no voice is made
 /// (`made` false), and when the scenes do not hold the script's words. Scenes with their own `voice` are always cut.
@@ -197,6 +221,8 @@ pub struct Args {
     pub script: String,
     pub lang: Option<String>,
     pub tts: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tts_model: Option<String>,
     pub voice: Option<String>,
     pub local_only: bool,
     pub out: Option<PathBuf>,
@@ -988,9 +1014,9 @@ pub fn patch_request(a: &Args, patch: &Value) -> Result<(Args, Vec<String>), Str
             keys.push(k.clone());
             continue;
         }
-        // `sources` is left out of a request that has none, and it is still a field a run keeps.
-        let known =
-            brief["properties"].get(k).is_some() && (req.get(k).is_some() || k == "sources");
+        // These optional fields are omitted when unset.
+        let known = brief["properties"].get(k).is_some()
+            && (req.get(k).is_some() || matches!(k.as_str(), "sources" | "tts_model"));
         if !known {
             return Err(format!(
                 "`{k}` is not a brief field a run keeps (script_file and brand cannot be patched: give `script`, or the fields)"
@@ -1019,6 +1045,9 @@ pub fn patch_request(a: &Args, patch: &Value) -> Result<(Args, Vec<String>), Str
     }
     let mut out: Args =
         serde_json::from_value(req).map_err(|e| format!("the patch does not fit: {e}"))?;
+    if out.tts != a.tts && !p.contains_key("tts_model") {
+        out.tts_model = None;
+    }
     if p.contains_key("lines") {
         out.script = out
             .lines
@@ -1435,8 +1464,22 @@ pub fn run(mut a: Args) -> Envelope {
             );
         }
     }
-    let mut voice = match voices::choose(&lang, a.tts.as_deref(), a.voice.as_deref(), a.local_only)
-    {
+    let acting = a.tts_model.as_deref() == Some("eleven_v4");
+    if a.tts_model.is_some() && (!acting || a.tts.as_deref() != Some("elevenlabs")) {
+        return fail(
+            Exit::Usage,
+            "Unsupported tts_model".into(),
+            Some("Use tts elevenlabs and tts_model eleven_v4."),
+        );
+    }
+    let valid_speaker = |id: &str| id.len() == 20 && id.bytes().all(|b| b.is_ascii_alphanumeric());
+    let custom = a.voice.as_deref().filter(|id| acting && valid_speaker(id));
+    let mut voice = match voices::choose(
+        &lang,
+        a.tts.as_deref(),
+        a.voice.as_deref().filter(|_| custom.is_none()),
+        a.local_only,
+    ) {
         Ok(v) => voices::Voice {
             say: a.say.clone(),
             sample: a.voice_sample.clone(),
@@ -1444,6 +1487,13 @@ pub fn run(mut a: Args) -> Envelope {
         },
         Err(ni) => return needs(ni),
     };
+    if acting {
+        voice.model = a.tts_model.clone();
+        voice.takes_tags = crate::cues::KNOWN.iter().map(|s| s.to_string()).collect();
+        if let Some(id) = custom {
+            voice.id = id.into();
+        }
+    }
     // A voice to clone: only the open voice takes a sample, and a person's voice needs a consent record (G036)
     // before anything is sent.
     if let Some(s) = &voice.sample {
@@ -1550,6 +1600,9 @@ pub fn run(mut a: Args) -> Envelope {
         .filter_map(|s| s.voice.as_deref())
         .chain(a.lines.iter().filter_map(|l| l.voice.as_deref()));
     for id in own_voices {
+        if acting && valid_speaker(id) {
+            continue;
+        }
         // An id can be in two engines (the two Kokoro rows): take the row of this video's engine first.
         let all = voices::all();
         let v = all
@@ -1601,7 +1654,25 @@ pub fn run(mut a: Args) -> Envelope {
         .iter()
         .map(|s| if let Seg::Pause(p) = s { *p } else { 0.0 })
         .sum();
-    let spoken = pauses::strip(&script);
+    let spoken = dialogue(&script, acting);
+    if acting {
+        for part in &segs {
+            let Seg::Speech(text) = part else { continue };
+            let line = without_directions(text);
+            if !line.chars().any(char::is_alphanumeric)
+                || line.contains(['[', ']'])
+                || voice_key(&voice, &voice.id, text, None).1.chars().count() > 10_000
+            {
+                return fail(
+                    Exit::Usage,
+                    "Each Eleven v4 line needs spoken words and at most 10000 characters.".into(),
+                    Some(
+                        "Check bracket pairs, shorten the line or add words outside the brackets.",
+                    ),
+                );
+            }
+        }
+    }
     if !a.captions_second.is_empty() {
         let tokens: Vec<&str> = spoken.split_whitespace().collect();
         let said = crate::captions::sentences(&tokens);
@@ -2460,11 +2531,16 @@ pub fn run(mut a: Args) -> Envelope {
     let mut fit_note: Option<String> = None;
     let tts_cost = voice.usd_per_1k_chars.map_or(0.0, |p| {
         let usd = |chars: usize| chars as f64 / 1000.0 * p;
-        let full = usd(voiced.chars().count());
         let cents = |x: f64| (x * 100.0).ceil() / 100.0;
+        let dialogue = usd(voiced.chars().count());
         if a.narration.is_some() || !a.lines.is_empty() || voice.engine == "none" {
-            return cents(full * reads);
+            return cents(if acting {usd(script.chars().count())} else {dialogue} * reads);
         }
+        // Acting directions are billable even though the captions omit them.
+        let parts = voice_parts(&voice, &who, &segs, rate0);
+        let full = if acting {
+            usd(parts.iter().map(|p|p.chars).sum())
+        } else {dialogue};
         // With nothing in the cache, the price of a read is the one of every earlier version.
         let buy = |parts: &[VoicePart]| {
             if parts.iter().any(|p| p.cached) {
@@ -2473,7 +2549,6 @@ pub fn run(mut a: Args) -> Envelope {
                 full
             }
         };
-        let parts = voice_parts(&voice, &who, &segs, rate0);
         let (made, all) = (parts.iter().filter(|p| p.cached).count(), parts.len());
         let first = buy(&parts);
         let mut reread = 0.0;
@@ -2928,7 +3003,7 @@ pub fn run(mut a: Args) -> Envelope {
     for (i, sc) in a.scenes.iter().flatten().enumerate() {
         if sc.presenter.is_some() {
             // About 2.5 words a second: the voice is not made yet.
-            let said = sc.script.split_whitespace().count() as f64 / 2.5;
+            let said = dialogue(&sc.script, acting).split_whitespace().count() as f64 / 2.5;
             stages.push(plan::Stage {
                 stage: "presenter",
                 tool: "presenter".into(),
@@ -3327,7 +3402,7 @@ pub fn run(mut a: Args) -> Envelope {
             let scene = a.scenes.as_ref().and_then(|s| s.get(i));
             if let (Some(g), Some(sc)) = (g.as_ref().filter(|g| !g.still), scene) {
                 let need = sc.seconds.unwrap_or(
-                    fit::spoken_words(&pauses::strip(&sc.script), &lang, &voice.engine) as f64
+                    fit::spoken_words(&dialogue(&sc.script, acting), &lang, &voice.engine) as f64
                         / wps,
                 );
                 if media::stretch((g.seconds, 24.0), need).is_none() && g.seconds < need {
@@ -3553,6 +3628,12 @@ pub fn run(mut a: Args) -> Envelope {
     a.tts = Some(voice.engine.clone());
     a.voice = Some(voice.id.clone());
     let saved = save_request(&dir, &a);
+    // Keep the tagged request and speech segments for replay. Scene offsets count spoken words only.
+    if acting {
+        for sc in a.scenes.iter_mut().flatten() {
+            sc.script = without_directions(&sc.script);
+        }
+    }
     let milestone = |msg: &str| {
         eprintln!("scriptvox: {msg}");
         run.event("progress", json!({"explain": msg}));
@@ -4623,11 +4704,16 @@ pub fn run(mut a: Args) -> Envelope {
                             .flat_map(|pics| pics.iter().take(limit))
                             .collect();
                         if !uris.is_empty() {
-                            r[if direct {
+                            let field = if direct {
                                 g.row.reference_key()
                             } else {
                                 "image_urls"
-                            }] = json!(uris);
+                            };
+                            if let Some(items) = r[field].as_array_mut() {
+                                items.extend(uris.into_iter().map(|uri| json!(uri)));
+                            } else {
+                                r[field] = json!(uris);
+                            }
                         }
                         r
                     };
@@ -7135,25 +7221,60 @@ fn plan_generated_once(
                 ));
             }
         }
-        let in_scene: Vec<usize> = (0..cast.len())
+        let named_row = gs
+            .model
+            .as_ref()
+            .and_then(|m| rows.iter().find(|r| &r.name == m));
+        let talking = named_row.is_some_and(|r| r.max_voice_references > 0);
+        let explicit = !gs.ref_images.is_empty() || !gs.ref_voices.is_empty();
+        let mut in_scene: Vec<usize> = (0..cast.len())
             .filter(|&c| {
                 gs.character != Some(false)
-                    && gs.image.is_none()
                     && (gs.who.is_empty()
                         || cast[c].name.as_ref().is_some_and(|m| gs.who.contains(m)))
             })
             .collect();
-        // A named reference endpoint can take the cast directly. An explicit opening frame keeps its own route.
+        // An opening image used the image-to-video route before voice references.
+        let voiced_cast = talking && in_scene.iter().any(|&c| cast[c].voice_sample.is_some());
+        if gs.image.is_some() && !explicit {
+            if !voiced_cast {
+                in_scene.clear();
+            } else if gs.who.is_empty() {
+                in_scene.retain(|&c| cast[c].voice_sample.is_some());
+            }
+        }
+        if talking && !gs.who.is_empty() {
+            in_scene.sort_by_key(|&c| gs.who.iter().position(|n| Some(n) == cast[c].name.as_ref()));
+        }
+        let mut samples = gs.ref_voices.clone();
+        let mut labels = Vec::new();
+        let mut pic = 1 + usize::from(gs.image.is_some()) + gs.ref_images.len();
+        if talking {
+            for &c in &in_scene {
+                if let Some(s) = &cast[c].voice_sample {
+                    samples.push(s.clone());
+                    let name = cast[c].name.as_deref().unwrap_or("Speaker");
+                    labels.push(format!(
+                        "{name} is @Image{pic} with voice @Audio{}.",
+                        samples.len()
+                    ));
+                }
+                pic += 1 + cast[c].views.as_ref().map_or(0, |v| v.names().len());
+            }
+        }
+        // Direct references put the opening still before user references and the ordered cast.
         let direct = gs
             .model
             .as_ref()
             .filter(|_| {
-                !in_scene.is_empty()
+                (!in_scene.is_empty() || explicit)
                     && gs.still != Some(true)
                     && gs.first_frame.is_none()
-                    && gs.image.is_none()
             })
             .and_then(|m| rows.iter().find(|g| &g.name == m && g.r2v.is_some()));
+        if (explicit || !samples.is_empty()) && (direct.is_none() || gs.last_frame.is_some()) {
+            return Err(usage(format!("scene {n}: references need a named reference video row without a last frame or generated first frame"),"Use muse-video-2-fal and an opening image.".into()));
+        }
         if direct.is_none() && (in_scene.len() > 4 || gs.who.len() > 4) {
             return Err(usage(
                 format!("scene {n}: {} characters in one picture", in_scene.len()),
@@ -7173,6 +7294,9 @@ fn plan_generated_once(
                 })
             })
             .sum();
+        let cast_refs = refs;
+        let pics: Vec<_> = gs.image.iter().chain(&gs.ref_images).cloned().collect();
+        let refs = refs + if direct.is_some() { pics.len() } else { 0 };
         if let Some(row) = direct {
             if refs > row.max_references {
                 return Err(usage(
@@ -7231,7 +7355,7 @@ fn plan_generated_once(
                 "Describe the shot: subject, action, camera.".into(),
             ));
         }
-        let (image, hash) = match &gs.image {
+        let (image, hash) = match gs.image.as_ref().filter(|_| direct.is_none()) {
             Some(p) => match crate::generate::image_uri(p) {
                 Ok((u, h)) => (Some(u), Some(h)),
                 Err(env) => return Err(env),
@@ -7371,7 +7495,9 @@ fn plan_generated_once(
         }
         let needs_i2v = image.is_some() || frame_row.is_some();
         let want = gs.seconds.or(sc.seconds).unwrap_or_else(|| {
-            pauses::strip(&sc.script).split_whitespace().count() as f64
+            dialogue(&sc.script, a.tts_model.as_deref() == Some("eleven_v4"))
+                .split_whitespace()
+                .count() as f64
                 / fit::words_per_s(lang, a.tts.as_deref().unwrap_or("edge"))
         });
         // Only a `seconds` the brief names can make a chain: a long narration keeps one clip, as before.
@@ -7393,7 +7519,7 @@ fn plan_generated_once(
         let rows = audible.as_ref().unwrap_or(&rows);
         let fits = |g: &crate::generators::Generator| {
             g.kind == "video.gen"
-                && (!sound || g.sound_switch().is_some())
+                && (!sound || g.sound_switch().is_some() || g.max_voice_references>0)
                 // Priced by the length of a source video: a scene has none, so a plan cannot price it.
                 && g.usd_per_input_s == 0.0
                 && g.aspects.iter().any(|x| x == gen_aspect(&a.aspect))
@@ -7422,7 +7548,7 @@ fn plan_generated_once(
                     };
                     return Err(usage(format!("scene {n}: {}", b.why), fix));
                 }
-                Some(g) if sound && g.sound_switch().is_none() => {
+                Some(g) if sound && g.sound_switch().is_none() && g.max_voice_references == 0 => {
                     return Err(usage(
                         format!("scene {n}: {} has no sound switch", g.name),
                         "Use mischief-2 or drop sound.".into(),
@@ -7561,6 +7687,11 @@ fn plan_generated_once(
         } else {
             format!("{}. {styled}", words.join(", and "))
         };
+        let prompt = if labels.is_empty() {
+            prompt
+        } else {
+            format!("{} {prompt}", labels.join(" "))
+        };
         let input = row.with_seed(
             row.input(&prompt, seconds, gen_aspect(&a.aspect), image.as_deref()),
             a.seed,
@@ -7569,7 +7700,19 @@ fn plan_generated_once(
         let input = row
             .with_last_frame(input.clone(), last.as_deref())
             .unwrap_or(input);
-        let mut id_input = input.clone();
+        let mut input = input;
+        let mut id_input = if direct.is_some() && (!pics.is_empty() || !samples.is_empty()) {
+            if chain.is_some() {
+                return Err(usage(
+                    format!("scene {n}: voice or picture references need a single clip"),
+                    "Use a shorter duration.".into(),
+                ));
+            }
+            crate::generate::references(row, &mut input, &pics, &samples, cast_refs)?;
+            crate::generate::reference_id(row, &input)
+        } else {
+            input.clone()
+        };
         if let Some(h) = &hash {
             id_input[row.image_key()] = json!(format!("blake3:{h}"));
         }
@@ -7652,7 +7795,13 @@ fn plan_generated_once(
     for (i, g) in out.iter_mut().enumerate() {
         let Some(g) = g else { continue };
         // G065: takes only on a scene from words alone; one that starts from a picture or a character has one.
-        if a.takes > 1 && g.frame.is_none() && g.cast.is_empty() && !g.image && g.chain.is_none() {
+        if a.takes > 1
+            && g.frame.is_none()
+            && g.cast.is_empty()
+            && !g.image
+            && g.input.get(g.row.reference_key()).is_none()
+            && g.chain.is_none()
+        {
             let gs = a
                 .scenes
                 .as_ref()
@@ -9162,6 +9311,9 @@ fn voice_key(voice: &voices::Voice, id: &str, text: &str, rate: Option<i32>) -> 
     let said = crate::captions::cjk_unspace(&said);
     let rate_s = rate.map(|r| format!("{r:+}%"));
     let mut ck_in = json!({"text": said, "voice": id, "rate": rate_s});
+    if voice.engine == "elevenlabs" && voice.model.as_deref() == Some("eleven_v4") {
+        ck_in["model"] = json!(voice.model);
+    }
     if voice.engine == "selfhost" {
         // The open voice pipeline changes faster than the crate version; old cache entries must not come back.
         ck_in["open"] = json!(crate::opentts::VERSION);
@@ -9412,6 +9564,31 @@ pub(crate) fn synthesize(
                 words_file.display()
             ))
         })?;
+        let words = if voice.engine == "elevenlabs" && voice.model.as_deref() == Some("eleven_v4") {
+            let mut in_tag = false;
+            let mut clean = Vec::new();
+            for mut word in words {
+                word.text.retain(|c| match c {
+                    '[' => {
+                        in_tag = true;
+                        false
+                    }
+                    ']' => {
+                        in_tag = false;
+                        false
+                    }
+                    _ => !in_tag,
+                });
+                if !word.text.is_empty() {
+                    clean.push(word);
+                }
+            }
+            std::fs::write(&words_file, json!(clean).to_string())
+                .map_err(|e| err(-32050)(e.to_string()))?;
+            clean
+        } else {
+            words
+        };
         // Edge output terms: personal or non-commercial, never redistributed in a shared cache.
         let terms = json!({"commercial": false, "attribution_required": false, "redistribution": false, "note": voice.terms});
         let _ = cas.put(
@@ -10451,6 +10628,25 @@ pub fn video_graph(visual: &Visual) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn old_request_accepts_a_model_patch_and_engine_changes_drop_it() {
+        let old: Args = serde_json::from_value(json!({
+            "script":"Hello","aspect":"9:16","local_only":false,"plan_only":false,"use_system":false,
+            "tts":"elevenlabs","characters":[{"name":"amy","file":"amy.png"}],
+            "scenes":[{"script":"Hello","generate":{"model":"muse-video-2-fal","prompt":"Wave","who":["amy"],"image":"first.png"}}]
+        })).unwrap();
+        assert!(old.tts_model.is_none() && old.characters[0].voice_sample.is_none());
+        let shot = old.scenes.as_ref().unwrap()[0].generate.as_ref().unwrap();
+        assert!(shot.ref_images.is_empty() && shot.ref_voices.is_empty());
+        let (v4, _) = patch_request(&old, &json!({"tts_model":"eleven_v4"})).unwrap();
+        assert_eq!(v4.tts_model.as_deref(), Some("eleven_v4"));
+        let (edge, _) = patch_request(&v4, &json!({"tts":"edge"})).unwrap();
+        assert!(edge.tts_model.is_none());
+        let (back, _) =
+            patch_request(&edge, &json!({"tts":"elevenlabs","tts_model":"eleven_v4"})).unwrap();
+        assert_eq!(back.tts_model, v4.tts_model);
+    }
+
     /// G201 proof: the time where 2 or more jobs ran; one after another (or only touching) is 0.
     #[test]
     fn overlap_counts_only_time_with_two_jobs_or_more() {

@@ -100,10 +100,23 @@ pub fn add_consent(
 /// The record id of a sample, if it has one.
 pub fn consent_id(sample: &std::path::Path) -> Option<String> {
     let h = crate::store::hash_file(sample).ok()?;
+    consent_for_hash(&h)
+}
+
+pub(crate) fn consent_for_hash(h: &str) -> Option<String> {
+    let id = format!("c_{}", h.get(..12)?);
+    let statement = blake3::hash(OWN_STATEMENT.as_bytes()).to_hex();
     consent_records()
         .iter()
-        .find(|r| r["sample_hash"] == h.as_str())
-        .and_then(|r| r["id"].as_str().map(String::from))
+        .any(|r| {
+            r["sample_hash"] == h
+                && r["id"] == id.as_str()
+                && (r["proof_hash"]
+                    .as_str()
+                    .is_some_and(|s| blake3::Hash::from_hex(s).is_ok())
+                    || (r["own"] == true && r["statement_hash"] == statement.as_str()))
+        })
+        .then_some(id)
 }
 
 fn yes() -> bool {

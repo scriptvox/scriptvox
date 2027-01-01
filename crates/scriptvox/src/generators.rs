@@ -65,11 +65,19 @@ impl TokenPrice {
     }
 }
 
+fn is_zero_count(n: &usize) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Generator {
     pub r2v: Option<String>,
     #[serde(default)]
     pub max_references: usize,
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub max_voice_references: usize,
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub max_voice_seconds: usize,
     pub reference_field: Option<String>,
     pub reference_usd_per_s: Option<f64>,
     pub token_price: Option<TokenPrice>,
@@ -779,6 +787,9 @@ pub fn validate(rows: &[Generator]) -> Vec<String> {
                 g.name.clone()
             }
         );
+        if g.extra.contains_key("reference_audio_urls") {
+            errs.push(format!("{at}: reference_audio_urls is reserved for checked voice samples. Remove it from extra."));
+        }
         if !name_ok(&g.name) {
             errs.push(format!(
                 "{at}: name must be 1 to 48 of a-z, 0-9, '.', '_' or '-'"
@@ -894,6 +905,13 @@ pub fn validate(rows: &[Generator]) -> Vec<String> {
             errs.push(format!(
                 "{at}: key {:?} is not known; add a [[key]] block with name and env to generators.toml",
                 g.key
+            ));
+        }
+        if (g.max_voice_references > 0 || g.max_voice_seconds > 0)
+            && (g.max_voice_references == 0 || g.max_voice_seconds == 0 || g.r2v.is_none())
+        {
+            errs.push(format!(
+                "{at}: voice references need r2v and positive count and length limits"
             ));
         }
         if g.r2v.is_some() != (g.max_references > 0) || (g.r2v.is_some() && g.kind != "video.gen") {
@@ -1213,7 +1231,9 @@ impl Generator {
     pub fn external_note(&self) -> String {
         let s = self.service();
         let s = s.rsplit_once(", $").map_or(s.as_str(), |x| x.0);
-        if self.fal_upload {
+        if self.max_voice_references > 0 {
+            format!("; {s}; reference pictures and voice samples go to fal after approval")
+        } else if self.fal_upload {
             format!("; {s}; any start and end pictures are uploaded to fal")
         } else if self.undeployed() {
             format!("; {s}; not deployed yet: {}", self.deploy_step())
@@ -1993,6 +2013,22 @@ mod tests {
             set(&mut row);
             assert!(row.paid());
         }
+    }
+
+    #[test]
+    fn fixed_voice_references_are_refused() {
+        let mut muse = parse(REGISTRY)
+            .unwrap()
+            .into_iter()
+            .find(|g| g.name == "muse-video-2-fal")
+            .unwrap();
+        muse.extra.insert(
+            "reference_audio_urls".into(),
+            serde_json::json!(["data:audio/wav;base64,UklGRg=="]),
+        );
+        assert!(validate(&[muse])
+            .iter()
+            .any(|e| e.contains("reference_audio_urls")));
     }
 
     #[test]

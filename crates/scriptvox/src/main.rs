@@ -687,7 +687,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 None => Envelope::fail("status", Exit::Usage, format!("no run {id}"), Some("Run `scriptvox status` to see the runs.".into())),
             }
         }
-        Some(Cmd::Generate { model, kind, prompt, audio, lyrics, strength, bpm, video, voice, lang, image, seconds, aspect, out, wait_s, seed, last_image, generated, own, consent, detach, run_id }) => {
+        Some(Cmd::Generate { model, kind, prompt, audio, lyrics, strength, bpm, video, voice, lang, image, seconds, aspect, out, wait_s, seed, last_image, ref_image, ref_voice, generated, own, consent, detach, run_id }) => {
             if detach && run_id.is_none() && !cli.plan && !cfg!(windows) {
                 if let Some(env) = detach_generate(cli.approve.as_deref(), cli.idempotency_key.as_deref()) {
                     return env;
@@ -696,7 +696,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             scriptvox::generate::run(scriptvox::generate::Args {
             song: (lyrics.is_some() || strength.is_some() || bpm.is_some()).then_some(scriptvox::generate::SongIn { lyrics, strength, bpm }),
             seed,
-            last_image,
+            last_image, ref_image, ref_voice,
             generated,
             own,
             consent,
@@ -1072,6 +1072,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
                 // A recording is the voice: no engine speaks.
                 tts: if b.narration.is_some() { Some("none".into()) } else { tts.or(b.tts) },
                 narration: b.narration.clone(),
+                tts_model:b.tts_model.clone(),
                 voice_sample: b.voice_sample.clone(),
                 voice: voice.or(b.voice),
                 local_only: cli.local_only,
@@ -1276,8 +1277,8 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
         Some(Cmd::Persona { action }) => {
             use scriptvox::cli::PersonaCmd as P;
             match action {
-                P::Add { name, pictures, voice, look, about } => {
-                    scriptvox::persona::add(scriptvox::persona::AddArgs { name, pictures, voice, look, about })
+                P::Add { name, pictures, voice_sample, voice, look, about } => {
+                    scriptvox::persona::add(scriptvox::persona::AddArgs { name, pictures, voice_sample, voice, look, about })
                 }
                 P::List => scriptvox::persona::list(),
                 P::Show { name } => scriptvox::persona::show(&name),
@@ -1354,7 +1355,7 @@ fn run(mut cli: Cli, agent: bool) -> Envelope {
             json!(ranked.into_iter().map(|(g, score)| { let mut row = json!({
             "name": g.name, "kind": g.kind, "gateway": g.gateway, "service": g.service(), "key": scriptvox::keys::env_var(&g.key),
             "key_set": g.ready(), "business_use": scriptvox::http_rows::business_use(g.terms.commercial), "runnable": g.why_not().is_none(), "why_not": g.why_not().map(|b| format!("{}. {}", b.why, b.fix)), "modes": g.modes(), "takes_start_picture": (g.kind == "video.gen").then(|| g.i2v.is_some()), "takes_seed": g.takes_seed, "takes_last_frame": g.takes_last_frame, "retired": g.retired, "instead": g.instead,
-            "usd_min": g.usd_min, "provider_duration": g.provider_duration, "max_references": g.max_references, "reference_usd_per_s": g.reference_usd_per_s, "token_price": g.token_price, "requires_video":g.requires_video, "requires_image":g.requires_image, "durations_s": g.durations, "aspects": g.aspects, "usd_per_s": g.usd_per_s, "usd_each": g.usd_each, "price_also": g.shape_words(), "price": g.price,
+            "usd_min": g.usd_min, "provider_duration": g.provider_duration, "max_references": g.max_references, "max_voice_references":g.max_voice_references,"max_voice_seconds":g.max_voice_seconds, "reference_usd_per_s": g.reference_usd_per_s, "token_price": g.token_price, "requires_video":g.requires_video, "requires_image":g.requires_image, "durations_s": g.durations, "aspects": g.aspects, "usd_per_s": g.usd_per_s, "usd_each": g.usd_each, "price_also": g.shape_words(), "price": g.price,
             "price_source": g.price_source, "price_checked": g.price_checked, "output_terms": g.terms,
             "price_age_days": g.price_age_days(),
             "price_stale": g.price_age_days().is_some_and(|a| a > scriptvox::generators::PRICE_STALE_DAYS),
@@ -3153,7 +3154,9 @@ fn resume(
         a.lang = b.lang.or(a.lang);
         if b.tts.is_some() && b.tts != a.tts {
             a.voice = None;
+            a.tts_model = None;
         }
+        a.tts_model = b.tts_model.or(a.tts_model);
         a.tts = b.tts.or(a.tts);
         a.voice = b.voice.or(a.voice);
         a.duration = b.duration.or(a.duration);

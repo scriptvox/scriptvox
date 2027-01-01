@@ -51,6 +51,7 @@ enum Mode {
 }
 
 struct Fake {
+    uploads: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
     port: u16,
     submits: Arc<AtomicUsize>,
     mode: Arc<std::sync::Mutex<Mode>>,
@@ -101,6 +102,8 @@ fn fake() -> Fake {
     let said = chat_answers.clone();
     let sent_all = Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = sent_all.clone();
+    let uploads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let files = uploads.clone();
     let clips = Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
     let queue = clips.clone();
     let (s, m, cl, refs, pic) = (
@@ -157,7 +160,10 @@ fn fake() -> Fake {
             } else if line.starts_with("POST /storage/upload/initiate ") {
                 assert!(auth_ok);
                 let v: Value = serde_json::from_slice(&body).unwrap();
-                assert_eq!(v["content_type"], "image/png");
+                assert!(matches!(
+                    v["content_type"].as_str(),
+                    Some("image/png" | "audio/wav" | "audio/mpeg")
+                ));
                 match mode {
                     Mode::InitError => (403,"text/plain",b"private".to_vec()),
                     Mode::UnsafePut => (200,"application/json",serde_json::json!({"upload_url":"http://127.0.0.1:1/private","file_url":format!("{base}/frame.png")}).to_string().into_bytes()),
@@ -165,7 +171,12 @@ fn fake() -> Fake {
                 }
             } else if line.starts_with("PUT /put ") {
                 assert!(!auth_ok);
-                assert!(body.starts_with(b"\x89PNG"));
+                assert!(
+                    body.starts_with(b"\x89PNG")
+                        || body.starts_with(b"RIFF")
+                        || body.starts_with(b"ID3")
+                );
+                files.lock().unwrap().push(body);
                 if mode == Mode::PutError {
                     (503, "text/plain", b"private".to_vec())
                 } else {
@@ -313,6 +324,7 @@ fn fake() -> Fake {
         }
     });
     Fake {
+        uploads,
         sent: sent_all,
         clips,
         chats,
@@ -5433,4 +5445,287 @@ fn generated_sound_missing_warns_in_single_and_chained_clips() {
         let wav = std::fs::read(master).unwrap();
         assert_eq!(wav[1024..].iter().any(|&b| b != 0), seconds == 10);
     }
+}
+
+fn voice_fixture(e: &Env, ff: &str, name: &str, hz: u32, seconds: u32) {
+    assert!(std::process::Command::new(ff)
+        .current_dir(e.dir.path())
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("sine=frequency={hz}:duration={seconds}:sample_rate=8000"),
+            name
+        ])
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[test]
+fn muse_references_need_consent_and_approval_and_keep_list_price() {
+    let Some(ff) = common::ffmpeg_only() else {
+        return;
+    };
+    let e = env();
+    voice_fixture(&e, &ff, "amy.mp3", 440, 1);
+    let base = [
+        "generate",
+        "--model",
+        "muse-video-2-fal",
+        "--prompt",
+        "@Image2 speaks with @Audio1",
+        "--seconds",
+        "5",
+        "--image",
+        "still-src.png",
+        "--ref-image",
+        "still-src.png",
+    ];
+    let args = [&base[..], &["--ref-voice", "amy.mp3"]].concat();
+    let (code, v) = e.cli(&args);
+    assert_eq!(code, 10, "{v}");
+    assert!(v.to_string().contains("consent"));
+    assert_eq!(
+        e.cli(&["voices", "add", "--sample", "amy.mp3", "--own"]).0,
+        0
+    );
+    let (code, v) = e.cli(&args);
+    assert_eq!(code, 4, "{v}");
+    assert_eq!(v["metrics"]["cost_usd"], 0.40, "{v}");
+    let id = v["plan_id"].as_str().unwrap();
+    for (file, seconds) in [("long.wav", 31), ("second.wav", 1)] {
+        voice_fixture(&e, &ff, file, 220, seconds);
+        assert_eq!(e.cli(&["voices", "add", "--sample", file, "--own"]).0, 0);
+    }
+    let outside = tempfile::tempdir().unwrap();
+    let path = outside.path().join("amy.mp3");
+    std::fs::copy(e.dir.path().join("amy.mp3"), &path).unwrap();
+    for p in ["still-src.png", "long.wav", path.to_str().unwrap()] {
+        let (code, v) = e.cli(&[&base[..], &["--ref-voice", p]].concat());
+        assert_eq!(code, 2, "{v}");
+    }
+    for (flag, file, n) in [
+        ("--ref-voice", "amy.mp3", 6),
+        ("--ref-image", "still-src.png", 19),
+    ] {
+        let (code, v) = e.cli(&[&base[..], &[flag, file].repeat(n)].concat());
+        assert_eq!(code, 2, "{v}");
+    }
+    let (code, v) = e.cli(&[&base[..], &["--ref-voice", "second.wav", "--approve", id]].concat());
+    assert_eq!(code, 4, "{v}");
+    assert!(e.fake.uploads.lock().unwrap().is_empty());
+    assert_eq!(e.submits(), 0);
+    let (code, v) = e.cli(&[&args[..], &["--approve", id]].concat());
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(e.fake.uploads.lock().unwrap().len(), 3);
+    let sent = e.fake.sent.lock().unwrap();
+    assert!(sent[0].0.contains("meta/muse-video-2/reference-to-video"));
+    let r = &sent[0].1;
+    assert_eq!(r["reference_image_urls"].as_array().unwrap().len(), 2);
+    assert_eq!(r["reference_audio_urls"].as_array().unwrap().len(), 1);
+    assert!(r.get("image_url").is_none());
+    assert_eq!(r["duration"], 5);
+    assert_eq!(r["resolution"], "720p");
+}
+
+#[test]
+fn muse_personas_follow_who_after_the_opening_image() {
+    let Some(ff) = common::ffmpeg_only() else {
+        return;
+    };
+    let e = env();
+    let dir = e.dir.path();
+    for (name, hz) in [("amy", 220), ("ben", 440)] {
+        let file = format!("{name}.wav");
+        voice_fixture(&e, &ff, &file, hz, 1);
+        let pic = format!("{name}.png");
+        let mut bytes = std::fs::read(dir.join("still-src.png")).unwrap();
+        bytes.extend(name.as_bytes());
+        std::fs::write(dir.join(&pic), bytes).unwrap();
+        let add = [
+            "persona",
+            "add",
+            name,
+            "--picture",
+            &pic,
+            "--voice-sample",
+            &file,
+        ];
+        assert_eq!(e.cli(&add).0, 10);
+        assert_eq!(e.cli(&["voices", "add", "--sample", &file, "--own"]).0, 0);
+        let (code, v) = e.cli(&add);
+        assert_eq!(code, 0, "{v}");
+    }
+    let brief = serde_json::json!({"tts":"none","characters":[{"persona":"amy"},{"persona":"ben"}],"scenes":[{"seconds":5,"generate":{"prompt":"A conversation","model":"muse-video-2-fal","who":["ben","amy"],"image":"still-src.png"}}]});
+    std::fs::write(dir.join("cast.json"), brief.to_string()).unwrap();
+    let inline = serde_json::json!({"tts":"none","scenes":[{"seconds":5,"generate":{"prompt":"@Image2 talks with @Audio1","model":"muse-video-2-fal","image":"still-src.png","ref_images":["amy.png"],"ref_voices":["amy.wav"]},"sound":"under"}]});
+    std::fs::write(dir.join("inline.json"), inline.to_string()).unwrap();
+    let (code, v) = e.cli(&["make", "--brief", "inline.json"]);
+    assert_eq!(code, 4, "{v}");
+    // A character can replace a saved sample. The replacement needs its own consent.
+    voice_fixture(&e, &ff, "other.wav", 660, 1);
+    let mut changed = brief.clone();
+    changed["characters"][0]["voice_sample"] = serde_json::json!("other.wav");
+    std::fs::write(dir.join("changed.json"), changed.to_string()).unwrap();
+    let (code, v) = e.cli(&["make", "--brief", "changed.json"]);
+    assert_eq!(code, 10, "{v}");
+    let args = ["make", "--brief", "cast.json"];
+    let (code, v) = e.cli(&args);
+    assert_eq!(code, 4, "{v}");
+    assert!(e.fake.uploads.lock().unwrap().is_empty());
+    let (code, v) = e.cli(&[&args[..], &["--approve", v["plan_id"].as_str().unwrap()]].concat());
+    assert_eq!(code, 0, "{v}");
+    let sent = e.fake.sent.lock().unwrap();
+    let prompt = sent[0].1["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains("ben is @Image2 with voice @Audio1")
+            && prompt.contains("amy is @Image3 with voice @Audio2"),
+        "{prompt}"
+    );
+    let files = e.fake.uploads.lock().unwrap();
+    assert_eq!(files.len(), 5);
+    for (i, name) in ["still-src.png", "ben.png", "amy.png", "ben.wav", "amy.wav"]
+        .iter()
+        .enumerate()
+    {
+        assert!(files[i] == std::fs::read(dir.join(name)).unwrap(), "{name}");
+    }
+}
+
+#[test]
+fn muse_requires_complete_consent_and_accepts_both_released_records() {
+    let Some(ff) = common::ffmpeg_only() else {
+        return;
+    };
+    let e = env();
+    voice_fixture(&e, &ff, "amy.wav", 440, 1);
+    let args = [
+        "generate",
+        "--model",
+        "muse-video-2-fal",
+        "--prompt",
+        "Speak",
+        "--seconds",
+        "5",
+        "--ref-image",
+        "still-src.png",
+        "--ref-voice",
+        "amy.wav",
+    ];
+    let records = e.dir.path().join("cfg/consent.json");
+    let (code, v) = e.cli(&["voices", "add", "--sample", "amy.wav", "--own"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(e.cli(&args).0, 4);
+    let own = &v["consent"];
+    for bad in [
+        serde_json::json!({"id":"","sample_hash":own["sample_hash"]}),
+        serde_json::json!({"id":own["id"],"sample_hash":own["sample_hash"],"proof_hash":"bad"}),
+        serde_json::json!({"id":own["id"],"sample_hash":own["sample_hash"],"own":true}),
+        serde_json::json!({"id":"","sample_hash":own["sample_hash"],"own":true,"statement_hash":own["statement_hash"]}),
+    ] {
+        std::fs::write(&records, serde_json::json!([bad]).to_string()).unwrap();
+        assert_eq!(e.cli(&args).0, 10);
+    }
+    std::fs::write(e.dir.path().join("proof.txt"), "Permission granted").unwrap();
+    assert_eq!(
+        e.cli(&[
+            "voices",
+            "add",
+            "--sample",
+            "amy.wav",
+            "--consent",
+            "proof.txt"
+        ])
+        .0,
+        0
+    );
+    assert_eq!(e.cli(&args).0, 4);
+    assert!(e.fake.uploads.lock().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_persona_directory_receives_no_files() {
+    let Some(ff) = common::ffmpeg_only() else {
+        return;
+    };
+    let e = env();
+    voice_fixture(&e, &ff, "amy.wav", 440, 1);
+    assert_eq!(
+        e.cli(&["voices", "add", "--sample", "amy.wav", "--own"]).0,
+        0
+    );
+    let outside = tempfile::tempdir().unwrap();
+    let store = e.dir.path().join("data/personas");
+    std::fs::create_dir_all(&store).unwrap();
+    std::os::unix::fs::symlink(outside.path(), store.join("amy")).unwrap();
+    let (code, v) = e.cli(&[
+        "persona",
+        "add",
+        "amy",
+        "--picture",
+        "still-src.png",
+        "--voice-sample",
+        "amy.wav",
+    ]);
+    assert_eq!(code, 2, "{v}");
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn muse_opening_image_with_unvoiced_cast_keeps_image_to_video() {
+    if common::ffmpeg_only().is_none() {
+        return;
+    }
+    let e = env();
+    let brief = serde_json::json!({"tts":"none","characters":[{"name":"amy","file":"still-src.png"}],
+        "scenes":[{"seconds":5,"generate":{"model":"muse-video-2-fal","prompt":"Wave","image":"still-src.png","who":["amy"]}}]});
+    std::fs::write(e.dir.path().join("old.json"), brief.to_string()).unwrap();
+    let args = ["make", "--brief", "old.json"];
+    let (code, v) = e.cli(&args);
+    assert_eq!(code, 4, "{v}");
+    let (code, v) = e.cli(&[&args[..], &["--approve", v["plan_id"].as_str().unwrap()]].concat());
+    assert_eq!(code, 0, "{v}");
+    let sent = e.fake.sent.lock().unwrap();
+    assert!(sent[0].0.contains("meta/muse-video-2/image-to-video"));
+    assert!(sent[0].1.get("reference_image_urls").is_none());
+}
+
+#[test]
+fn muse_does_not_charge_for_v4_direction_words_as_clip_time() {
+    let e = env();
+    let plan = |prefix: &str| {
+        let brief = serde_json::json!({"lang":"en","tts":"elevenlabs","tts_model":"eleven_v4",
+            "scenes":[{"script":format!("{prefix}One two three four five six seven eight nine ten."),
+            "generate":{"model":"muse-video-2-fal","prompt":"Count slowly"}}]});
+        let dir = e.dir.path();
+        std::fs::write(dir.join("talk.json"), brief.to_string()).unwrap();
+        let o = common::bin()
+            .current_dir(dir)
+            .env("SCRIPTVOX_GENERATORS", dir.join("gen.toml"))
+            .env("FAL_KEY", "test-fal-key")
+            .env(
+                "SCRIPTVOX_FAL_BASE",
+                format!("http://127.0.0.1:{}", e.fake.port),
+            )
+            .env("ELEVENLABS_API_KEY", "test-voice-key")
+            .env_remove("CLAUDECODE")
+            .args(["make", "--brief", "talk.json", "--plan", "--json"])
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert!(o.status.success(), "{v}");
+        v["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["stage"] == "generate")
+            .unwrap()["cost_usd"]
+            .as_f64()
+            .unwrap()
+    };
+    assert_eq!(plan(""), plan(&"[voice breaking] ".repeat(5)));
 }

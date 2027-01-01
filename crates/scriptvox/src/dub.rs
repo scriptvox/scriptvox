@@ -418,6 +418,8 @@ pub fn finish(mut env: Envelope, input: &Path, lipsync: bool, use_system: bool) 
         }
         let got = crate::generate::run(crate::generate::Args {
             kind: None,
+            ref_image: vec![],
+            ref_voice: vec![],
             last_image: None,
             model: row.name,
             prompt: String::new(),

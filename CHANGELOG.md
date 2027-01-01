@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.2
+
+- Muse accepts ordered pictures and voice samples through the CLI, briefs and MCP. Saved personas can carry a consented voice sample. Plans use the list price.
+- Eleven v4 can read each scene with a different voice. Bracketed directions stay out of captions. See [talking scenes](docs/specs/talking-scenes.md).
+- Generator settings can no longer supply unchecked voice URLs.
+- Incomplete voice consent records are refused. Existing proof and own-voice records still work.
+- Persona saves refuse linked folders.
+- A character’s voice sample overrides the saved persona’s sample.
+- Changing speech engines on resume clears the previous engine’s model.
+- A resume patch can set `tts_model` for the first time.
+- Eleven v4 directions no longer add time to generated clips or trigger timing warnings.
+- ScriptVox rejects oversized samples before loading them and checks the duration of the audio it sends.
+- Muse keeps the opening image for older scenes with `who` and no voice or explicit references.
+
 ## 0.2.1
 
 A full test of every function by command and by MCP, and the repairs that came out of it.

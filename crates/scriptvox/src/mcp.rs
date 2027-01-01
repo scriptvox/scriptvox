@@ -1462,6 +1462,11 @@ mod tests {
                 .unwrap()["inputSchema"]["properties"]
                 .clone()
         };
+        assert_eq!(props("generate")["ref_voice"]["type"], "array");
+        let args=typed_args("generate",&json!({"model":"muse-video-2-fal","ref_image":["a.png"],"ref_voice":["a.mp3","b.mp3"]})).unwrap();
+        assert!(args
+            .windows(4)
+            .any(|a| a == ["--ref-voice", "a.mp3", "--ref-voice", "b.mp3"]));
         // A swap row asks whose face --image is: the same three fields as in a terminal.
         // A value that may be left out: true is the flag alone (eval 7 Dec, `export --gif`).
         assert_eq!(props("export")["gif"]["type"], json!(["string", "boolean"]));
